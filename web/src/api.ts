@@ -1,0 +1,56 @@
+import type { Item, Page } from './types'
+
+const BASE = '/api'
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(BASE + path, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  })
+  if (!res.ok) {
+    // Response body 只能读一次：先取文本，再尝试解析 JSON，避免二次读取抛错吞掉原文
+    const raw = await res.text()
+    let detail = ''
+    try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+    throw new Error(detail || `请求失败 ${res.status}`)
+  }
+  if (res.status === 204) return undefined as T
+  return res.json()
+}
+
+export const api = {
+  health: () => request<any>('/health'),
+  authStatus: () => request<any>('/auth/status'),
+  login: (password: string) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
+  setup: (password: string) => request<any>('/auth/setup', { method: 'POST', body: JSON.stringify({ password }) }),
+  logout: () => request<any>('/auth/logout', { method: 'POST' }),
+  list: <T = any>(table: string, params: Record<string, any> = {}) => {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)])).toString()
+    return request<Page<T>>(`/data/${table}${qs ? '?' + qs : ''}`)
+  },
+  create: (table: string, data: any) => request<Item>(`/data/${table}`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (table: string, id: string, data: any) => request<Item>(`/data/${table}/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  remove: (table: string, id: string) => request<any>(`/data/${table}/${id}`, { method: 'DELETE' }),
+  patch: (path: string, data: any) => request<any>(`/data/${path}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  todosView: (scope: string) => request<any>(`/data/todos/view/${scope}`),
+  overview: () => request<any>('/data/overview'),
+  upload: async (file: File, libraryType = 'library', groupId = '', note = '') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('library_type', libraryType)
+    fd.append('group_id', groupId)
+    fd.append('note', note)
+    const res = await fetch('/api/files/upload', { method: 'POST', credentials: 'same-origin', body: fd })
+    if (!res.ok) throw new Error((await res.json()).detail || '上传失败')
+    return res.json()
+  },
+  listFiles: (lib: string, groupId = '') => request<any[]>(`/files/list/${lib}${groupId ? '?group_id=' + groupId : ''}`),
+  deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
+  listGroups: (lib: string) => request<any[]>(`/files/groups/${lib}`),
+  createGroup: (name: string, lib: string) => request<any>('/files/groups', { method: 'POST', body: JSON.stringify({ name, library_type: lib }) }),
+  exportDeployment: (id: string, fmt: string) => window.open(`/api/export/deployment/${id}/${fmt}`, '_blank'),
+  exportMindmap: (id: string) => window.open(`/api/export/mindmap/${id}/md`, '_blank'),
+  backups: () => request<any[]>('/system/backups'),
+  backup: () => request<any>('/system/backup', { method: 'POST' }),
+}

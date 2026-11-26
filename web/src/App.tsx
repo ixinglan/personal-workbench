@@ -1,0 +1,447 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { api } from './api'
+import type { Tool } from './types'
+import { toast, Modal, Field, Confirm, closeTop, hasLayer, useLayer } from './components'
+import { Dashboard } from './tools/Dashboard'
+import { Servers } from './tools/Servers'
+import { Todos } from './tools/Todos'
+import { Ideas } from './tools/Ideas'
+import { Notes } from './tools/Notes'
+import { Tasks } from './tools/Tasks'
+import { Deployments } from './tools/Deployments'
+import { Mindmaps } from './tools/Mindmaps'
+import { Vault } from './tools/Vault'
+
+const VIEWS: Record<string, React.ComponentType> = {
+  dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
+  composite: Notes, board: Tasks, timeline: Deployments, vault: Vault,
+}
+
+/** 网络/服务失败统一文案；业务错误保留后端 detail。 */
+function fetchFail(e: any): string {
+  const raw = String(e?.message ?? e ?? '')
+  if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(raw)) {
+    return '连接失败，请检查服务是否运行'
+  }
+  return raw || '连接失败，请检查服务是否运行'
+}
+
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const [status, setStatus] = useState<any>(null)
+  const [connError, setConnError] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [fails, setFails] = useState(0)
+  const [touched, setTouched] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  // 不再伪造「已配置」fallback：服务不可用时只显示内联错误 + 重新检测，不渲染登录表单
+  const reload = () => {
+    setConnError('')
+    return api.authStatus().then(s => { setStatus(s); setError('') })
+      .catch(e => { setStatus(null); setConnError(fetchFail(e)) })
+  }
+  useEffect(() => { reload() }, [])
+
+  if (connError) return (
+    <div className="login-wrap">
+      <div className="brand-mark" aria-hidden="true">▮▮</div>
+      <h1>个人工作台</h1>
+      <div className="field-error" role="alert">! 无法连接本地服务（{connError}）。请确认服务已启动</div>
+      <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
+    </div>
+  )
+  if (!status) return <div className="login-loading" role="status">加载中…</div>
+  if (status.logged_in) return <>{children}</>
+
+  const needsSetup = !!status.needs_setup
+  const tooShort = needsSetup && password.length > 0 && password.length < 6
+  const emptyPwd = !needsSetup && touched && password.length === 0
+  const fieldText = error
+    || (tooShort ? `! 口令至少 6 位，当前 ${password.length} 位` : '')
+    || (emptyPwd ? '! 请输入口令' : '')
+  const blocked = busy || !password || tooShort
+
+  const submit = async () => {
+    setTouched(true)
+    if (blocked) return
+    setBusy(true); setError('')
+    try {
+      if (status.needs_setup) { await api.setup(password); toast('口令已设置', 'ok') }
+      else { await api.login(password); toast('已登录', 'ok') }
+      setPassword(''); setFails(0)
+      await reload()
+    } catch (e: any) {
+      const detail = fetchFail(e)
+      setError(detail === '连接失败，请检查服务是否运行' ? `! ${detail}` : '! 口令不正确，请重试，已输入内容保留')
+      setFails(n => n + 1)
+      // 字段级错误不用 toast；不清空输入、保持焦点
+      requestAnimationFrame(() => inputRef.current?.focus())
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="login-wrap">
+      <div className="brand-mark" aria-hidden="true">▮▮</div>
+      <h1>{needsSetup ? '设置访问口令' : '个人工作台'}</h1>
+      <p className="login-lead">{needsSetup ? '首次启动，请设置一个至少 6 位的口令' : '请输入访问口令'}</p>
+      <input ref={inputRef} className={`input${fieldText ? ' is-invalid' : ''}`} type="password" placeholder="口令" value={password}
+        aria-invalid={!!fieldText} aria-describedby="auth-error" autoFocus
+        onChange={e => { setPassword(e.target.value); setError('') }}
+        onBlur={() => setTouched(true)}
+        onKeyDown={e => e.key === 'Enter' && submit()} />
+      <div id="auth-error" className="field-error" role="alert" hidden={!fieldText}>{fieldText}</div>
+      {tooShort && <div className="field-error" role="alert">! 口令至少 6 位，当前 {password.length} 位</div>}
+      {fails >= 3 && <div className="field-error" role="alert">! 连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
+      {error && <div className="login-actions">
+        <button className="btn btn-sm" type="button" onClick={submit}>重试</button>
+        <button className="btn btn-sm" type="button" onClick={() => { setPassword(''); setError(''); inputRef.current?.focus() }}>清除输入</button>
+      </div>}
+      <button className="btn btn-primary login-submit" disabled={blocked}
+        data-busy={busy ? '' : undefined} aria-busy={busy} onClick={submit}>
+        {busy ? '⏳ 处理中…' : needsSetup ? '设置并进入' : '进入'}
+      </button>
+      <p className="paste-hint">口令保存在本地 SQLite，忘记需在运行目录重置</p>
+    </div>
+  )
+}
+
+function Shell() {
+  const [tools, setTools] = useState<Tool[]>([])
+  const [active, setActive] = useState<string>(() => localStorage.getItem('wb.active') || '01')
+  const [theme, setTheme] = useState<string>(() => localStorage.getItem('wb.theme') || 'light')
+  const [palette, setPalette] = useState(false)
+  const [manage, setManage] = useState(false)
+  const [editTool, setEditTool] = useState<Tool | null>(null)
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  const appRef = useRef<HTMLDivElement>(null)
+
+  const load = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items)).catch(e => toast(e.message, 'error'))
+  useEffect(() => { load() }, [])
+  useEffect(() => { document.documentElement.setAttribute('data-theme', theme); localStorage.setItem('wb.theme', theme) }, [theme])
+  useEffect(() => {
+    localStorage.setItem('wb.active', active)
+    // 离开脑图页时自动退出专注窗口，避免 fixed 浮层残留在其它工具页上
+    window.dispatchEvent(new Event('wb-mm-exit-focus'))
+  }, [active])
+
+  const current = tools.find(t => t.id === active) || tools[0]
+  const visible = tools.filter(t => t.visible).sort((a, b) => a.ord - b.ord)
+
+  const recalcCaret = useCallback(() => {
+    const app = appRef.current
+    const tabs = app?.querySelector<HTMLElement>('.tabs')
+    const el = app?.querySelector<HTMLElement>('.tabs .tab.active')
+    if (!app || !tabs || !el) return
+    const tr = tabs.getBoundingClientRect(), er = el.getBoundingClientRect()
+    const x = er.left - tr.left + tabs.scrollLeft + er.width / 2 - 1
+    tabs.style.setProperty('--caret-x', `${x}px`)
+    tabs.classList.toggle('is-faded', tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 1)
+  }, [])
+  useLayoutEffect(() => {
+    recalcCaret()
+    const tabs = appRef.current?.querySelector('.tabs')
+    const ro = new ResizeObserver(recalcCaret)
+    if (appRef.current) ro.observe(appRef.current)
+    window.addEventListener('resize', recalcCaret)
+    tabs?.addEventListener('scroll', recalcCaret, { passive: true })
+    document.fonts?.ready.then(recalcCaret).catch(() => {})
+    return () => {
+      ro.disconnect(); window.removeEventListener('resize', recalcCaret)
+      tabs?.removeEventListener('scroll', recalcCaret)
+    }
+  }, [recalcCaret, tools, active])
+
+  /* 8 页 a11y 运行时补丁：不改动那 8 个 tools 文件 */
+  useEffect(() => {
+    const root = document.getElementById('main-content')
+    if (!root) return
+    root.querySelectorAll('.side').forEach(el => el.setAttribute('role', 'complementary'))
+    root.querySelectorAll('.empty').forEach(el => el.setAttribute('role', 'status'))
+    root.querySelectorAll('.actions').forEach(el => el.setAttribute('role', 'group'))
+    root.querySelectorAll('.chip, .drawer-head').forEach(el => {
+      el.setAttribute('role', 'button'); (el as HTMLElement).tabIndex = 0
+    })
+    const delegate = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      const t = e.target as HTMLElement
+      if (t?.matches?.('.chip[role="button"], .drawer-head[role="button"]')) {
+        e.preventDefault(); t.click()
+      }
+    }
+    document.addEventListener('keydown', delegate)
+    return () => document.removeEventListener('keydown', delegate)
+  }, [active])
+
+  /* 全局键位：捕获阶段，否则 ME 节点编辑框的 stopPropagation 会让 ⌘K 失效 */
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); e.stopPropagation(); setPalette(v => !v); return
+      }
+      if (mod && /^[1-9]$/.test(e.key)) {
+        const t = tools.find(x => x.ord === Number(e.key) && x.visible)
+        if (t) { e.preventDefault(); e.stopPropagation(); setActive(t.id) }
+        return
+      }
+      if (mod && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault(); e.stopPropagation()
+        const vis = tools.filter(x => x.visible).sort((a, b) => a.ord - b.ord)
+        if (!vis.length) return
+        const i = vis.findIndex(x => x.id === active)
+        const n = e.key === 'ArrowDown' ? (i + 1) % vis.length : (i - 1 + vis.length) % vis.length
+        setActive(vis[n].id)
+        return
+      }
+      if (e.key === 'Escape') {
+        if ((document.activeElement as HTMLElement)?.id === 'input-box') return
+        if (hasLayer()) { e.preventDefault(); e.stopPropagation(); closeTop(); return }
+        window.dispatchEvent(new Event('wb-mm-unselect'))
+      }
+    }
+    window.addEventListener('keydown', handler, true)
+    return () => window.removeEventListener('keydown', handler, true)
+  }, [tools, active])
+
+  const saveTool = async () => {
+    if (!editTool) return
+    try {
+      await api.update('tools', editTool.id, { name: editTool.name, display_name: editTool.display_name, visible: editTool.visible, ord: editTool.ord })
+      setEditTool(null); await load(); toast('已保存')
+    } catch (e: any) { toast(e.message, 'error') }
+  }
+
+  const onTabKey = (e: React.KeyboardEvent, t: Tool) => {
+    const i = visible.findIndex(x => x.id === t.id)
+    let n = -1
+    if (e.key === 'ArrowRight') n = (i + 1) % visible.length
+    else if (e.key === 'ArrowLeft') n = (i - 1 + visible.length) % visible.length
+    else if (e.key === 'Home') n = 0
+    else if (e.key === 'End') n = visible.length - 1
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActive(t.id); return }
+    else return
+    e.preventDefault()
+    appRef.current?.querySelector<HTMLElement>(`.tabs .tab[data-id="${visible[n].id}"]`)?.focus()
+  }
+
+  return (
+    <div className="app" ref={appRef}>
+      <a className="skip-link" href="#main-content">跳到主内容</a>
+      <header className="brandbar">
+        <span className="brand-mark" aria-hidden="true">▮▮</span>
+        <span className="brand-name">个人工作台</span>
+        <span className="brand-ver">LIVING PROOF</span>
+        <div className="brand-actions">
+          <button className="btn btn-sm" onClick={() => setPalette(true)}>⌘K 捕获</button>
+          <button className="btn btn-sm" onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}>
+            {theme === 'light' ? '暗色' : '亮色'}
+          </button>
+          <button className="btn btn-sm" onClick={() => setManage(true)}>管理</button>
+          <button className="btn btn-sm" onClick={() => setConfirmLogout(true)}>退出</button>
+        </div>
+      </header>
+
+      <nav className="tabs" aria-label="工具页">
+        {visible.map(t => (
+          <button key={t.id} data-id={t.id}
+            className={`tab ${active === t.id ? 'active' : ''}`}
+            aria-current={active === t.id ? 'page' : undefined}
+            tabIndex={active === t.id ? 0 : -1}
+            onClick={() => setActive(t.id)} onKeyDown={e => onTabKey(e, t)}
+            onContextMenu={e => { e.preventDefault(); setEditTool(t) }}>
+            <span className="tab-num" aria-hidden="true">{t.id}</span>{t.name}
+          </button>
+        ))}
+        <button className="tab tab-add" tabIndex={0} aria-label="添加或管理工具" onClick={() => setManage(true)}>
+          <span aria-hidden="true">＋</span>
+        </button>
+        <i className="caret" aria-hidden="true" />
+      </nav>
+
+      <main id="main-content" className="page-stack">
+        {current && (
+          <div className="page is-switched" key={current.view_type === 'canvas' ? 'canvas' : current.id}>
+            <div className="page-head" data-folio={current.id}>
+              <h1 className="page-title">{current.display_name}</h1>
+              <span className="page-en" aria-hidden="true">{current.en_label}</span>
+              <span className="spacer" />
+            </div>
+            {current.view_type !== 'canvas' && React.createElement(VIEWS[current.view_type] || Dashboard)}
+          </div>
+        )}
+        {/* keep-alive：脑图实例常驻，切页不销毁、不重建、不丢视口/选中/undo */}
+        <div className={`page page-keepalive ${current?.view_type === 'canvas' ? 'is-active' : ''}`}>
+          <Mindmaps />
+        </div>
+      </main>
+
+      {palette && <CapturePalette onClose={() => setPalette(false)} onSaved={() => {
+        window.dispatchEvent(new Event('wb-refresh')); toast('已捕获')
+      }} />}
+      {manage && <ManageTools onClose={() => setManage(false)} onChanged={load} />}
+      {editTool && <Modal title={`编辑 tab · ${editTool.name}`} onClose={() => setEditTool(null)}>
+        <Field label="Tab 精简名"><input className="input" value={editTool.name} onChange={e => setEditTool({ ...editTool, name: e.target.value })} /></Field>
+        <Field label="页面展示名"><input className="input" value={editTool.display_name} onChange={e => setEditTool({ ...editTool, display_name: e.target.value })} /></Field>
+        <Field label="序号"><input className="input" type="number" value={editTool.ord} onChange={e => setEditTool({ ...editTool, ord: Number(e.target.value) })} /></Field>
+        <Field label="显示"><input type="checkbox" checked={!!editTool.visible} onChange={e => setEditTool({ ...editTool, visible: e.target.checked ? 1 : 0 })} /></Field>
+        <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" onClick={saveTool}>保存</button></div>
+      </Modal>}
+      {confirmLogout && <Confirm text="确认退出登录？" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
+    </div>
+  )
+}
+
+/** ⌘K 全局捕获面板（v3 §2：取消导航模式，↑↓ 只操作最近捕获） */
+function CapturePalette({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [text, setText] = useState('')
+  const [recent, setRecent] = useState<any[]>([])
+  const [hl, setHl] = useState(-1)
+  const [expanded, setExpanded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(typeof document !== 'undefined' ? document.activeElement as HTMLElement : null)
+  const { isTop } = useLayer(onClose, panelRef)
+
+  useEffect(() => { api.list('ideas', { size: 3 }).then(r => setRecent(r.items)).catch(() => {}) }, [])
+
+  useEffect(() => () => {
+    const t = triggerRef.current
+    if (t && document.contains(t)) { t.focus(); return }
+    const fallback = document.querySelector<HTMLElement>('.mindmap-canvas')
+      || document.querySelector<HTMLElement>('.tabs .tab.active')
+    fallback?.focus()
+  }, [])
+
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus()
+    const n = el.value.length
+    try { el.setSelectionRange(n, n) } catch { /* 忽略不支持的 input 类型 */ }
+  }, [])
+
+  const markDone = async (id: string) => {
+    const before = recent
+    setRecent(rs => rs.map(r => r.id === id ? { ...r, done_flag: '1' } : r))
+    try {
+      await api.patch(`ideas/${id}/done`, { done_flag: 1 })
+      setHl(h => (h + 1 < recent.length ? h + 1 : -1))
+      onSaved()
+    } catch (e: any) {
+      setRecent(before)
+      setErr('标记失败：' + e.message)
+    }
+  }
+
+  const submit = async (keepOpen = false) => {
+    const raw = text.trim()
+    if (!raw) return
+    setBusy(true); setErr('')
+    try {
+      const isTodo = raw.startsWith('#待办')
+      const isWork = raw.includes('#工作')
+      const content = raw.replace(/#待办|#工作/g, '').trim()
+      const scope = isWork ? 'work' : 'personal'
+      // v4：灵感不再区分个人/工作，#工作 仅对待办生效
+      if (isTodo) await api.create('todos', { title: content, status: 'todo', priority: '中', scope })
+      else await api.create('ideas', { content, status: '待孵化', tags: '' })
+      setText(''); setHl(-1); onSaved()
+      if (!keepOpen) onClose()
+      else inputRef.current?.focus()
+    } catch (e: any) {
+      setErr(e.message || '保存失败，请重试')
+      inputRef.current?.focus()
+    } finally { setBusy(false) }
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (text.length > 0) return
+      if (!recent.length) return
+      e.preventDefault()
+      setExpanded(true)
+      setHl(h => {
+        if (e.key === 'ArrowDown') return h < recent.length - 1 ? h + 1 : 0
+        return h <= 0 ? -1 : h - 1
+      })
+      return
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (e.shiftKey) { void submit(true); return }
+      if (hl >= 0 && text.length === 0) { void markDone(recent[hl].id); return }
+      void submit(false)
+    }
+  }
+
+  return (
+    <div className={'modal-mask' + (isTop ? ' is-top' : '')}
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div ref={panelRef} className="modal palette" role="dialog" aria-modal="true" aria-label="快速捕获"
+        onMouseDown={e => e.stopPropagation()}>
+        <input ref={inputRef} className="input palette-input" autoFocus
+          placeholder="随手写点什么，回车保存…" value={text}
+          aria-describedby="palette-hint" aria-invalid={!!err}
+          onChange={e => { setText(e.target.value); setHl(-1); setErr('') }}
+          onKeyDown={onKeyDown} />
+        <div className="palette-hint" id="palette-hint" role="status" aria-live="polite">
+          <span className="chip">✎ 默认存灵感</span>
+          {text.includes('#待办') && <span className="chip">☑ #待办 存待办</span>}
+          {text.includes('#工作') && <span className="chip">⌂ #工作 待办归工作</span>}
+          <span className="chip">⇧↵ 保存并保留</span>
+          <span className="chip">Esc 关闭</span>
+          {text.length > 0 && <span className="chip">清空输入后 ↑↓ 可操作最近捕获</span>}
+        </div>
+        {err && <div className="palette-error" role="alert">{err}</div>}
+        {recent.length > 0 && <div className="palette-recent">
+          <div className="palette-recent-head" onClick={() => setExpanded(v => !v)}>
+            最近捕获 {expanded ? '⌃' : '⌄'}
+          </div>
+          {expanded && recent.map((r, i) => <div key={r.id}
+            className={`palette-recent-row ${hl === i ? 'is-hl' : ''}`}>
+            <span className="idx" aria-hidden="true">{i + 1}</span>
+            <span style={{ flex: 1, textDecoration: r.done_flag === '1' ? 'line-through' : undefined }}>
+              {r.done_flag === '1' ? '✓ 已成文 · ' : ''}{r.content}
+            </span>
+            {r.done_flag !== '1' && <button className="btn btn-sm" onClick={() => markDone(r.id)}>↩ 标记完成</button>}
+          </div>)}
+        </div>}
+        <div className="modal-foot">
+          <button className="btn btn-primary" disabled={busy || !text.trim()}
+            data-busy={busy ? '' : undefined} onClick={() => submit(false)}>
+            {busy ? '保存中…' : '保存'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const [tools, setTools] = useState<Tool[]>([])
+  useEffect(() => { api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items)) }, [])
+  const toggle = async (t: Tool) => {
+    await api.update('tools', t.id, { visible: t.visible ? 0 : 1 })
+    setTools(ts => ts.map(x => x.id === t.id ? { ...x, visible: x.visible ? 0 : 1 } : x))
+    onChanged()
+  }
+  return (
+    <Modal title="工具管理" onClose={onClose}>
+      <div className="paste-hint" style={{ marginBottom: 10 }}>右键 tab 可编辑名称与序号；此处控制显隐。</div>
+      {tools.map(t => <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
+        <span className="mono" style={{ color: 'var(--cinnabar)' }}>{t.id}</span>
+        <span style={{ flex: 1 }}>{t.name} · {t.display_name}</span>
+        <button className="btn btn-sm" onClick={() => toggle(t)}>{t.visible ? '隐藏' : '显示'}</button>
+      </div>)}
+      <div className="modal-foot"><button className="btn btn-primary" onClick={onClose}>完成</button></div>
+    </Modal>
+  )
+}
+
+export default function App() {
+  return <AuthGate><Shell /></AuthGate>
+}

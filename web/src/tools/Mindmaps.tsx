@@ -1,0 +1,667 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import MindElixir from 'mind-elixir'
+import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
+import nodeMenu from '@mind-elixir/node-menu'
+import { api } from '../api'
+import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer } from '../components'
+import '../mindmap.css'
+
+/* v4 快捷键分组表：工具栏「? 快捷键」面板与键位实现共用同一份数据 */
+const SHORTCUTS: { group: string; items: [string, string][] }[] = [
+  {
+    group: '编辑节点', items: [
+      ['Enter', '插入同级节点（下方）'],
+      ['⇧ Enter', '插入父节点'],
+      ['⌘ Enter / Insert', '插入子节点'],
+      ['F2 / ⌘ E', '编辑节点文字'],
+      ['Delete / Backspace', '删除选中节点'],
+      ['Space', '折叠 / 展开子节点'],
+      ['⌘ ↑ / ⌘ ↓', '上移 / 下移当前节点'],
+      ['⌘ Z / ⌘ ⇧ Z', '撤销 / 重做'],
+    ],
+  },
+  {
+    group: '导航与视图', items: [
+      ['↑ ↓ ← →', '在节点间移动选择'],
+      ['Home', '选中根节点'],
+      ['⌘ 0 / ⌘ )', '回到中心 / 适应画布'],
+      ['⌘ + / ⌘ -', '放大 / 缩小'],
+      ['⌘ ⇧ ↑ / ⌘ ⇧ ↓', '全部展开 / 全部折叠'],
+      ['1 / 2 / 3 / 4', '布局：左 / 右 / 双侧 / 向下'],
+      ['Tab', '焦点导航（保留，不拦截）'],
+    ],
+  },
+  {
+    group: '模式与文件', items: [
+      ['F', '专注窗口（放大编辑，非全屏）'],
+      ['⌘ /', '画布 / 大纲 切换'],
+      ['?', '打开本快捷键面板'],
+      ['⌘ S', '立即保存'],
+      ['⌘ ⇧ E', '导出 Markdown'],
+      ['⌘ ⇧ M', '新建脑图'],
+      ['Esc', '退出专注 / 关闭面板 / 取消选中'],
+    ],
+  },
+]
+
+/* ==================================================================
+   数据契约：legacy 树 {id,text,children} 始终是权威格式。
+   后端 /api/export/mindmap/{id}/md 依赖 node.text + node.children，
+   绝不把 ME 的 {nodeData:{...}} 回写覆盖 data_json。
+   ME 专有字段只挂在节点的 me 上，不改名、不提升层级。
+   ================================================================== */
+interface Node { id: string; text: string; children?: Node[]; me?: Record<string, any> }
+const newId = () => Math.random().toString(36).slice(2, 9)
+const rootNode = (text: string): Node => ({ id: newId(), text, children: [] })
+const sample = (): Node => ({
+  id: newId(), text: '中心主题', children: [
+    { id: newId(), text: '分支一', children: [{ id: newId(), text: '子节点' }] },
+    { id: newId(), text: '分支二', children: [] },
+  ],
+})
+
+function toME(tree: Node): MindElixirData {
+  const conv = (n: Node): NodeObj => {
+    const o: NodeObj = { id: n.id, topic: n.text }
+    if (n.children?.length) o.children = n.children.map(conv)
+    if (n.me?.expanded !== undefined) o.expanded = n.me.expanded
+    if (n.me?.branchColor) o.branchColor = n.me.branchColor
+    return o
+  }
+  const nodeData = conv(tree)
+  ;(nodeData as any).root = true
+  return { nodeData, direction: tree.me?.direction ?? MindElixir.SIDE }
+}
+function fromME(data: MindElixirData): Node {
+  const conv = (n: NodeObj): Node => {
+    const o: Node = { id: n.id, text: n.topic }
+    if (n.children?.length) o.children = n.children.map(conv)
+    if (n.expanded !== undefined || n.branchColor) {
+      o.me = { ...(n.expanded !== undefined ? { expanded: n.expanded } : {}), ...(n.branchColor ? { branchColor: n.branchColor } : {}) }
+    }
+    return o
+  }
+  const root = conv(data.nodeData)
+  // v4：把画布方向一并落库，避免切换布局后保存又退回默认双侧
+  root.me = { ...(root.me || {}), direction: data.direction }
+  return root
+}
+/** 惰性迁移：兼容 legacy / ME 两种历史格式；空内容或解析失败不覆盖原数据 */
+function parseAny(raw: string): Node {
+  try {
+    const o = JSON.parse(raw || '')
+    if (o?.nodeData) return fromME(o as MindElixirData)
+    if (o && typeof o.id === 'string' && typeof o.text === 'string') return o as Node
+  } catch { /* 空内容 / 脏数据：用示例树展示，但不立刻写库 */ }
+  return sample()
+}
+
+/* ---------- 折页线：纯 H/V/L 折角，零贝塞尔、零 Q/C ---------- */
+function foldMain(p: MainLineParams): string {
+  const { pT, pL, pW, pH, cT, cL, cW, cH, direction } = p
+  if (direction === 'down') {
+    const sx = pL + pW / 2, sy = pT + pH, ex = cL + cW / 2, ey = cT
+    const my = sy + Math.max(8, (ey - sy) / 2)
+    return `M ${sx} ${sy} V ${my} H ${ex} V ${ey}`
+  }
+  const y0 = pT + pH / 2, y1 = cT + cH / 2
+  if (Math.abs(y1 - y0) < 20) return direction === 'lhs'
+    ? `M ${pL} ${y0} H ${cL + cW}`
+    : `M ${pL + pW} ${y0} H ${cL}`
+  const d = y1 > y0 ? 10 : -10
+  if (direction === 'lhs') {
+    const sx = pL, k = sx - 12, ex = cL + cW
+    return `M ${sx} ${y0} H ${k} L ${k - 10} ${y0 + d} V ${y1 - d} L ${k} ${y1} H ${ex}`
+  }
+  const sx = pL + pW, k = sx + 12, ex = cL
+  return `M ${sx} ${y0} H ${k} L ${k + 10} ${y0 + d} V ${y1 - d} L ${k} ${y1} H ${ex}`
+}
+function foldSub(this: any, p: SubLineParams): string {
+  const { pT, pL, pW, pH, cT, cL, cW, cH, direction, isFirst } = p
+  const gap = parseInt(this?.container?.style?.getPropertyValue('--node-gap-x')) || 30
+  if (direction === 'down') {
+    const sx = pL + pW / 2, sy = pT + pH, ex = cL + cW / 2
+    return `M ${sx} ${sy} V ${sy + 10} H ${ex} V ${cT}`
+  }
+  const sy = isFirst ? pT + pH / 2 : pT + pH, ey = cT + cH
+  if (direction === 'lhs') {
+    const sx = pL, k = sx - gap / 2, ex = cL + gap
+    return `M ${sx} ${sy} H ${k} V ${ey} H ${ex}`
+  }
+  const sx = pL + pW, k = sx + gap / 2, ex = cL + cW - gap
+  return `M ${sx} ${sy} H ${k} V ${ey} H ${ex}`
+}
+
+/* 颜色键用 var(--token) → 主题零重建联动；几何/尺寸键必须是具体 px，
+   因为 ME 的 generateSubBranch 会 parseInt() 读内联值，var() 会得到 NaN。 */
+const THEME: Theme = {
+  name: 'Living Proof', type: 'light',
+  palette: ['#6B7412', '#2F6A5E', '#9A4F22', '#4B5159'],
+  cssVar: {
+    '--node-gap-x': '30px', '--node-gap-y': '10px',
+    '--main-gap-x': '65px', '--main-gap-y': '45px',
+    '--root-radius': '2px', '--main-radius': '2px',
+    '--root-color': 'var(--color-bg)', '--root-bgcolor': 'var(--color-accent)',
+    '--root-border-color': 'var(--color-accent)',
+    '--main-border': '2px solid var(--color-accent)',
+    '--main-color': 'var(--color-text)', '--main-bgcolor': 'var(--color-surface)',
+    '--main-bgcolor-transparent': 'var(--color-surface)',
+    '--topic-padding': '6px', '--color': 'var(--color-text)',
+    '--bgcolor': 'var(--color-bg)', '--selected': 'var(--color-accent)',
+    '--accent-color': 'var(--color-accent)', '--panel-color': 'var(--color-text)',
+    '--panel-bgcolor': 'var(--color-surface)',
+    '--panel-border-color': 'var(--color-border-strong)', '--map-padding': '50px 80px',
+  },
+  generateMainBranch: foldMain,
+  generateSubBranch: foldSub,
+}
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+const hhmm = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/* ---------- 大纲（阅读模式） ---------- */
+function OutlineView({ tree, onPick, selected }: { tree: Node; onPick: (id: string) => void; selected: string }) {
+  const walk = (n: Node, depth: number): React.ReactNode => (
+    <div key={n.id} role="treeitem" aria-selected={selected === n.id} tabIndex={0}
+      className={`mm-node ${depth === 0 ? 'root' : ''} ${selected === n.id ? 'is-sel' : ''}`}
+      onClick={() => onPick(n.id)}>
+      {n.text}
+      {!!n.children?.length && <div role="group" className="mm-children">
+        {n.children.map(c => walk(c, depth + 1))}
+      </div>}
+    </div>
+  )
+  return <div className="mm-outline" role="tree" aria-label="脑图大纲">{walk(tree, 0)}</div>
+}
+
+/* ---------- 自研小地图：160×110，节点缩略 + 视口框 + 点击定位 ---------- */
+function MiniMap({ mind, rev }: { mind: MindElixir | null; rev: number }) {
+  const [boxes, setBoxes] = useState<{ id: string; x: number; y: number; w: number; h: number }[]>([])
+  const [frame, setFrame] = useState({ x: 0, y: 0, w: 160, h: 110, k: 1, minX: 0, minY: 0 })
+  const [collapsed, setCollapsed] = useState(false)
+
+  useEffect(() => {
+    if (!mind || collapsed) return
+    const t = window.setTimeout(() => {
+      const mapCanvas = mind.map?.querySelector<HTMLElement>('.map-canvas')
+      const tpcEls = Array.from(mind.nodes?.querySelectorAll<HTMLElement>('.me-tpc') || [])
+      if (!mapCanvas || !tpcEls.length) return
+      const scale = mind.scaleVal || 1
+      const base = mapCanvas.getBoundingClientRect()
+      const cr = mind.container.getBoundingClientRect()
+      const raw = tpcEls.map(el => {
+        const r = el.getBoundingClientRect()
+        return { id: (el as any).nodeObj?.id || '', x: (r.left - base.left) / scale, y: (r.top - base.top) / scale, w: r.width / scale, h: r.height / scale }
+      })
+      const minX = Math.min(...raw.map(r => r.x)), minY = Math.min(...raw.map(r => r.y))
+      const maxX = Math.max(...raw.map(r => r.x + r.w)), maxY = Math.max(...raw.map(r => r.y + r.h))
+      const k = Math.min(150 / Math.max(maxX - minX, 1), 100 / Math.max(maxY - minY, 1))
+      const ox = (160 - (maxX - minX) * k) / 2, oy = (110 - (maxY - minY) * k) / 2
+      setBoxes(raw.map(r => ({ id: r.id, x: (r.x - minX) * k + ox, y: (r.y - minY) * k + oy, w: Math.max(2, r.w * k), h: Math.max(2, r.h * k) })))
+      setFrame({
+        x: ((cr.left - base.left) / scale - minX) * k + ox,
+        y: ((cr.top - base.top) / scale - minY) * k + oy,
+        w: cr.width / scale * k, h: cr.height / scale * k, k, minX, minY,
+      })
+    }, 60)
+    return () => window.clearTimeout(t)
+  }, [mind, rev, collapsed])
+
+  const pick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!mind) return
+    const r = e.currentTarget.getBoundingClientRect()
+    const px = (e.clientX - r.left) / r.width * 160
+    const py = (e.clientY - r.top) / r.height * 110
+    let best: { id: string; d: number } | null = null
+    for (const b of boxes) {
+      const d = Math.abs(b.x + b.w / 2 - px) + Math.abs(b.y + b.h / 2 - py)
+      if (!best || d < best.d) best = { id: b.id, d }
+    }
+    if (!best?.id) return
+    try { mind.scrollIntoView(mind.findEle(best.id), true) } catch { /* 节点已折叠时忽略 */ }
+  }
+
+  return <div className="mm-minimap">
+    <button className="mm-minimap-toggle" onClick={() => setCollapsed(v => !v)} aria-label={collapsed ? '展开小地图' : '收起小地图'}>▣</button>
+    {!collapsed && <svg viewBox="0 0 160 110" role="img" aria-label="脑图小地图，点击节点可定位" onClick={pick}>
+      {boxes.map(b => <rect key={b.id} x={b.x} y={b.y} width={b.w} height={b.h} className="mm-mini-node" />)}
+      <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} className="mm-mini-view" />
+    </svg>}
+  </div>
+}
+
+/** 专注窗口注册进全局浮层栈：Esc 由 App 统一 closeTop 关闭，
+ *  且不与 Modal / 捕获面板的 Esc 顺序打架；切 tab 时由组件自行退栈。 */
+function FocusEscLayer({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayer(onClose, ref)
+  return null
+}
+
+/* ==================================================================
+   主组件
+   ================================================================== */
+export function Mindmaps() {
+  const [maps, setMaps] = useState<any[]>([])
+  const [current, setCurrent] = useState<any>(null)
+  const [titleEdit, setTitleEdit] = useState('')
+  const [q, setQ] = useState('')
+  const [mode, setMode] = useState<string>(() => localStorage.getItem('wb.mm.mode') || (window.innerWidth <= 600 ? 'outline' : 'canvas'))
+  const [outline, setOutline] = useState<Node>(sample())
+  const [selected, setSelected] = useState('')
+  const [saveState, setSaveState] = useState<SaveState>('idle')
+  const [savedAt, setSavedAt] = useState('')
+  const [scale, setScale] = useState(1)
+  const [rev, setRev] = useState(0)
+  const [confirmDel, setConfirmDel] = useState<{ map?: any; node?: string } | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null)
+  const [focused, setFocused] = useState(false)   // v4 专注窗口（放大但非全屏）
+  const [showHelp, setShowHelp] = useState(false) // v4 快捷键帮助
+
+  const mountRef = useRef<HTMLDivElement>(null)
+  const mindRef = useRef<MindElixir | null>(null)
+  const currentRef = useRef<any>(null)
+  const titleRef = useRef('')
+  const dirtyRef = useRef(false)
+  const timerRef = useRef<number | undefined>(undefined)
+  const seqRef = useRef(0)
+  const initializedRef = useRef(false)
+
+  currentRef.current = current
+  titleRef.current = titleEdit
+
+  const load = () => api.list('mindmaps', { size: 500 }).then(r => setMaps(r.items))
+  useEffect(() => { load() }, [])
+  // 从脑图详情返回列表时刷新，使 updated_at 与标题保持最新
+  useEffect(() => { if (!current) load() }, [current])
+
+  const bump = useCallback(() => setRev(v => v + 1), [])
+
+  /* ---------- 保存：800ms 防抖 + seq 防旧响应覆盖 ---------- */
+  const flush = useCallback(async () => {
+    window.clearTimeout(timerRef.current)
+    const m = mindRef.current, c = currentRef.current
+    if (!m || !c || !dirtyRef.current) return
+    const seq = ++seqRef.current
+    const legacy = fromME(m.getData())
+    setSaveState('saving')
+    try {
+      await api.update('mindmaps', c.id, { title: titleRef.current, data_json: JSON.stringify(legacy) })
+      if (seq !== seqRef.current) return
+      dirtyRef.current = false
+      setSaveState('saved'); setSavedAt(hhmm())
+      load()
+    } catch (e: any) {
+      if (seq === seqRef.current) { setSaveState('error'); toast('保存失败：' + e.message, 'error') }
+    }
+  }, [])
+  const schedule = useCallback(() => {
+    dirtyRef.current = true
+    setSaveState('saving')
+    window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => void flush(), 800)
+  }, [flush])
+  /** keepalive 兜底：页面隐藏 / 关闭时用原生 fetch keepalive。
+   *  复用 seq 计数：递增后使任何挂起的 flush 旧响应失效，杜绝竞态覆盖；
+   *  同时清除防抖定时器，避免 keepalive 已落库后 800ms 的旧 flush 再写一次。 */
+  const flushKeepalive = useCallback(() => {
+    const m = mindRef.current, c = currentRef.current
+    if (!m || !c || !dirtyRef.current) return
+    window.clearTimeout(timerRef.current)
+    const seq = ++seqRef.current
+    dirtyRef.current = false
+    try {
+      fetch(`/api/data/mindmaps/${c.id}`, {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: titleRef.current, data_json: JSON.stringify(fromME(m.getData())) }),
+        keepalive: true,
+      }).catch(() => {})
+    } catch {
+      // 卸载期异常：seq 已递增，恢复脏标记以免静默丢数据
+      dirtyRef.current = true
+    }
+  }, [])
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') flushKeepalive() }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('beforeunload', flushKeepalive)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('beforeunload', flushKeepalive)
+    }
+  }, [flushKeepalive])
+
+  /* ---------- 实例生命周期：只在「打开另一张图」时重建 ---------- */
+  useEffect(() => {
+    if (!current) { mindRef.current = null; initializedRef.current = false; return }
+    const el = mountRef.current
+    if (!el) return
+    let mind: MindElixir
+    try {
+      mind = new MindElixir({
+        el, direction: MindElixir.SIDE, theme: THEME,
+        keypress: false,          // 禁用默认键位：默认 onkeydown 连 Tab 焦点导航都吞
+        allowUndo: true, editable: true, contextMenu: true, toolBar: true,
+        alignment: 'root', scaleMin: .3, scaleMax: 2,
+        newTopicName: '新节点',
+      })
+    } catch (e: any) { toast('脑图画布初始化失败：' + e.message, 'error'); return }
+    mindRef.current = mind
+    mind.install(nodeMenu)
+    mind.bus.addListener('operation', () => { schedule(); bump() })
+    mind.bus.addListener('scale', (s: number) => { setScale(s); bump() })
+    mind.bus.addListener('linkDiv', () => bump())
+    mind.bus.addListener('selectNodes', (nodes: any[]) => {
+      if (nodes?.[0]) setSelected(nodes[0].id)
+      bump()
+    })
+    mind.init(toME(parseAny(current.data_json || '')))
+      .catch((e: any) => toast('脑图数据加载失败：' + (e?.message || e), 'error'))
+    initializedRef.current = true
+    setSaveState('idle'); dirtyRef.current = false
+    setRev(v => v + 1)
+
+    return () => {
+      window.clearTimeout(timerRef.current)
+      if (dirtyRef.current) void flush()
+      try { mind.destroy() } catch { /* 已卸载 */ }
+      if (mindRef.current === mind) mindRef.current = null
+      initializedRef.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id])
+
+  /* Esc（无覆盖层时）取消选中；切 tab 时自动退出专注，避免浮层残留 */
+  useEffect(() => {
+    const onUnselect = () => { try { mindRef.current?.clearSelection(); setSelected('') } catch { /* noop */ } }
+    const onExitFocus = () => setFocused(false)
+    window.addEventListener('wb-mm-unselect', onUnselect)
+    window.addEventListener('wb-mm-exit-focus', onExitFocus)
+    return () => {
+      window.removeEventListener('wb-mm-unselect', onUnselect)
+      window.removeEventListener('wb-mm-exit-focus', onExitFocus)
+    }
+  }, [])
+
+  /* 专注窗口：CSS 尺寸变化后 ME 不会自动重排，手动 toCenter + 小地图重算。
+     关键：DOM 不移动、实例不重建，视口 / 选中 / undo 历史全部保留。 */
+  const toggleFocus = useCallback(() => setFocused(v => !v), [])
+
+  useEffect(() => {
+    document.body.classList.toggle('mm-focus-open', focused)
+    const t = window.setTimeout(() => {
+      const m = mindRef.current
+      if (m) { try { m.toCenter() } catch { /* noop */ } }
+      bump()
+    }, 220)
+    return () => { window.clearTimeout(t); document.body.classList.remove('mm-focus-open') }
+  }, [focused, bump])
+
+  /* ---------- 键位（keypress:false 后自实现） ---------- */
+  const onCanvasKey = (e: React.KeyboardEvent) => {
+    const m = mindRef.current
+    if (!m) return
+    const mod = e.metaKey || e.ctrlKey
+    if (mod && (e.key.toLowerCase() === 'k' || /^[1-9]$/.test(e.key))) return // 全局优先
+    if (e.key === 'Escape') return
+    if (e.key === 'Tab') return                       // 焦点导航，绝不 preventDefault
+    if ((document.activeElement as HTMLElement)?.id === 'input-box') return
+
+    /* ---- v4 文件 / 模式 ---- */
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
+      e.preventDefault(); if (currentRef.current) api.exportMindmap(currentRef.current.id); return
+    }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); void newMap(); return }
+    if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); setShowHelp(true); return }
+    if (!mod && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); toggleFocus(); return }
+
+    /* ---- v4 布局方向 / 全局展开折叠 ---- */
+    if (!mod && ['1', '2', '3', '4'].includes(e.key)) {
+      e.preventDefault()
+      try {
+        const n = Number(e.key)
+        if (n === 1) void m.initLeft()
+        else if (n === 2) void m.initRight()
+        else if (n === 3) void m.initSide()
+        else void m.initDown()
+        schedule()
+      } catch { /* noop */ }
+      return
+    }
+    if (mod && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      try {
+        const rootId = m.getData().nodeData.id
+        m.expandNodeAll(m.findEle(rootId), e.key === 'ArrowUp')
+        schedule()
+      } catch { /* noop */ }
+      return
+    }
+
+    /* ---- 原有键位 ---- */
+    if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); void flush(); return }
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return }
+    if (mod && (e.key === '0' || e.key === ')')) { e.preventDefault(); e.shiftKey ? m.scaleFit() : m.toCenter(); return }
+    if (mod && (e.key === '=' || e.key === '+' || e.key === '-')) {
+      e.preventDefault(); m.scale(Math.max(.3, Math.min(2, m.scaleVal + (e.key === '-' ? -.1 : .1)))); return
+    }
+    if (mod && e.key === '/') { e.preventDefault(); switchMode(mode === 'canvas' ? 'outline' : 'canvas'); return }
+    if (mod && e.key === 'Enter') { e.preventDefault(); void m.addChild().then(() => { try { m.beginEdit() } catch { /* noop */ } }); return }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      try { const rootId = m.getData().nodeData.id; m.selectNode(m.findEle(rootId)); m.toCenter() } catch { /* noop */ }
+      return
+    }
+    if (e.shiftKey && e.key === 'Enter') { e.preventDefault(); void m.insertParent(); return }
+    if (e.key === 'Insert') { e.preventDefault(); void m.addChild(); return }
+    if (e.key === 'Enter') { e.preventDefault(); void m.insertSibling('after'); return }
+    if (e.key === 'F2' || (mod && e.key.toLowerCase() === 'e')) { e.preventDefault(); void m.beginEdit(); return }
+    if (mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      if (e.key === 'ArrowUp') void m.moveUpNode()
+      else void m.moveDownNode()
+      return
+    }
+    if (e.key === ' ' && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault()
+      const t = m.currentNode
+      if (t) m.expandNode(t, !((t as any).nodeObj?.expanded ?? true))
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault()
+      const t = m.currentNode
+      if (t && !(t as any).nodeObj?.root) setConfirmDel({ node: (t as any).nodeObj?.id })
+      return
+    }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault(); navigate(m, e.key); return
+    }
+  }
+  const navigate = (m: MindElixir, key: string) => {
+    const cur = (m.currentNode as any)?.nodeObj
+    if (!cur) return
+    const root = m.getData().nodeData
+    const find = (n: NodeObj, id: string, parent?: NodeObj, idx = 0): { node: NodeObj; parent?: NodeObj; idx: number } | null => {
+      if (n.id === id) return { node: n, parent, idx }
+      for (let i = 0; i < (n.children?.length || 0); i++) {
+        const r = find(n.children![i], id, n, i)
+        if (r) return r
+      }
+      return null
+    }
+    const hit = find(root, cur.id)
+    if (!hit) return
+    let target: NodeObj | undefined
+    if (key === 'ArrowLeft') target = hit.parent || hit.node.children?.[0]
+    else if (key === 'ArrowRight') target = hit.node.children?.[0]
+    else if (hit.parent?.children) {
+      const i = hit.idx + (key === 'ArrowDown' ? 1 : -1)
+      target = hit.parent.children[Math.max(0, Math.min(hit.parent.children.length - 1, i))]
+    }
+    if (target?.id) { try { m.selectNode(m.findEle(target.id)) } catch { /* 折叠不可见 */ } }
+  }
+
+  /* ---------- 双模式 ---------- */
+  const switchMode = (next: string) => {
+    const m = mindRef.current
+    if (m && next === 'outline') {
+      setOutline(fromME(m.getData()))
+      void flush()
+    }
+    setMode(next)
+    localStorage.setItem('wb.mm.mode', next)
+    if (next === 'canvas' && m) window.setTimeout(() => { try { m.toCenter() } catch { /* noop */ } }, 60)
+  }
+
+  const openMap = (m: any) => {
+    void flush()
+    setFocused(false); setCurrent(m); setTitleEdit(m.title); setSelected('')
+  }
+  const back = () => { void flush(); setFocused(false); setCurrent(null); setSelected('') }
+  const newMap = async () => {
+    const r = await api.create('mindmaps', { title: '未命名脑图', data_json: JSON.stringify(sample()) })
+    await load(); openMap(r); toast('已创建')
+  }
+  const removeMap = async (m: any) => {
+    await api.remove('mindmaps', m.id); await load(); setConfirmDel(null); toast('已删除')
+  }
+  const deleteNode = () => {
+    const m = mindRef.current
+    const id = confirmDel?.node
+    setConfirmDel(null)
+    if (!m || !id) return
+    try { m.removeNodes([m.findEle(id)]); schedule() } catch { /* 根节点不可删 */ }
+  }
+  const commitRename = () => {
+    const m = mindRef.current
+    if (!m || !renaming) return
+    try { m.setNodeTopic(m.findEle(renaming.id), renaming.text); schedule() } catch { /* noop */ }
+    setRenaming(null)
+  }
+
+  const filtered = maps.filter(m => (m.title || '').toLowerCase().includes(q.toLowerCase()))
+  const saveLabel = saveState === 'saving' ? '保存中…'
+    : saveState === 'error' ? '保存失败 · 重试'
+    : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
+
+  return <div className="layout">
+    <div className="main-col">
+      {!current ? <>
+        <div className="toolbar">
+          <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
+          <button className="btn btn-primary" onClick={newMap}>＋ 新建脑图</button>
+        </div>
+        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 Markdown</div> : <div className="thumb-grid">
+          {filtered.map(m => <div key={m.id} className="card">
+            <div style={{ fontWeight: 600 }}>{m.title}</div>
+            <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <button className="btn btn-sm" onClick={() => openMap(m)}>打开</button>
+              <button className="btn btn-sm" onClick={() => api.exportMindmap(m.id)}>导出 MD</button>
+              <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel({ map: m })}>删除</button>
+            </div>
+          </div>)}
+        </div>}
+      </> : <>
+        {/* 专注窗口：只切换 CSS 定位，DOM 节点不移动 → ME 实例不销毁、不丢视口/选中/undo */}
+        <div className={`mm-stage-wrap ${focused ? 'is-focused' : ''}`}>
+        {focused && <div className="mm-focus-head">
+          <span className="mm-focus-mark" aria-hidden="true">▮▮</span>
+          <strong>{titleEdit || '未命名脑图'}</strong>
+          <span className="mm-focus-tag">专注窗口 · 非全屏</span>
+          <span className="spacer" style={{ marginLeft: 'auto' }} />
+          <button className="btn btn-sm" onClick={() => setShowHelp(true)}>? 快捷键</button>
+          <button className="btn btn-sm" onClick={() => setFocused(false)}>⤡ 还原（Esc）</button>
+        </div>}
+        <div className="mm-stage-inner">
+        <div className="toolbar">
+          <button className="btn" onClick={back}>← 返回</button>
+          <input className="input" aria-label="脑图标题" value={titleEdit}
+            onChange={e => { setTitleEdit(e.target.value); schedule() }} style={{ maxWidth: 220 }} />
+          <button className="btn btn-sm" onClick={() => void flush()}>立即保存</button>
+          <button className="btn btn-sm" onClick={() => api.exportMindmap(current.id)}>导出 MD</button>
+          <span className={'mm-save mm-save--' + saveState} role="status" onClick={() => saveState === 'error' && void flush()}>
+            {saveLabel}
+          </span>
+        </div>
+        <Subtabs items={[{ key: 'canvas', label: '画布' }, { key: 'outline', label: '大纲' }]}
+          value={mode} onChange={switchMode} />
+        <div className="mindmap-toolbar">
+          <button className="btn btn-sm" onClick={() => void mindRef.current?.addChild()}>＋ 子节点</button>
+          <button className="btn btn-sm" onClick={() => void mindRef.current?.insertSibling('after')}>＋ 同级</button>
+          <button className="btn btn-sm" onClick={() => {
+            const n = (mindRef.current?.currentNode as any)?.nodeObj
+            if (n) setRenaming({ id: n.id, text: n.topic })
+          }}>编辑文字</button>
+          <button className="btn btn-sm" onClick={() => void mindRef.current?.undo()}>↶ 撤销</button>
+          <button className="btn btn-sm" onClick={() => void mindRef.current?.redo()}>↷ 重做</button>
+          <button className="btn btn-sm" onClick={() => mindRef.current?.toCenter()}>居中</button>
+          <button className="btn btn-sm" onClick={() => mindRef.current?.scaleFit()}>适应</button>
+          <button className="btn btn-sm btn-danger" onClick={() => {
+            const n = (mindRef.current?.currentNode as any)?.nodeObj
+            if (n && !n.root) setConfirmDel({ node: n.id })
+          }}>删除节点</button>
+          <button className="btn btn-sm mm-focus-btn" onClick={toggleFocus} aria-pressed={focused}>
+            {focused ? '⤡ 还原' : '⤢ 专注窗口'}
+          </button>
+          <button className="btn btn-sm" onClick={() => setShowHelp(true)} aria-label="查看快捷键">? 快捷键</button>
+          <span className="mm-scale" role="status">{Math.round(scale * 100)}%</span>
+          <span className="paste-hint">F 放大 · ? 快捷键 · F2 编辑 · Space 折叠</span>
+        </div>
+        <div id="panel-canvas" className={`mm-layer ${mode === 'canvas' ? 'is-active' : ''}`}>
+          <div className="mindmap-canvas" tabIndex={0} role="application" aria-label="思维导图画布"
+            onKeyDown={onCanvasKey}>
+            <div ref={mountRef} className="mm-mount" />
+            <MiniMap mind={mindRef.current} rev={rev} />
+            <div className="mm-registration" aria-hidden="true" />
+          </div>
+        </div>
+        <div id="panel-outline" className={`mm-layer ${mode === 'outline' ? 'is-active' : ''}`}>
+          <div className="mindmap-canvas mm-outline-wrap">
+            <OutlineView tree={outline} selected={selected} onPick={id => {
+              setSelected(id)
+              const m = mindRef.current
+              if (m) { try { m.selectNode(m.findEle(id)) } catch { /* noop */ } }
+            }} />
+          </div>
+        </div>
+        </div>
+        </div>
+      </>}
+    </div>
+    <div className="side">
+      <SideCard label="脑图数" value={maps.length} hint="画布 / 大纲双模式" />
+      <div className="paste-hint" role="note">数据以 legacy 树存本项目 SQLite；保留 MD 导出，自动保存 800ms 防抖。按 F 可放大为专注窗口。</div>
+    </div>
+
+    {/* 专注遮罩与 Esc 栈：点击遮罩或按 Esc 还原，Modal 仍在其上层 */}
+    {focused && current && <>
+      <div className="mm-focus-scrim" onClick={() => setFocused(false)} aria-hidden="true" />
+      <FocusEscLayer onClose={() => setFocused(false)} />
+    </>}
+    {showHelp && <Modal title="脑图快捷键" onClose={() => setShowHelp(false)} className="mm-help-modal">
+      <div className="mm-help-intro">画布获得焦点时生效 · <kbd>F</kbd> 放大为专注窗口 · <kbd>?</kbd> 随时打开本面板</div>
+      {SHORTCUTS.map(g => <section key={g.group} className="mm-help-group">
+        <h4>{g.group}</h4>
+        <dl>{g.items.map(([k, d]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>
+      </section>)}
+      <div className="modal-foot"><button className="btn btn-primary" onClick={() => setShowHelp(false)}>知道了</button></div>
+    </Modal>}
+
+    {confirmDel?.map && <Confirm text={`确认删除脑图「${confirmDel.map.title}」？`}
+      onCancel={() => setConfirmDel(null)} onConfirm={() => void removeMap(confirmDel.map)} />}
+    {confirmDel?.node && <Confirm text="确认删除选中节点？根节点不可删除。"
+      onCancel={() => setConfirmDel(null)} onConfirm={deleteNode} />}
+    {renaming && <Modal title="编辑节点文字" onClose={() => setRenaming(null)}>
+      <Field label="节点文字"><input className="input" autoFocus value={renaming.text}
+        onChange={e => setRenaming({ ...renaming, text: e.target.value })}
+        onKeyDown={e => e.key === 'Enter' && commitRename()} /></Field>
+      <div className="modal-foot">
+        <button className="btn" onClick={() => setRenaming(null)}>取消</button>
+        <button className="btn btn-primary" onClick={commitRename}>保存</button>
+      </div>
+    </Modal>}
+  </div>
+}

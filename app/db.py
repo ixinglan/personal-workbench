@@ -1,0 +1,123 @@
+"""SQLite 数据层：WAL 模式、Schema 自初始化、tools 注册表。"""
+import sqlite3
+from datetime import datetime
+
+from .settings import DB_PATH, ensure_dirs
+
+# 每张表统一用 TEXT 存字段，前端负责类型转换；id/时间戳由后端生成。
+SCHEMAS = {
+    "tools": {
+        "columns": {
+            "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "display_name": "TEXT",
+            "en_label": "TEXT", "ord": "INTEGER", "visible": "INTEGER",
+            "view_type": "TEXT", "scope_enabled": "INTEGER", "created_at": "TEXT",
+        },
+        "seed": [
+            ("01", "总览", "工作台总览", "DASHBOARD", 1, 1, "dashboard", 0),
+            ("02", "服务器", "服务器登记台", "SERVERS", 2, 1, "table", 0),
+            ("03", "待办", "待办清单", "TODOS", 3, 1, "capsule", 1),
+            ("04", "灵感", "灵感收集箱", "IDEAS", 4, 1, "list", 1),
+            ("05", "随记", "随记与资料", "NOTES & FILES", 5, 1, "composite", 0),
+            ("06", "任务", "日常任务", "TASKS", 6, 1, "board", 1),
+            ("07", "部署", "部署记录", "DEPLOY LOG", 7, 1, "timeline", 0),
+            ("08", "脑图", "思维导图", "MINDMAP", 8, 1, "canvas", 0),
+            ("09", "私档", "私人档案", "PRIVATE VAULT", 9, 1, "vault", 0),
+        ],
+    },
+    "servers": {"columns": {
+        "id": "TEXT PRIMARY KEY", "ip": "TEXT NOT NULL", "port": "TEXT", "username": "TEXT",
+        "password": "TEXT", "purpose": "TEXT", "note": "TEXT", "env": "TEXT",
+        "expiry_date": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }, "encrypted": ["password"]},
+    "todos": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
+        "priority": "TEXT", "due_date": "TEXT", "scope": "TEXT", "status": "TEXT",
+        "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "ideas": {"columns": {
+        "id": "TEXT PRIMARY KEY", "content": "TEXT NOT NULL", "tags": "TEXT",
+        "scope": "TEXT", "status": "TEXT", "done_flag": "TEXT", "done_note": "TEXT",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "notes": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT", "content": "TEXT", "source": "TEXT",
+        "tags": "TEXT", "done_flag": "TEXT", "done_note": "TEXT", "images": "TEXT",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "tasks": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
+        "status": "TEXT", "scope": "TEXT", "directory": "TEXT", "priority": "TEXT",
+        "progress": "TEXT", "due_date": "TEXT", "next_step": "TEXT", "note": "TEXT",
+        "last_active": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "deployments": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "env_type": "TEXT",
+        "server_id": "TEXT", "target": "TEXT", "version": "TEXT", "executed_at": "TEXT",
+        "executor": "TEXT", "result": "TEXT", "tags": "TEXT", "note": "TEXT",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "deployment_steps": {"columns": {
+        "id": "TEXT PRIMARY KEY", "deployment_id": "TEXT NOT NULL", "seq": "INTEGER",
+        "step_title": "TEXT", "command": "TEXT", "expected": "TEXT", "actual": "TEXT",
+        "note": "TEXT", "images": "TEXT", "created_at": "TEXT",
+    }},
+    "mindmaps": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "data_json": "TEXT",
+        "thumbnail": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "files": {"columns": {
+        "id": "TEXT PRIMARY KEY", "original_name": "TEXT", "stored_name": "TEXT",
+        "path": "TEXT", "mime": "TEXT", "size": "INTEGER", "group_id": "TEXT",
+        "library_type": "TEXT", "note": "TEXT", "uploaded_at": "TEXT",
+    }},
+    "groups": {"columns": {
+        "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "library_type": "TEXT",
+        "created_at": "TEXT",
+    }},
+    "settings": {"columns": {"key": "TEXT PRIMARY KEY", "value": "TEXT"}},
+    "sessions": {"columns": {
+        "token": "TEXT PRIMARY KEY", "created_at": "TEXT", "expires_at": "TEXT",
+    }},
+}
+
+DATA_TABLES = [k for k in SCHEMAS if k not in ("tools", "settings", "sessions")]
+
+# 声明式级联删除：删除父表记录时，同步清理子表。key=父表，value=[(子表, 外键列)]。
+# 新增关联表只需在此登记，CRUD 删除逻辑无需再改动。
+CASCADE = {
+    "deployments": [("deployment_steps", "deployment_id")],
+}
+
+
+def now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def connect():
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db():
+    ensure_dirs()
+    conn = connect()
+    try:
+        for table, spec in SCHEMAS.items():
+            cols = ", ".join(f"{k} {v}" for k, v in spec["columns"].items())
+            conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({cols})")
+        for row in SCHEMAS["tools"]["seed"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO tools (id,name,display_name,en_label,ord,visible,view_type,scope_enabled,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)", row + (now(),),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def rows_to_dicts(rows):
+    return [dict(r) for r in rows]

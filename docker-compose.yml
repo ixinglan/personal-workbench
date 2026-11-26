@@ -1,0 +1,13 @@
+services:
+  workbench:
+    build: .
+    image: personal-workbench:latest
+    container_name: personal-workbench
+    restart: unless-stopped
+    ports:
+      - "18089:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - DATA_DIR=/app/data
+      - TZ=Asia/Shanghai

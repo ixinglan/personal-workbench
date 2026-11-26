@@ -1,0 +1,28 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- Node / 前端 ----
+node_modules/
+web/dist/
+dist/
+*.tsbuildinfo
+npm-debug.log*
+
+# ---- 运行时数据（含真实数据与加密密钥，严禁入库）----
+data/
+
+# ---- 环境变量 ----
+.env
+.env.*
+!.env.example
+
+# ---- 系统 / 编辑器 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

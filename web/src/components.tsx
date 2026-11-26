@@ -1,0 +1,299 @@
+import React, { useEffect, useId, useRef, useState } from 'react'
+import { api } from './api'
+
+/* ------------------------------------------------------------------
+   全局浮层栈：所有 Modal / Confirm / CapturePalette 共用，
+   Esc 只关栈顶，从不切页、从不退出登录。
+   ------------------------------------------------------------------ */
+interface Layer { id: number; close: () => void; el: HTMLElement | null }
+const layers: Layer[] = []
+let layerSeq = 0
+const emitLayerChange = () => window.dispatchEvent(new Event('wb-layer-change'))
+
+function pushLayer(close: () => void, el: HTMLElement | null) {
+  const layer: Layer = { id: ++layerSeq, close, el }
+  layers.push(layer)
+  emitLayerChange()
+  return layer.id
+}
+function popLayer(id: number) {
+  const i = layers.findIndex(l => l.id === id)
+  if (i >= 0) layers.splice(i, 1)
+  emitLayerChange()
+}
+function isTopLayer(id: number) { return layers.length > 0 && layers[layers.length - 1].id === id }
+export function closeTop(): boolean {
+  const top = layers[layers.length - 1]
+  if (!top) return false
+  top.close()
+  return true
+}
+export function hasLayer(): boolean { return layers.length > 0 }
+
+/** 供结构非 Modal 的浮层（如 CapturePalette）注册到同一个栈 */
+export function useLayer(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const [id, setId] = useState(0)
+  const [top, setTop] = useState(true)
+  useEffect(() => {
+    const lid = pushLayer(() => closeRef.current(), ref.current)
+    setId(lid)
+    const sync = () => setTop(isTopLayer(lid))
+    sync()
+    window.addEventListener('wb-layer-change', sync)
+    return () => { popLayer(lid); window.removeEventListener('wb-layer-change', sync) }
+  }, [])
+  return { id, isTop: top }
+}
+
+export function toast(msg: string, kind: 'ok' | 'error' = 'ok') {
+  const el = document.createElement('div')
+  el.className = 'toast' + (kind === 'error' ? ' is-error' : '')
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status')
+  el.textContent = msg
+  document.body.appendChild(el)
+  setTimeout(() => el.remove(), 2400)
+}
+
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'
+
+export function Modal({
+  title, onClose, children, className = '',
+}: { title: string; onClose: () => void; children: React.ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  const { id, isTop } = useLayer(onClose, ref)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    ;(el.parentElement as HTMLElement & { inert?: boolean }).inert = !isTop
+    if (!isTop) el.setAttribute('aria-hidden', 'true')
+    else el.removeAttribute('aria-hidden')
+    if (isTop) {
+      const first = el.querySelector<HTMLElement>('.modal-close, ' + FOCUSABLE)
+      first?.focus()
+    }
+  }, [isTop, id])
+
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !ref.current) return
+    const els = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE))
+      .filter(x => x.offsetParent !== null)
+    if (!els.length) return
+    const first = els[0], last = els[els.length - 1]
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
+
+  return (
+    <div className={'modal-mask' + (isTop ? ' is-top' : '')}
+      onMouseDown={e => { if (isTop && e.target === e.currentTarget) onClose() }}>
+      <div ref={ref} className={`modal ${className}`} role="dialog" aria-modal="true"
+        aria-labelledby={titleId} onMouseDown={e => e.stopPropagation()} onKeyDown={trapTab}>
+        <button className="modal-close" aria-label="关闭" onClick={onClose} />
+        <h3 id={titleId}>{title}</h3>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="field"><label>{label}</label>{children}</div>
+}
+
+/* ------------------------------------------------------------------
+   图片附件：统一的「Markdown 图片引用」解析与上传。
+   内容字段用 ![名称](/api/files/{id}/preview) 存图片，
+   列表侧用 <RichText> 渲染成缩略图，编辑侧用 <PasteTextarea> 管理。
+   ------------------------------------------------------------------ */
+const IMG_RE = /!\[([^\]]*)\]\((\/api\/files\/[^)\s]+|https?:\/\/[^)\s]+)\)/g
+
+export type ContentPart = string | { url: string; alt: string; raw: string }
+
+/** 把混合了文字与 Markdown 图片引用的内容切成可渲染片段。 */
+export function parseContent(text: string): ContentPart[] {
+  const out: ContentPart[] = []
+  let last = 0
+  IMG_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = IMG_RE.exec(text)) !== null) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    out.push({ url: m[2], alt: m[1], raw: m[0] })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}
+
+/** 上传一批图片，返回 Markdown 引用数组；非图片文件自动跳过。 */
+async function uploadImages(files: File[]): Promise<string[]> {
+  const images = files.filter(f => f.type.startsWith('image/'))
+  if (!images.length) return []
+  const refs: string[] = []
+  for (const file of images) {
+    const res = await api.upload(file, 'library', '', '内嵌图片')
+    refs.push(`![${file.name || '截图'}](${res.url})`)
+  }
+  return refs
+}
+
+/** 灯箱也注册进浮层栈：Esc 只关栈顶，不会连带关掉脑图专注窗口。 */
+function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayer(onClose, ref)
+  return <div ref={ref} className="rich-lightbox" onClick={onClose} role="dialog" aria-label="图片预览">
+    <img src={url} alt="图片大图" />
+    <span className="rich-lightbox-hint">点击任意处关闭 · Esc</span>
+  </div>
+}
+
+/** 只读展示：文字保留换行，图片引用渲染为可点击放大的缩略图。 */
+export function RichText({ value, className = '', clamp }: { value?: string; className?: string; clamp?: boolean }) {
+  const [lightbox, setLightbox] = useState<string | null>(null)
+  const parts = parseContent(value || '')
+  const hasImage = parts.some(p => typeof p !== 'string')
+  return (
+    <>
+      <div className={`rich-text ${hasImage ? 'has-image' : ''} ${clamp ? 'is-clamped' : ''} ${className}`}>
+        {parts.map((p, i) => typeof p === 'string'
+          ? <span key={i}>{p}</span>
+          : <button key={i} type="button" className="rich-thumb" title={p.alt || '查看大图'}
+              onClick={() => setLightbox(p.url)}>
+              <img src={p.url} alt={p.alt || '图片附件'} loading="lazy" />
+            </button>)}
+      </div>
+      {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
+    </>
+  )
+}
+
+interface PasteTextareaProps {
+  value: string
+  onChange: (v: string) => void
+  placeholder?: string
+  rows?: number
+  onImages?: (refs: string[]) => void
+  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
+  autoFocus?: boolean
+  compact?: boolean
+}
+
+/**
+ * 图片友好的文本域：三种入口（剪贴板粘贴 / 选择文件 / 拖拽），
+ * 已插入图片以缩略图条呈现，可单张移除。
+ */
+export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages, onKeyDown, autoFocus, compact }: PasteTextareaProps) {
+  const [busy, setBusy] = useState(false)
+  const [drag, setDrag] = useState(false)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const images = parseContent(value).filter((p): p is { url: string; alt: string; raw: string } => typeof p !== 'string')
+
+  const insert = async (files: File[], at?: { start: number; end: number }) => {
+    if (!files.some(f => f.type.startsWith('image/'))) return
+    setBusy(true)
+    try {
+      const refs = await uploadImages(files)
+      if (!refs.length) return
+      const insertion = refs.join('\n')
+      const el = ref.current
+      const start = at?.start ?? el?.selectionStart ?? value.length
+      const end = at?.end ?? el?.selectionEnd ?? value.length
+      const lead = value.slice(0, start).trim() ? '\n' : ''
+      const next = value.slice(0, start) + lead + insertion + value.slice(end)
+      onChange(next)
+      onImages?.(refs)
+      const caret = start + lead.length + insertion.length
+      setTimeout(() => { el?.focus(); if (el) el.selectionStart = el.selectionEnd = caret }, 0)
+      toast(`已插入 ${refs.length} 张图片`)
+    } catch (err: any) {
+      toast('图片上传失败：' + err.message, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.items)
+      .filter(i => i.type.startsWith('image/'))
+      .map(i => i.getAsFile())
+      .filter(Boolean) as File[]
+    if (!files.length) return
+    e.preventDefault()
+    void insert(files, { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd })
+  }
+
+  const handleDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.dataTransfer.files || [])
+    if (!files.length) return
+    e.preventDefault()
+    setDrag(false)
+    void insert(files, { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd })
+  }
+
+  const removeImage = (raw: string) => {
+    onChange(value.replace(raw, '').replace(/\n{3,}/g, '\n\n').trim())
+  }
+
+  return (
+    <div className={`paste-field ${compact ? 'is-compact' : ''}`}>
+      <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''}`} rows={rows} value={value}
+        placeholder={placeholder} autoFocus={autoFocus}
+        onChange={e => onChange(e.target.value)} onPaste={handlePaste} onKeyDown={onKeyDown}
+        onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDrag(true) } }}
+        onDragLeave={() => setDrag(false)} onDrop={handleDrop} />
+      <div className="paste-bar">
+        <button type="button" className="btn btn-sm" disabled={busy}
+          onClick={() => fileRef.current?.click()}>＋ 添加图片</button>
+        <input ref={fileRef} type="file" accept="image/*" multiple hidden
+          onChange={e => { if (e.target.files?.length) void insert(Array.from(e.target.files)); e.target.value = '' }} />
+        <span className="paste-hint" role="status" style={{ marginTop: 0 }}>
+          {busy ? '正在上传图片…' : '可直接粘贴截图（⌘/Ctrl + V），或把图片拖进来'}
+        </span>
+      </div>
+      {images.length > 0 && <div className="paste-thumbs">
+        {images.map((im, i) => <div key={`${im.url}-${i}`} className="paste-thumb">
+          <img src={im.url} alt={im.alt || '附件'} />
+          <button type="button" aria-label="移除这张图片" onClick={() => removeImage(im.raw)}>✕</button>
+        </div>)}
+      </div>}
+    </div>
+  )
+}
+
+export function Confirm({ text, onConfirm, onCancel }: { text: string; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <Modal title="确认操作" onClose={onCancel}>
+      <div style={{ marginBottom: 16 }}>{text}</div>
+      <div className="modal-foot">
+        <button className="btn" onClick={onCancel}>取消</button>
+        <button className="btn btn-danger" onClick={onConfirm}>确认删除</button>
+      </div>
+    </Modal>
+  )
+}
+
+export function Subtabs({ items, value, onChange }: { items: { key: string; label: string }[]; value: string; onChange: (k: string) => void }) {
+  return (
+    <div className="subtabs" role="tablist">
+      {items.map(it => (
+        <button key={it.key} role="tab" aria-selected={value === it.key}
+          aria-controls={`panel-${it.key}`} className={`subtab ${value === it.key ? 'active' : ''}`}
+          onClick={() => onChange(it.key)}>{it.label}</button>
+      ))}
+    </div>
+  )
+}
+
+export function SideCard({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+  return (
+    <div className="card">
+      <div className="metric-label">{label}</div>
+      <div className="metric-value">{value}</div>
+      {hint && <div className="paste-hint" role="note">{hint}</div>}
+    </div>
+  )
+}
