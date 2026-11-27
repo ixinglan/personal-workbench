@@ -534,6 +534,8 @@ def save_weekly_report(payload: dict, _=Depends(require_auth)):
     content = payload.get("content", "")
     week_label = payload.get("week_label", "")
     week_start = payload.get("week_start", "")
+    if week_start and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(week_start)):
+        raise HTTPException(400, "week_start 格式应为 YYYY-MM-DD")
     conn = connect()
     try:
         rid = uuid.uuid4().hex

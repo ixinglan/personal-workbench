@@ -14,6 +14,8 @@ from .settings import WEB_DIST
 app = FastAPI(title="个人工具工作台", version="1.0.0")
 
 init_db()
+# 预置初始口令（若设置了 WORKBENCH_INITIAL_PASSWORD）：在服务监听前锁定，消除首次部署的无口令窗口
+auth.seed_initial_password()
 
 app.include_router(auth.router)
 app.include_router(crud.router)

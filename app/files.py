@@ -205,6 +205,7 @@ def download(file_id: str, _=Depends(require_auth)):
 @router.delete("/{file_id}")
 def delete_file(file_id: str, _=Depends(require_auth)):
     conn = connect()
+    path = None
     try:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
         if not row:

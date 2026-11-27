@@ -201,6 +201,8 @@ def auth_status(request: Request):
 
 @router.post("/setup")
 def setup(body: PasswordIn, request: Request, response: Response):
+    # 首次部署前无口令窗口：同样纳入登录限流，防止公网暴露时被暴力抢占
+    _guard_login(request)
     if _get_setting("password_hash"):
         raise HTTPException(400, "口令已设置，请不要重复初始化")
     if len(body.password) < 6:
@@ -209,6 +211,7 @@ def setup(body: PasswordIn, request: Request, response: Response):
     _set_setting("password_hash", f"{salt}:{digest}")
     token = _add_session()
     _set_session_cookie(response, request, token)
+    _clear_login_fail(request)
     return {"ok": True}
 
 
@@ -244,3 +247,20 @@ def logout(request: Request, response: Response):
 @router.get("/me")
 def me(_=Depends(require_auth)):
     return {"ok": True}
+
+
+def seed_initial_password():
+    """启动时若尚未设置口令，且环境变量预置了初始口令，则先行落库。
+
+    这样公网首次部署时无需经过无保护的 /setup 窗口——口令在服务监听前就已锁定。
+    """
+    raw = os.environ.get("WORKBENCH_INITIAL_PASSWORD", "")
+    if not raw:
+        return
+    if _get_setting("password_hash"):
+        return
+    if len(raw) < 6:
+        # 静默忽略过短口令，交由 /setup 按正常流程处理，避免启动崩溃
+        return
+    salt, digest = _hash(raw)
+    _set_setting("password_hash", f"{salt}:{digest}")

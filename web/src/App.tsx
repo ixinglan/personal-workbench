@@ -267,11 +267,21 @@ function Shell() {
       const seq = ++themeSeq.current
       root.classList.add('wb-theme-revealing')
       // 状态与 DOM 必须只在这个回调里同步提交：旧快照在回调前拍、新快照在回调后拍。
-      // 若在回调外 setState，React 会抢在旧快照拍摄前改掉 data-theme，两层就都成了新主题
-      const vt = startVT(() => {
-        flushSync(() => setTheme(next))
-        applyThemeAttr(next)
-      })
+      // 若在回调外 setState，React 会抢在旧快照拍摄前改掉 data-theme，两层就都成了新主题。
+      // data-theme 的实际写入统一交给下方 useLayoutEffect（唯一入口），这里只同步提交 state，
+      // 避免 flushSync 与 useLayoutEffect 两条路径分别改属性造成时序漂移。
+      let vt
+      try {
+        vt = startVT(() => {
+          flushSync(() => setTheme(next))
+        })
+      } catch {
+        // startViewTransition 抛异常（如浏览器实现不完整）时回退到普通光晕分支
+        root.classList.remove('wb-theme-revealing')
+        setTheme(next)
+        if (!reduce) setReveal({ x, y, r, key: ++revealSeq.current })
+        return
+      }
       vt.ready.then(() => {
         let anim: Animation | null = null
         try {
