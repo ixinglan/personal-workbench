@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './api'
 import type { Tool } from './types'
-import { toast, Modal, Field, Confirm, closeTop, hasLayer, useLayer } from './components'
+import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer } from './components'
 import { Dashboard } from './tools/Dashboard'
 import { Servers } from './tools/Servers'
 import { Todos } from './tools/Todos'
@@ -199,6 +199,7 @@ function Shell() {
       }
       if (e.key === 'Escape') {
         if ((document.activeElement as HTMLElement)?.id === 'input-box') return
+        if (hasPopover()) return
         if (hasLayer()) { e.preventDefault(); e.stopPropagation(); closeTop(); return }
         window.dispatchEvent(new Event('wb-mm-unselect'))
       }

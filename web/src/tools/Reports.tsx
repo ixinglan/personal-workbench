@@ -23,15 +23,10 @@ function mondayOf(dateStr: string): string {
 export function Reports() {
   const [tab, setTab] = useState<'daily' | 'weekly'>('daily')
   return (
-    <div className="layout">
-      <div className="main-col">
-        <Subtabs items={[{ key: 'daily', label: '日报' }, { key: 'weekly', label: '周报' }]} value={tab} onChange={v => setTab(v as any)} />
-        {tab === 'daily' ? <DailyReports /> : <WeeklyReports />}
-      </div>
-      <div className="side">
-        <div className="paste-hint">日报按天记录当天工作；周报独立成文，倒序排列。数据保存在本地 SQLite。</div>
-      </div>
-    </div>
+    <>
+      <Subtabs items={[{ key: 'daily', label: '日报' }, { key: 'weekly', label: '周报' }]} value={tab} onChange={v => setTab(v as any)} />
+      {tab === 'daily' ? <DailyReports /> : <WeeklyReports />}
+    </>
   )
 }
 
@@ -109,63 +104,87 @@ function DailyReports() {
     setYm(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
   }
 
+  const shiftDay = (delta: number) => {
+    const d = new Date(selected + 'T00:00:00')
+    d.setDate(d.getDate() + delta)
+    const next = fmtDate(d)
+    setSelected(next); setYm(next.slice(0, 7))
+  }
+
   return (
     <>
       <div className="toolbar">
-        <button className="btn btn-sm" onClick={() => moveMonth(-1)}>‹ 上月</button>
-        <span className="mono" style={{ fontWeight: 600 }}>{ym}</span>
-        <button className="btn btn-sm" onClick={() => moveMonth(1)}>下月 ›</button>
-        <button className="btn btn-sm" onClick={() => { setYm(todayStr().slice(0, 7)); setSelected(todayStr()) }}>回到今天</button>
+        <span className="paste-hint">按天记录当天工作；右侧小日历可快速跳转日期。</span>
         <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => openEdit()}>＋ 新建当日工作</button>
       </div>
 
-      <div className="card" style={{ marginBottom: 14 }}>
-        <div className="metric-label" style={{ marginBottom: 8 }}>{ym} 日历 · 点击某天查看/填写当日工作</div>
-        <div className="cal-grid">
-          {WEEK_CN.map(w => <div key={w} className="cal-head">{w}</div>)}
-          {cells.map((c, i) => {
-            if (c.other) return <div key={`o${i}`} className="cal-cell is-other" />
-            const isToday = c.date === todayStr()
-            const isSel = c.date === selected
-            const has = !!reportByDate[c.date]
-            return (
-              <div key={c.date} className={`cal-cell ${isToday ? 'is-today' : ''} ${isSel ? 'is-active' : ''} ${has ? 'is-has' : ''}`}
-                onClick={() => setSelected(c.date)} title={c.date}>
-                <span>{c.day}</span>
-                {has && <span className="cal-dot" />}
+      <div className="daily-layout">
+        <div className="daily-main">
+          <div className="card report-main-card">
+            <div className="report-day-head">
+              <div className="report-day-title">
+                <div className="metric-label">DAY REPORT</div>
+                <div className="report-day-line">
+                  <strong className="mono report-day-date">{selected}</strong>
+                  {isToday(selected) && <span className="chip active">今天</span>}
+                </div>
               </div>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* 当日内容 + 近一周列表 */}
-      <div className="card" style={{ marginBottom: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <strong>{selected}</strong>
-          {isToday(selected) && <span className="chip active">今天</span>}
-          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-            <button className="btn btn-sm" onClick={() => openEdit()}>{cur ? '编辑' : '填写'}</button>
-            {cur && <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(cur)}>删除</button>}
-          </span>
-        </div>
-        {cur ? <div style={{ marginTop: 8 }}><RichText value={cur.content || '（无内容）'} /></div> : <div className="paste-hint" style={{ marginTop: 8 }}>这一天还没有记录，点「填写」开始。</div>}
-      </div>
-
-      <div className="card">
-        <div className="metric-label" style={{ marginBottom: 8 }}>近一周记录</div>
-        {recent.every(r => !r.report) ? <div className="paste-hint">近一周暂无记录</div> : (
-          <div>
-            {recent.map(r => (
-              <div key={r.date} className="report-row" onClick={() => setSelected(r.date)} style={{ cursor: 'pointer' }}>
-                <span className="mono report-date">{r.date}</span>
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.report ? 'var(--color-text)' : 'var(--color-muted)' }}>
-                  {r.report ? (r.report.content || '（无内容）') : '—'}
-                </span>
+              <div className="report-day-actions">
+                <button className="icon-btn" title="前一天" aria-label="前一天" onClick={() => shiftDay(-1)}>‹</button>
+                <button className="icon-btn" title="后一天" aria-label="后一天" onClick={() => shiftDay(1)}>›</button>
+                <button className="btn btn-sm" onClick={() => openEdit()}>{cur ? '编辑' : '填写'}</button>
+                {cur && <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(cur)}>删除</button>}
               </div>
-            ))}
+            </div>
+            {cur ? <div className="report-day-body"><RichText value={cur.content || '（无内容）'} /></div>
+              : <div className="paste-hint" style={{ marginTop: 14 }}>这一天还没有记录，点「填写」开始。</div>}
           </div>
-        )}
+
+          <div className="card">
+            <div className="metric-label" style={{ marginBottom: 8 }}>近一周记录</div>
+            {recent.every(r => !r.report) ? <div className="paste-hint">近一周暂无记录</div> : (
+              <div>
+                {recent.map(r => (
+                  <div key={r.date} className="report-row" onClick={() => { setSelected(r.date); setYm(r.date.slice(0, 7)) }} style={{ cursor: 'pointer' }}>
+                    <span className="mono report-date">{r.date}</span>
+                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.report ? 'var(--color-text)' : 'var(--color-muted)' }}>
+                      {r.report ? (r.report.content || '（无内容）') : '—'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <aside className="side daily-side" aria-label="日期导航">
+          <div className="card mini-cal">
+            <div className="mini-cal-head">
+              <button className="icon-btn" title="上个月" aria-label="上个月" onClick={() => moveMonth(-1)}>‹</button>
+              <span className="mono">{ym}</span>
+              <button className="icon-btn" title="下个月" aria-label="下个月" onClick={() => moveMonth(1)}>›</button>
+            </div>
+            <div className="cal-grid">
+              {WEEK_CN.map(w => <div key={w} className="cal-head">{w}</div>)}
+              {cells.map((c, i) => {
+                if (c.other) return <div key={`o${i}`} className="cal-cell is-other" />
+                const has = !!reportByDate[c.date]
+                return (
+                  <div key={c.date}
+                    className={`cal-cell ${c.date === todayStr() ? 'is-today' : ''} ${c.date === selected ? 'is-active' : ''} ${has ? 'is-has' : ''}`}
+                    onClick={() => { setSelected(c.date); setYm(c.date.slice(0, 7)) }} title={c.date}>
+                    <span>{c.day}</span>
+                    {has && <span className="cal-dot" />}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="mini-cal-foot">
+              <button className="btn btn-sm" onClick={() => { setYm(todayStr().slice(0, 7)); setSelected(todayStr()) }}>回到今天</button>
+              <span className="mini-cal-legend"><i className="cal-dot" />有记录</span>
+            </div>
+          </div>
+        </aside>
       </div>
 
       {editOpen && <Modal title={`${selected} 工作日报`} onClose={() => setEditOpen(false)}>
@@ -217,25 +236,32 @@ function WeeklyReports() {
 
   return (
     <>
-      <div className="toolbar">
-        <span className="paste-hint" style={{ flex: 1 }}>按周记录，列表按时间倒序。</span>
-        <button className="btn btn-primary" onClick={newReport}>＋ 写周报</button>
-      </div>
-      {reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「写周报」开始</div> : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {reports.map(r => (
-            <div key={r.id} className="card" style={{ padding: 12 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <strong style={{ flex: 1 }}>{r.week_label || r.week_start || '未命名周'}</strong>
-                <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{r.created_at?.slice(0, 10)}</span>
-                <button className="btn btn-sm" onClick={() => { setStart(r.week_start); setLabel(r.week_label); setContent(r.content); setEditOpen(true) }}>编辑</button>
-                <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(r)}>删除</button>
-              </div>
-              <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={r.content} clamp /></div>
+      <div className="layout">
+        <div className="main-col">
+          <div className="toolbar">
+            <span className="paste-hint" style={{ flex: 1 }}>按周记录，列表按时间倒序。</span>
+            <button className="btn btn-primary" onClick={newReport}>＋ 写周报</button>
+          </div>
+          {reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「写周报」开始</div> : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {reports.map(r => (
+                <div key={r.id} className="card" style={{ padding: 12 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <strong style={{ flex: 1 }}>{r.week_label || r.week_start || '未命名周'}</strong>
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{r.created_at?.slice(0, 10)}</span>
+                    <button className="btn btn-sm" onClick={() => { setStart(r.week_start); setLabel(r.week_label); setContent(r.content); setEditOpen(true) }}>编辑</button>
+                    <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(r)}>删除</button>
+                  </div>
+                  <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={r.content} clamp /></div>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
-      )}
+        <div className="side">
+          <div className="paste-hint">周报独立成文，倒序排列。数据保存在本地 SQLite。</div>
+        </div>
+      </div>
 
       {editOpen && <Modal title={label ? `周报 · ${label}` : '写周报'} onClose={() => setEditOpen(false)}>
         <Field label="周区间"><input className="input" value={label} onChange={e => setLabel(e.target.value)} placeholder="如 2026-11-23 ~ 2026-11-29" /></Field>

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', command: '', expected: '', actual: '', note: '' }
@@ -11,6 +11,7 @@ const RESULT_OPTS = [{ value: '成功', label: '成功' }, { value: '失败', la
 function ExportMenu({ id, title }: { id: string; title: string }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
   const run = async (fmt: 'md' | 'pdf') => {
     setBusy(fmt); setOpen(false)
     try { await api.exportDeployment(id, fmt); toast(`已导出 ${fmt.toUpperCase()}（${title}）`) }
@@ -18,13 +19,13 @@ function ExportMenu({ id, title }: { id: string; title: string }) {
     finally { setBusy('') }
   }
   return (
-    <div className="export-pop">
+    <div className="export-pop" ref={ref}>
       <button className="btn btn-sm" onClick={() => setOpen(v => !v)} disabled={!!busy}>{busy ? '导出中…' : '导出 ▾'}</button>
       {open && (
-        <div className="sel-menu" style={{ minWidth: 120, right: 0, left: 'auto' }}>
+        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" align="right" minWidth={120} role="menu">
           <button type="button" className="sel-item" onClick={() => run('md')}>Markdown (.md)</button>
           <button type="button" className="sel-item" onClick={() => run('pdf')}>PDF (.pdf)</button>
-        </div>
+        </Popover>
       )}
     </div>
   )

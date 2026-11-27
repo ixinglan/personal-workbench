@@ -382,12 +382,16 @@ h1, h2, h3 { margin: 0; }
   background: var(--color-surface-2); overflow: hidden;
 }
 .paste-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.paste-thumb > button {
+.paste-thumb-preview {
+  display: block; width: 100%; height: 100%; padding: 0; border: 0;
+  background: transparent; cursor: zoom-in;
+}
+.paste-thumb-remove {
   position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; padding: 0;
   background: var(--color-text); color: var(--color-bg); border: 0; font-size: 13px;
   opacity: 0; transition: opacity var(--dur-micro);
 }
-.paste-thumb:hover > button, .paste-thumb > button:focus-visible { opacity: 1; }
+.paste-thumb:hover .paste-thumb-remove, .paste-thumb-remove:focus-visible { opacity: 1; }
 
 .rich-text { white-space: pre-wrap; word-break: break-word; }
 .is-done .rich-text { opacity: .55; text-decoration: line-through; }
@@ -804,7 +808,31 @@ h1, h2, h3 { margin: 0; }
 .mm-preview-modal { width: min(760px, 100%) !important; }
 .mm-preview .mm-outline { max-width: 100%; }
 
-/* ---- 工作日报 ---- */
+/* ---- 工作日报：内容为主，小日历退到侧栏 ---- */
+.daily-layout { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: var(--space-4); align-items: start; }
+.daily-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.daily-main > .card:first-child { clip-path: polygon(0 0, calc(100% - var(--chamfer)) 0, 100% var(--chamfer), 100% 100%, 0 100%); }
+.report-main-card { padding: 20px; min-height: 220px; }
+.report-day-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+.report-day-title { min-width: 0; }
+.report-day-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.report-day-date { font-size: var(--fs-2); letter-spacing: var(--ls-display); }
+.report-day-actions { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.report-day-body { margin-top: 14px; }
+
+.daily-side { margin-top: 0; }
+.daily-side > * { transform: none; }
+.daily-side .card {
+  position: sticky; top: 16px; padding: 12px;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-border-strong); box-shadow: var(--shadow-1);
+}
+.mini-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
+.mini-cal-head .mono { font-weight: 600; }
+.mini-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-border); }
+.mini-cal-legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--color-muted); }
+.mini-cal-legend .cal-dot { position: static; width: 4px; height: 4px; }
+
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .cal-head { text-align: center; font-size: var(--fs--1); color: var(--color-muted); padding: 4px 0; }
 .cal-cell {
@@ -819,10 +847,27 @@ h1, h2, h3 { margin: 0; }
 .cal-cell.is-other { opacity: .3; }
 .cal-cell.is-has { box-shadow: inset 0 -3px 0 var(--color-accent); }
 .cal-cell .cal-dot { position: absolute; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--color-accent); }
+.cal-cell.is-active .cal-dot { background: var(--color-accent-ink); }
+.mini-cal .cal-grid { gap: 2px; }
+.mini-cal .cal-head { font-size: 11px; padding: 2px 0; }
+.mini-cal .cal-cell { aspect-ratio: auto; height: 26px; font-size: 11px; }
+.mini-cal .cal-cell.is-has { box-shadow: none; }
+.mini-cal .cal-cell.is-other { background: transparent; }
+.mini-cal .cal-cell .cal-dot { bottom: 2px; width: 4px; height: 4px; }
+
 .report-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--color-border); transition: background-color var(--dur-micro); }
 .report-row:hover { background: var(--color-accent-soft); }
 .report-date { font-size: 12px; color: var(--color-muted); min-width: 92px; }
-.cal-cell.is-active .cal-dot { background: var(--color-accent-ink); }
+@media (max-width: 900px) {
+  .daily-layout { grid-template-columns: minmax(0, 1fr) 200px; gap: var(--space-3); }
+}
+@media (max-width: 600px) {
+  .daily-layout { grid-template-columns: 1fr; }
+  .daily-side { display: block; order: 2; }
+  .daily-side .card { position: static; max-width: 360px; margin-inline: auto; }
+  .report-day-head { flex-direction: column; align-items: stretch; }
+  .report-day-actions { margin-left: 0; justify-content: flex-start; }
+}
 
 /* ---- 导出下拉 ---- */
 .export-pop { position: relative; display: inline-block; }

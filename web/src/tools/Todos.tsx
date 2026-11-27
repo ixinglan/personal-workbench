@@ -22,6 +22,7 @@ export function Todos() {
   const [confirmComplete, setConfirmComplete] = useState<any>(null)
   const [tab, setTab] = useState<'open' | 'recent' | 'history'>('open')
   const [q, setQ] = useState('')
+  const [detail, setDetail] = useState<any>(null)
 
   const load = () => api.todosView(scope).then(setView)
   useEffect(() => { load() }, [scope])
@@ -75,6 +76,7 @@ export function Todos() {
       if (recent.length === 0) return <div className="paste-hint">本周尚无完成项</div>
       return <div className="scroll-list"><div className="chips">{recent.map(it => (
         <span key={it.id} className="chip done" title={it.completed_at}>{it.title}
+          <button className="btn btn-sm" style={{ marginLeft: 6, border: 'none' }} onClick={() => setDetail(it)}>查看</button>
           <button className="btn btn-sm" style={{ marginLeft: 6, border: 'none' }} onClick={() => doComplete(it)}>↺</button>
         </span>
       ))}</div></div>
@@ -85,6 +87,7 @@ export function Todos() {
       <div key={it.id} className="todo-history-row">
         <span style={{ flex: 1 }}>{it.title}</span>
         <span className="mono">{it.completed_at?.slice(0, 10)}</span>
+        <button className="btn btn-sm" onClick={() => setDetail(it)}>查看</button>
         <button className="btn btn-sm" onClick={() => doComplete(it)}>↺ 恢复</button>
         <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
       </div>
@@ -117,13 +120,29 @@ export function Todos() {
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>
-        <Field label="事项"><input className="input" value={edit.title} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
-        <Field label="描述 / 附图"><PasteTextarea value={edit.description || ''} onChange={v => setEdit({ ...edit, description: v })} rows={6} /></Field>
+        <Field label="事项"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
         <div className="form-grid">
-          <Field label="优先级"><Select value={edit.priority} options={PRIORITY_OPTS} onChange={v => setEdit({ ...edit, priority: v })} /></Field>
+          <Field label="优先级"><Select value={edit.priority || '中'} options={PRIORITY_OPTS} onChange={v => setEdit({ ...edit, priority: v })} /></Field>
           <Field label="截止日"><DateField value={edit.due_date || ''} onChange={v => setEdit({ ...edit, due_date: v })} placeholder="选择日期" /></Field>
         </div>
+        <Field label="描述 / 附图"><PasteTextarea value={edit.description || ''} onChange={v => setEdit({ ...edit, description: v })} rows={6} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
+      </Modal>}
+
+      {detail && <Modal title="待办详情" onClose={() => setDetail(null)}>
+        <Field label="事项"><input className="input" value={detail.title || ''} readOnly /></Field>
+        <div className="form-grid">
+          <Field label="优先级"><input className="input" value={detail.priority || '—'} readOnly /></Field>
+          <Field label="截止日"><input className="input" value={detail.due_date || '—'} readOnly /></Field>
+        </div>
+        <Field label="完成时间"><input className="input" value={detail.completed_at || '—'} readOnly /></Field>
+        <Field label="描述 / 附图">
+          {detail.description ? <RichText value={detail.description} /> : <div className="paste-hint">无描述</div>}
+        </Field>
+        <div className="modal-foot">
+          <button className="btn" onClick={() => setDetail(null)}>关闭</button>
+          <button className="btn btn-primary" onClick={() => { void doComplete(detail); setDetail(null) }}>恢复为待办</button>
+        </div>
       </Modal>}
 
       {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}

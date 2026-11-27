@@ -143,10 +143,21 @@ def todos_view(scope: str, _=Depends(require_auth)):
     cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
     conn = connect()
     try:
-        rows = conn.execute(
-            "SELECT * FROM todos WHERE scope=? ORDER BY rowid", (scope,)
-        ).fetchall()
+        rows = conn.execute("SELECT * FROM todos WHERE scope=?", (scope,)).fetchall()
         items = rows_to_dicts(rows)
+
+        def ordered(rows):
+            """有截止日的排前面并按截止日倒序；其余按更新/创建时间倒序。"""
+            with_due = sorted(
+                (r for r in rows if r.get("due_date")),
+                key=lambda r: r["due_date"], reverse=True,
+            )
+            without_due = sorted(
+                (r for r in rows if not r.get("due_date")),
+                key=lambda r: r.get("updated_at") or r.get("created_at") or "", reverse=True,
+            )
+            return with_due + without_due
+
         recent, history, open_items = [], [], []
         for it in items:
             if it["status"] != "done":
@@ -155,7 +166,7 @@ def todos_view(scope: str, _=Depends(require_auth)):
                 recent.append(it)
             else:
                 history.append(it)
-        return {"open": open_items, "recent": recent, "history": history}
+        return {"open": ordered(open_items), "recent": ordered(recent), "history": ordered(history)}
     finally:
         conn.close()
 

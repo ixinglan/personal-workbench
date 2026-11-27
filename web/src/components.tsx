@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from './api'
 
 /* ------------------------------------------------------------------
@@ -29,6 +30,10 @@ export function closeTop(): boolean {
   return true
 }
 export function hasLayer(): boolean { return layers.length > 0 }
+
+/** 下拉/日历等浮层菜单不进 Modal 栈；Esc 时由 App 优先让它们自行收起。 */
+const popoverClosers: Array<() => void> = []
+export function hasPopover(): boolean { return popoverClosers.length > 0 }
 
 /** 供结构非 Modal 的浮层（如 CapturePalette）注册到同一个栈 */
 export function useLayer(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
@@ -104,6 +109,73 @@ export function Field({ label, children }: { label: string; children: React.Reac
   return <div className="field"><label>{label}</label>{children}</div>
 }
 
+/** 通用浮层菜单：portal 到 body，避免被 modal/滚动容器裁切；点击外部或 Esc 收起。 */
+export function Popover({
+  anchorRef, onClose, className = '', role, label, align = 'left', minWidth = 0, children,
+}: {
+  anchorRef: React.RefObject<HTMLElement>
+  onClose: () => void
+  className?: string
+  role?: string
+  label?: string
+  align?: 'left' | 'right'
+  minWidth?: number
+  children: React.ReactNode
+}) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const [style, setStyle] = useState<React.CSSProperties>({ visibility: 'hidden' })
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const anchor = anchorRef.current
+      const menu = menuRef.current
+      if (!anchor || !menu) return
+      const r = anchor.getBoundingClientRect()
+      const width = Math.max(r.width, minWidth)
+      const height = menu.offsetHeight
+      const gap = 4
+      const below = window.innerHeight - r.bottom - 8
+      const above = r.top - 8
+      const openUp = height > below && above > below
+      const top = openUp ? Math.max(8, r.top - height - gap) : r.bottom + gap
+      const maxHeight = Math.max(120, Math.min(260, openUp ? above - gap : below - gap))
+      const left = align === 'right' ? r.right - width : r.left
+      setStyle({ position: 'fixed', top, left, width, maxHeight, right: 'auto', zIndex: 65 })
+    }
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
+  }, [anchorRef, align, minWidth])
+
+  useEffect(() => {
+    const closer = () => closeRef.current()
+    popoverClosers.push(closer)
+    const onDoc = (e: MouseEvent) => {
+      const path = e.composedPath()
+      if (!path.includes(anchorRef.current as Node) && !path.includes(menuRef.current as Node)) closer()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); closer() } }
+    document.addEventListener('mousedown', onDoc, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      const i = popoverClosers.indexOf(closer)
+      if (i >= 0) popoverClosers.splice(i, 1)
+      document.removeEventListener('mousedown', onDoc, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [anchorRef])
+
+  return createPortal(
+    <div ref={menuRef} className={`popover-menu ${className}`} style={style} role={role} aria-label={label}>
+      {children}
+    </div>,
+    document.body,
+  )
+}
+
 /* ------------------------------------------------------------------
    图片附件：统一的「Markdown 图片引用」解析与上传。
    内容字段用 ![名称](/api/files/{id}/preview) 存图片，
@@ -144,10 +216,13 @@ async function uploadImages(files: File[]): Promise<string[]> {
 function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayer(onClose, ref)
-  return <div ref={ref} className="rich-lightbox" onClick={onClose} role="dialog" aria-label="图片预览">
-    <img src={url} alt="图片大图" />
-    <span className="rich-lightbox-hint">点击任意处关闭 · Esc</span>
-  </div>
+  return createPortal(
+    <div ref={ref} className="rich-lightbox" onClick={onClose} role="dialog" aria-label="图片预览">
+      <img src={url} alt="图片大图" />
+      <span className="rich-lightbox-hint">点击任意处关闭 · Esc</span>
+    </div>,
+    document.body,
+  )
 }
 
 /** 只读展示：文字保留换行，图片引用渲染为可点击放大的缩略图。 */
@@ -188,6 +263,7 @@ interface PasteTextareaProps {
 export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages, onKeyDown, autoFocus, compact }: PasteTextareaProps) {
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
+  const [preview, setPreview] = useState<string | null>(null)
   const ref = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const images = parseContent(value).filter((p): p is { url: string; alt: string; raw: string } => typeof p !== 'string')
@@ -256,10 +332,15 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
       </div>
       {images.length > 0 && <div className="paste-thumbs">
         {images.map((im, i) => <div key={`${im.url}-${i}`} className="paste-thumb">
-          <img src={im.url} alt={im.alt || '附件'} />
-          <button type="button" aria-label="移除这张图片" onClick={() => removeImage(im.raw)}>✕</button>
+          <button type="button" className="paste-thumb-preview" title={`预览 ${im.alt || '图片'}`}
+            aria-label={`预览 ${im.alt || '图片'}`} onClick={() => setPreview(im.url)}>
+            <img src={im.url} alt={im.alt || '附件'} />
+          </button>
+          <button type="button" className="paste-thumb-remove" aria-label="移除这张图片"
+            onClick={() => removeImage(im.raw)}>✕</button>
         </div>)}
       </div>}
+      {preview && <Lightbox url={preview} onClose={() => setPreview(null)} />}
     </div>
   )
 }
@@ -326,15 +407,6 @@ export function Select({
   const ref = useRef<HTMLDivElement>(null)
   const current = options.find(o => o.value === value)
 
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
-  }, [open])
-
   return (
     <div ref={ref} className={`sel ${open ? 'is-open' : ''} ${className}`}>
       <button type="button" className="sel-trigger" aria-haspopup="listbox" aria-expanded={open}
@@ -343,7 +415,7 @@ export function Select({
         <span className="sel-caret" aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="sel-menu" role="listbox">
+        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" role="listbox">
           {allowClear && value !== '' && (
             <button type="button" role="option" className="sel-item is-clear"
               onClick={() => { onChange(''); setOpen(false) }}>清除选择</button>
@@ -356,7 +428,7 @@ export function Select({
             </button>
           ))}
           {options.length === 0 && <div className="sel-empty">无选项</div>}
-        </div>
+        </Popover>
       )}
     </div>
   )
@@ -408,15 +480,6 @@ export function DateField({
     if (d) setView(new Date(d.getFullYear(), d.getMonth(), 1))
   }, [value])
 
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
-  }, [open])
-
   const y = view.getFullYear()
   const m = view.getMonth()
   const lead = (new Date(y, m, 1).getDay() + 6) % 7
@@ -439,7 +502,7 @@ export function DateField({
       {value && <button type="button" className="icon-btn datefield-clear" title="清空日期" aria-label="清空日期"
         onClick={() => { onChange(''); setOpen(false) }}><CloseSmallIcon /></button>}
       {open && (
-        <div className="datefield-panel" role="dialog" aria-label="选择日期">
+        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="datefield-panel" role="dialog" label="选择日期">
           <div className="datefield-head">
             <button type="button" className="icon-btn" title="上个月" aria-label="上个月" onClick={() => shift(-1)}>‹</button>
             <span>{y}年{m + 1}月</span>
@@ -459,7 +522,7 @@ export function DateField({
             <button type="button" onClick={() => { onChange(''); setOpen(false) }}>清除</button>
             <button type="button" onClick={() => { onChange(today); setOpen(false) }}>今天</button>
           </div>
-        </div>
+        </Popover>
       )}
     </div>
   )
