@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { api } from './api'
 import type { Tool } from './types'
 import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer, useSaving } from './components'
@@ -109,6 +110,13 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** 主题只由根节点的 data-theme + CSS 变量驱动：useLayoutEffect 与视图过渡回调共用这一处，避免两条路径漂移 */
+function applyThemeAttr(t: string) {
+  document.documentElement.setAttribute('data-theme', t)
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (meta) meta.content = t === 'dark' ? '#0F1210' : '#E7E9E0'
+}
+
 function Shell() {
   const [tools, setTools] = useState<Tool[]>([])
   const [active, setActive] = useState<string>(() => localStorage.getItem('wb.active') || '01')
@@ -116,6 +124,7 @@ function Shell() {
   const [theme, setTheme] = useState<string>(() => document.documentElement.getAttribute('data-theme') || 'light')
   const [reveal, setReveal] = useState<{ x: number; y: number; r: number; key: number } | null>(null)
   const revealSeq = useRef(0)
+  const themeSeq = useRef(0)
   const [palette, setPalette] = useState(false)
   const [manage, setManage] = useState(false)
   const [editTool, setEditTool] = useState<Tool | null>(null)
@@ -125,11 +134,7 @@ function Shell() {
   const load = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items)).catch(e => toast(e.message, 'error'))
   useEffect(() => { load() }, [])
   // 绘制前完成属性设置：光晕层取的是切换后的 --color-bg，同时避免主题切换出现中间帧
-  useLayoutEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-    if (meta) meta.content = theme === 'dark' ? '#0F1210' : '#E7E9E0'
-  }, [theme])
+  useLayoutEffect(() => { applyThemeAttr(theme) }, [theme])
   // 只有用户从未手动选择过主题时才跟随系统实时变化；持久化放在点击处理里，避免首屏把系统偏好写死
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -248,15 +253,45 @@ function Shell() {
 
   const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     const next = theme === 'light' ? 'dark' : 'light'
+    try { localStorage.setItem('wb.theme', next) } catch { /* 无存储权限时仅本次会话生效 */ }
     const rect = e.currentTarget.getBoundingClientRect()
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
     const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
-    setTheme(next)
-    try { localStorage.setItem('wb.theme', next) } catch { /* 无存储权限时仅本次会话生效 */ }
-    // 纯视觉增强：reduced-motion 用户直接切换，不生成光晕层
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setReveal({ x, y, r, key: ++revealSeq.current })
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const root = document.documentElement
+    // 同文档视图过渡（Chrome 111+ / Safari 18+）；缺失或偏好减弱动态时退回原光晕
+    const startVT = (document as unknown as {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> }
+    }).startViewTransition?.bind(document)
+    if (startVT && !reduce) {
+      const seq = ++themeSeq.current
+      root.classList.add('wb-theme-revealing')
+      // 状态与 DOM 必须只在这个回调里同步提交：旧快照在回调前拍、新快照在回调后拍。
+      // 若在回调外 setState，React 会抢在旧快照拍摄前改掉 data-theme，两层就都成了新主题
+      const vt = startVT(() => {
+        flushSync(() => setTheme(next))
+        applyThemeAttr(next)
+      })
+      vt.ready.then(() => {
+        let anim: Animation | null = null
+        try {
+          anim = root.animate(
+            { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+            { duration: 650, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', pseudoElement: '::view-transition-new(root)' }
+          )
+        } catch { /* 某些实现不接受 pseudoElement 选项 */ }
+        // 伪元素动画没真正挂上就撤掉定制规则，交回浏览器默认交叉淡化，避免变成无动画硬切
+        if (!anim || (anim.effect as KeyframeEffect | null)?.pseudoElement !== '::view-transition-new(root)') {
+          anim?.cancel()
+          root.classList.remove('wb-theme-revealing')
+        }
+      }).catch(() => { /* ready 被跳过（过渡被打断）时保持默认行为 */ })
+      const done = () => { if (themeSeq.current === seq) root.classList.remove('wb-theme-revealing') }
+      vt.finished.then(done, done)
+      return
     }
+    setTheme(next)
+    if (!reduce) setReveal({ x, y, r, key: ++revealSeq.current })
   }
 
   const { saving: toolSaving, run: runToolSave } = useSaving()

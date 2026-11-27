@@ -396,6 +396,17 @@ h1, h2, h3 { margin: 0; }
   from { clip-path: circle(0 at var(--reveal-x) var(--reveal-y)); opacity: .5; }
   to { clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y)); opacity: 0; }
 }
+/* 视图过渡路径：关掉默认的交叉淡化，让「新主题快照」按 clip-path 圆形盖住旧主题快照。
+   App 里已做能力检测，只有真正走 startViewTransition 时才挂 .wb-theme-revealing */
+html.wb-theme-revealing::view-transition-old(root),
+html.wb-theme-revealing::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html.wb-theme-revealing::view-transition-old(root) { z-index: 1; }
+html.wb-theme-revealing::view-transition-new(root) { z-index: 2; }
+/* 过渡期间快照不吃点击，避免这 650ms 里的误触 */
+html.wb-theme-revealing::view-transition-group(root) { pointer-events: none; }
 
 .input, .select, .textarea {
   background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
