@@ -59,8 +59,8 @@ SCHEMAS = {
     }},
     "deployment_steps": {"columns": {
         "id": "TEXT PRIMARY KEY", "deployment_id": "TEXT NOT NULL", "seq": "INTEGER",
-        "step_title": "TEXT", "command": "TEXT", "expected": "TEXT", "actual": "TEXT",
-        "note": "TEXT", "images": "TEXT", "created_at": "TEXT",
+        "step_title": "TEXT", "step_kind": "TEXT NOT NULL DEFAULT '文档'", "command": "TEXT",
+        "expected": "TEXT", "actual": "TEXT", "note": "TEXT", "images": "TEXT", "created_at": "TEXT",
     }},
     "mindmaps": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "data_json": "TEXT",
@@ -122,6 +122,7 @@ def init_db():
         for table, col, ddl in (
             ("servers", "tags", "TEXT"),
             ("groups", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
+            ("deployment_steps", "step_kind", "TEXT NOT NULL DEFAULT '文档'"),
         ):
             existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if col not in existing:

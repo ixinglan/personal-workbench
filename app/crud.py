@@ -19,10 +19,11 @@ _IMG_RE = re.compile(r"/api/files/([0-9a-f]{32})/preview")
 _CONTENT_FIELDS = {
     "todos": ["description"],
     "ideas": ["content"],
-    "notes": ["content"],
+    "notes": ["content", "images"],
     "tasks": ["description", "note", "next_step"],
+    "servers": ["note"],
     "deployments": ["note"],
-    "deployment_steps": ["command", "note"],
+    "deployment_steps": ["command", "expected", "actual", "note", "images"],
     "work_reports": ["content"],
     "week_reports": ["content"],
 }
@@ -196,6 +197,12 @@ def _order_by(table: str) -> str:
         return "seq ASC"
     cols = _columns(table)
     parts = []
+    # 部署记录常先建后补执行时间：空执行时间用创建时间兜底，避免最新记录沉到末尾
+    if table == "deployments" and "created_at" in cols:
+        parts.append("COALESCE(NULLIF(executed_at,''), created_at) DESC")
+        parts.append("COALESCE(updated_at, '') DESC")
+        parts.append("rowid DESC")
+        return ", ".join(parts)
     date_col = _TABLE_DATE.get(table)
     if date_col and date_col in cols:
         parts.append(f"({date_col} IS NULL OR {date_col}='') ASC")
@@ -249,12 +256,14 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
     try:
         where, values = [], []
         for key, val in params.items():
-            if key in _columns(table):
-                if key == "tag" or key == "tags":
-                    where.append(f"{key if key == 'tags' else 'tags'} LIKE ?")
+            # `tag` 是 `tags` 的查询别名，必须在列白名单校验前归一化
+            col = "tags" if key == "tag" else key
+            if col in _columns(table):
+                if col == "tags":
+                    where.append("tags LIKE ?")
                     values.append(f"%{val}%")
                 else:
-                    where.append(f"{key}=?")
+                    where.append(f"{col}=?")
                     values.append(val)
         clause = " WHERE " + " AND ".join(where) if where else ""
         total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
@@ -361,10 +370,19 @@ def toggle_done(table: str, item_id: str, payload: dict, _=Depends(require_auth)
     flag = "1" if payload.get("done_flag") in (1, "1", True, "true") else "0"
     conn = connect()
     try:
-        conn.execute(
-            f"UPDATE {table} SET done_flag=?, done_note=?, updated_at=? WHERE id=?",
-            (flag, payload.get("done_note", ""), now(), item_id),
-        )
+        # 调用方未传 done_note 时保留原备忘（⌘K 捕获面板只传标记，不应清空已有内容）
+        if "done_note" in payload:
+            cur = conn.execute(
+                f"UPDATE {table} SET done_flag=?, done_note=?, updated_at=? WHERE id=?",
+                (flag, payload.get("done_note") or "", now(), item_id),
+            )
+        else:
+            cur = conn.execute(
+                f"UPDATE {table} SET done_flag=?, updated_at=? WHERE id=?",
+                (flag, now(), item_id),
+            )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "记录不存在")
         conn.commit()
         return {"ok": True}
     finally:

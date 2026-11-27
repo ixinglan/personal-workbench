@@ -201,6 +201,7 @@ function isToday(s: string) { return s === todayStr() }
 function WeeklyReports() {
   const [reports, setReports] = useState<any[]>([])
   const [editOpen, setEditOpen] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
   const [content, setContent] = useState('')
   const [label, setLabel] = useState('')
   const [start, setStart] = useState('')
@@ -214,16 +215,26 @@ function WeeklyReports() {
     const mon = mondayOf(todayStr())
     const d = new Date(mon + 'T00:00:00')
     const sun = new Date(d); sun.setDate(d.getDate() + 6)
+    setEditId(null)
     setStart(mon)
     setLabel(`${mon} ~ ${fmtDate(sun)}`)
     setContent('')
+    setEditOpen(true)
+  }
+  const editReport = (r: any) => {
+    setEditId(r.id)
+    setStart(r.week_start || '')
+    setLabel(r.week_label || r.week_start || '')
+    setContent(r.content || '')
     setEditOpen(true)
   }
 
   const save = async () => {
     setBusy(true)
     try {
-      await api.saveWeeklyReport(content, label, start)
+      // 编辑已有周报走更新，避免每次保存都新增一条重复记录
+      if (editId) await api.update('week_reports', editId, { content, week_label: label, week_start: start })
+      else await api.saveWeeklyReport(content, label, start)
       await load(); setEditOpen(false); toast('周报已保存')
     } catch (e: any) { toast(e.message, 'error') }
     finally { setBusy(false) }
@@ -249,7 +260,7 @@ function WeeklyReports() {
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <strong style={{ flex: 1 }}>{r.week_label || r.week_start || '未命名周'}</strong>
                     <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{r.created_at?.slice(0, 10)}</span>
-                    <button className="btn btn-sm" onClick={() => { setStart(r.week_start); setLabel(r.week_label); setContent(r.content); setEditOpen(true) }}>编辑</button>
+                    <button className="btn btn-sm" onClick={() => editReport(r)}>编辑</button>
                     <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(r)}>删除</button>
                   </div>
                   <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={r.content} clamp /></div>
@@ -263,7 +274,7 @@ function WeeklyReports() {
         </div>
       </div>
 
-      {editOpen && <Modal title={label ? `周报 · ${label}` : '写周报'} onClose={() => setEditOpen(false)}>
+      {editOpen && <Modal title={editId ? `编辑周报 · ${label || '未命名周'}` : label ? `周报 · ${label}` : '写周报'} onClose={() => setEditOpen(false)}>
         <Field label="周区间"><input className="input" value={label} onChange={e => setLabel(e.target.value)} placeholder="如 2026-11-23 ~ 2026-11-29" /></Field>
         <Field label="周报内容"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="本周工作总结…" /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEditOpen(false)}>取消</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</button></div>

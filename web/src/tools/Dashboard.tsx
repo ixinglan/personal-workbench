@@ -22,7 +22,8 @@ function MiniTrend({ trend }: { trend: Record<string, number> }) {
   for (let i = 6; i >= 0; i--) {
     const d = new Date()
     d.setDate(d.getDate() - i)
-    const key = d.toISOString().slice(0, 10)
+    // 后端按本地时间字符串的前 10 位分组，这里也必须用本地日期，避免 UTC 把 0–8 点算到前一天
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     days.push({ label: `${d.getMonth() + 1}/${d.getDate()}`, key })
   }
   const max = Math.max(1, ...days.map(d => trend[d.key] || 0))
@@ -50,7 +51,19 @@ function StatBlock({ label, value, sub, accent }: { label: string; value: React.
 
 export function Dashboard() {
   const [data, setData] = useState<Overview | null>(null)
-  useEffect(() => { api.overview().then(setData).catch(() => setData(null)) }, [])
+  const [toolCount, setToolCount] = useState<number | null>(null)
+  useEffect(() => {
+    const load = () => {
+      api.overview().then(setData).catch(() => setData(null))
+      api.list('tools', { size: 50 })
+        .then(r => setToolCount(r.items.filter((t: any) => t.visible).length))
+        .catch(() => {})
+    }
+    load()
+    // ⌘K 捕获、tab 显隐变更后同步刷新总览数字
+    window.addEventListener('wb-refresh', load)
+    return () => window.removeEventListener('wb-refresh', load)
+  }, [])
 
   const d = data
   return (
@@ -84,7 +97,7 @@ export function Dashboard() {
             <StatBlock label="部署" value={d?.deployments.total ?? '—'} sub={`近7日 ${d?.deployments.week ?? 0}`} />
             <StatBlock label="脑图" value={d?.mindmaps.total ?? '—'} sub="思维导图" />
             <StatBlock label="服务器" value={d?.servers.total ?? '—'} sub="已登记" />
-            <StatBlock label="私档文件" value={d?.files.vault ?? '—'} sub={`资料库文件 ${d?.files.total ?? 0}`} />
+            <StatBlock label="私档文件" value={d?.files.vault ?? '—'} sub={`资料库文件 ${(d?.files.total ?? 0) - (d?.files.vault ?? 0)}`} />
           </div>
         </div>
 
@@ -92,7 +105,7 @@ export function Dashboard() {
         <div className="card" style={{ marginTop: 14 }}>
           <div className="metric-label" style={{ marginBottom: 8 }}>快速开始</div>
           <div className="paste-hint" style={{ lineHeight: 2 }}>
-            ⌘K 随手捕获灵感或待办 · 右键 tab 改名与排序 · 在管理中控制 tab 显隐<br />
+            Ctrl/⌘ K 随手捕获灵感或待办 · 右键 tab 改名与排序 · 在管理中控制 tab 显隐<br />
             所有数据保存在本地挂载卷，重打镜像不丢失。
           </div>
         </div>
@@ -100,7 +113,7 @@ export function Dashboard() {
 
       <div className="side">
         <SideCard label="工作台" value="v1.0" hint="本地部署" />
-        <SideCard label="工具数" value="10" hint="可持续扩展" />
+        <SideCard label="工具数" value={toolCount ?? '—'} hint="可持续扩展" />
         <SideCard label="累计待办" value={(d?.todos.open ?? 0) + (d?.todos.week_done ?? 0)} hint="进行中 + 近7日完成" />
       </div>
     </div>

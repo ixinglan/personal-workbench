@@ -20,21 +20,22 @@ export function Ideas() {
   useEffect(() => { load() }, [])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [])
 
-  const save = async (data: any) => {
-    if (!data.content?.trim()) { toast('内容不能为空'); return }
+  const save = async (data: any): Promise<boolean> => {
+    if (!data.content?.trim()) { toast('内容不能为空'); return false }
     const payload: any = { content: data.content, tags: data.tags || '', scope: data.scope || 'personal' }
     if (!data.id) payload.done_flag = '0'
     try {
       if (data.id) await api.update('ideas', data.id, payload)
       else await api.create('ideas', payload)
       setEdit(null); await load(); toast('已保存')
-    } catch (e: any) { toast(e.message, 'error') }
+      return true
+    } catch (e: any) { toast(e.message, 'error'); return false }
   }
 
   const quickSave = async () => {
     if (!quick.trim()) return
-    await save({ ...EMPTY, content: quick.trim() })
-    setQuick('')
+    // 只有落库成功才清空速记输入，失败时保留内容方便重试
+    if (await save({ ...EMPTY, content: quick.trim() })) setQuick('')
   }
 
   const markDone = async (it: any) => {
@@ -113,7 +114,7 @@ export function Ideas() {
       </div>
 
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>
-        <Field label="内容"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} /></Field>
+        <Field label="内容"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={7} /></Field>
         <Field label="标签（逗号分隔）"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="例如：产品, 工具, 灵感" /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={() => save(edit)}>保存</button></div>
       </Modal>}

@@ -19,6 +19,56 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.json()
 }
 
+/** 解析 Content-Disposition（中文名走 RFC 5987 filename*）并触发浏览器下载 */
+async function saveResponse(res: Response): Promise<void> {
+  const blob = await res.blob()
+  const cd = res.headers.get('Content-Disposition') || ''
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)
+  const plain = /filename="?([^";]+)"?/i.exec(cd)
+  let name = plain ? plain[1] : 'export'
+  if (star) { try { name = decodeURIComponent(star[1].trim()) } catch { /* 保留 ASCII 回退名 */ } }
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = name
+  document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/**
+ * 服务端缺少 PDF 渲染能力时的降级：把排版 HTML 写进离屏 iframe，用浏览器
+ * 自带打印引擎「另存为 PDF」。不新开标签页、不依赖 pango/cairo，中文由
+ * 浏览器系统字体渲染；打印默认文件名取部署标题。
+ */
+function printHtmlDocument(html: string, title: string): void {
+  const iframe = document.createElement('iframe')
+  iframe.setAttribute('aria-hidden', 'true')
+  iframe.setAttribute('title', 'PDF 打印预览')
+  // display:none / 0 宽高会让打印布局塌陷成空白页，必须给实际 A4 宽度并移到视口外
+  iframe.style.cssText = 'position:fixed;left:0;top:-10000px;width:794px;height:1123px;border:0;opacity:0;pointer-events:none'
+  const originalTitle = document.title
+  document.title = title
+  const ac = new AbortController()
+  let done = false
+  const cleanup = () => {
+    if (done) return
+    done = true
+    ac.abort()
+    document.title = originalTitle
+    iframe.remove()
+  }
+  document.body.appendChild(iframe)
+  const win = iframe.contentWindow
+  const doc = iframe.contentDocument
+  if (!win || !doc) { cleanup(); throw new Error('当前浏览器不支持打印导出') }
+  doc.open(); doc.write(html); doc.close()
+  doc.title = title
+  win.addEventListener('afterprint', cleanup, { signal: ac.signal })
+  window.addEventListener('afterprint', cleanup, { signal: ac.signal })
+  // 兜底：个别浏览器不触发 afterprint，或用户直接关掉打印窗口
+  window.setTimeout(cleanup, 120000)
+  window.setTimeout(() => { if (!done) { win.focus(); win.print() } }, 120)
+}
+
 export const api = {
   health: () => request<any>('/health'),
   authStatus: () => request<any>('/auth/status'),
@@ -42,7 +92,12 @@ export const api = {
     fd.append('group_id', groupId)
     fd.append('note', note)
     const res = await fetch('/api/files/upload', { method: 'POST', credentials: 'same-origin', body: fd })
-    if (!res.ok) throw new Error((await res.json()).detail || '上传失败')
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `上传失败 ${res.status}`)
+    }
     return res.json()
   },
   listFiles: (lib: string, groupId = '', ungrouped = false) =>
@@ -64,17 +119,26 @@ export const api = {
       try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
       throw new Error(detail || `导出失败 ${res.status}`)
     }
-    const blob = await res.blob()
-    const cd = res.headers.get('Content-Disposition') || ''
-    const m = /filename="?([^";]+)"?/.exec(cd)
-    const name = m ? m[1] : 'export'
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = name
-    document.body.appendChild(a); a.click(); a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    await saveResponse(res)
   },
-  exportDeployment: (id: string, fmt: string) => api.downloadExport(`/export/deployment/${id}/${fmt}`),
+  /** 部署导出：服务端有 PDF 渲染能力时直接下载；本地缺系统库则自动降级为打印另存 PDF */
+  exportDeployment: async (id: string, fmt: string, title = 'export'): Promise<'downloaded' | 'printed'> => {
+    const path = `/export/deployment/${id}/${fmt}`
+    if (fmt !== 'pdf') { await api.downloadExport(path); return 'downloaded' }
+    const res = await fetch(BASE + path, { credentials: 'same-origin' })
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `导出失败 ${res.status}`)
+    }
+    if (res.headers.get('X-Export-Fallback') === 'print') {
+      printHtmlDocument(await res.text(), title)
+      return 'printed'
+    }
+    await saveResponse(res)
+    return 'downloaded'
+  },
   exportMindmap: (id: string) => api.downloadExport(`/export/mindmap/${id}/md`),
   backups: () => request<any[]>('/system/backups'),
   backup: () => request<any>('/system/backup', { method: 'POST' }),

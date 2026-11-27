@@ -128,8 +128,14 @@ function Shell() {
     window.dispatchEvent(new Event('wb-mm-exit-focus'))
   }, [active])
 
-  const current = tools.find(t => t.id === active) || tools[0]
   const visible = tools.filter(t => t.visible).sort((a, b) => a.ord - b.ord)
+  const current = visible.find(t => t.id === active) || visible[0] || tools[0]
+  // localStorage 里残留隐藏/失效的 tab id 时，自动回到第一个可见工具
+  useEffect(() => {
+    if (!tools.length) return
+    const vis = tools.filter(t => t.visible).sort((a, b) => a.ord - b.ord)
+    if (!vis.some(t => t.id === active)) setActive(vis[0]?.id || active)
+  }, [tools, active])
 
   const recalcCaret = useCallback(() => {
     const app = appRef.current
@@ -162,8 +168,9 @@ function Shell() {
     root.querySelectorAll('.side').forEach(el => el.setAttribute('role', 'complementary'))
     root.querySelectorAll('.empty').forEach(el => el.setAttribute('role', 'status'))
     root.querySelectorAll('.actions').forEach(el => el.setAttribute('role', 'group'))
-    root.querySelectorAll('.chip, .drawer-head').forEach(el => {
-      el.setAttribute('role', 'button'); (el as HTMLElement).tabIndex = 0
+    // 只补可交互元素的可聚焦性：展示型 chip 不再被强加按钮语义，也不会误触
+    root.querySelectorAll('.chip[role="button"], .drawer-head[role="button"]').forEach(el => {
+      (el as HTMLElement).tabIndex = 0
     })
     const delegate = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' && e.key !== ' ') return
@@ -184,7 +191,9 @@ function Shell() {
         e.preventDefault(); e.stopPropagation(); setPalette(v => !v); return
       }
       if (mod && /^[1-9]$/.test(e.key)) {
-        const t = tools.find(x => x.ord === Number(e.key) && x.visible)
+        // 按可见 tab 的显示序号跳转：ord 可编辑、可能 >9 或重复，不能拿来当快捷键
+        const vis = tools.filter(x => x.visible).sort((a, b) => a.ord - b.ord)
+        const t = vis[Number(e.key) - 1]
         if (t) { e.preventDefault(); e.stopPropagation(); setActive(t.id) }
         return
       }

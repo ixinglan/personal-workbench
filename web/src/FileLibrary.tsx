@@ -25,7 +25,9 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
 
   useEffect(() => {
     if (file.mime === 'text/markdown' || file.mime === 'text/plain') {
-      fetch(url, { credentials: 'same-origin' }).then(r => r.text()).then(setText).catch(() => setText(''))
+      fetch(url, { credentials: 'same-origin' })
+        .then(r => { if (!r.ok) throw new Error(`预览失败 ${r.status}`); return r.text() })
+        .then(setText).catch(() => setText('预览内容加载失败，请下载后查看'))
     }
   }, [file.id, file.mime, url])
 
@@ -75,22 +77,30 @@ export function FileLibraryPanel({
   const [selected, setSelected] = useState<string[]>([])
   const [moveIds, setMoveIds] = useState<string[] | null>(null)
   const [moveTarget, setMoveTarget] = useState('__none__')
+  const [totalCount, setTotalCount] = useState(0)
 
   const load = useCallback(async () => {
-    const [f, g] = await Promise.all([api.listFiles(mode, group, ungrouped), api.listGroups(mode)])
+    // 第三个请求取全库文件总数（含未分组），「全部分组」计数才与列表一致
+    const [f, g, all] = await Promise.all([
+      api.listFiles(mode, group, ungrouped),
+      api.listGroups(mode),
+      api.listFiles(mode),
+    ])
     setFiles(f)
     setGroups(g)
+    setTotalCount(all.length)
     setSelected([])
   }, [mode, group, ungrouped])
   useEffect(() => { void load() }, [load])
 
   const uploadFiles = useCallback(async (list: FileList | File[]) => {
     const target = ungrouped ? '' : group
+    let ok = 0, fail = 0
     for (const file of Array.from(list)) {
-      try { await api.upload(file, mode, target) } catch (e: any) { toast(`${file.name} 上传失败：${e.message}`) }
+      try { await api.upload(file, mode, target); ok++ }
+      catch (e: any) { fail++; toast(`${file.name} 上传失败：${e.message}`, 'error') }
     }
-    toast('上传完成')
-    await load()
+    if (ok) { toast(`已上传 ${ok} 个文件${fail ? `，${fail} 个失败` : ''}`); await load() }
   }, [mode, group, ungrouped, load])
 
   useEffect(() => {
@@ -151,7 +161,9 @@ export function FileLibraryPanel({
 
   const openMove = (ids: string[]) => {
     setMoveIds(ids)
-    setMoveTarget(group && !ungrouped ? group : '__none__')
+    // 默认目标取文件当前分组；「全部分组」视图里直接点确定不应把文件移到未分组
+    const currentGroup = files.find(f => f.id === ids[0])?.group_id
+    setMoveTarget(currentGroup || (group && !ungrouped ? group : '__none__'))
   }
 
   const groupOptions = [
@@ -159,7 +171,7 @@ export function FileLibraryPanel({
     ...groups.map(g => ({ value: g.id, label: g.name })),
   ]
 
-  const allCount = groups.reduce((n, g) => n + (g.file_count || 0), 0)
+  const allCount = totalCount
 
   return (
     <div className="layout">
@@ -230,7 +242,8 @@ export function FileLibraryPanel({
                   <div key={f.id} className="thumb">
                     <input type="checkbox" className="file-check" aria-label={`选择 ${f.original_name}`}
                       checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
-                    <div className="file-thumb-click" onClick={() => isPreviewable(f.mime) && setPreview(f)}>
+                    <div className={`file-thumb-click ${isPreviewable(f.mime) ? 'is-zoomable' : ''}`}
+                      onClick={() => isPreviewable(f.mime) && setPreview(f)}>
                       {isImage(f.mime)
                         ? <img src={`/api/files/${f.id}/preview`} alt={f.original_name} />
                         : <div className="thumb-file">{kindLabel(f.mime)}</div>}
@@ -241,7 +254,7 @@ export function FileLibraryPanel({
                         {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                         <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
                         <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
-                        <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删</button>
+                        <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
                       </div>
                     </div>
                   </div>

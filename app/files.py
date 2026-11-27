@@ -112,14 +112,15 @@ def preview(file_id: str, _=Depends(require_auth)):
     if not row:
         raise HTTPException(404, "文件不存在")
     item = dict(row)
-    if item["mime"] not in PREVIEW_MIMES:
+    mime = item["mime"] or ""
+    # 与前端 isImage 口径一致：所有 image/* 都允许预览；其它类型走白名单
+    if mime not in PREVIEW_MIMES and not mime.startswith("image/"):
         raise HTTPException(415, "该类型不支持预览，请下载")
-    headers = {}
-    if item["mime"] in _ACTIVE_MIMES:
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if mime in _ACTIVE_MIMES:
         # SVG/HTML 等可执行内容：禁用脚本、对象、内联事件与一切外部加载，仅作纯静态展示
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; sandbox"
-        headers["X-Content-Type-Options"] = "nosniff"
-    return FileResponse(item["path"], media_type=item["mime"], headers=headers)
+    return FileResponse(item["path"], media_type=mime or "application/octet-stream", headers=headers)
 
 
 @router.get("/{file_id}/download")

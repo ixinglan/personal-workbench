@@ -77,7 +77,9 @@ export function Modal({
     if (!isTop) el.setAttribute('aria-hidden', 'true')
     else el.removeAttribute('aria-hidden')
     if (isTop) {
-      const first = el.querySelector<HTMLElement>('.modal-close, ' + FOCUSABLE)
+      // .modal-close 在桌面端 display:none，必须挑第一个真实可见的可聚焦元素
+      const first = Array.from(el.querySelectorAll<HTMLElement>('.modal-close, ' + FOCUSABLE))
+        .find(x => x.offsetParent !== null)
       first?.focus()
     }
   }, [isTop, id])
@@ -254,13 +256,14 @@ interface PasteTextareaProps {
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
   autoFocus?: boolean
   compact?: boolean
+  className?: string
 }
 
 /**
  * 图片友好的文本域：三种入口（剪贴板粘贴 / 选择文件 / 拖拽），
  * 已插入图片以缩略图条呈现，可单张移除。
  */
-export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages, onKeyDown, autoFocus, compact }: PasteTextareaProps) {
+export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages, onKeyDown, autoFocus, compact, className = '' }: PasteTextareaProps) {
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
   const [preview, setPreview] = useState<string | null>(null)
@@ -316,7 +319,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
 
   return (
     <div className={`paste-field ${compact ? 'is-compact' : ''}`}>
-      <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''}`} rows={rows} value={value}
+      <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''} ${className}`} rows={rows} value={value}
         placeholder={placeholder} autoFocus={autoFocus}
         onChange={e => onChange(e.target.value)} onPaste={handlePaste} onKeyDown={onKeyDown}
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDrag(true) } }}
@@ -350,15 +353,25 @@ export function Confirm({
 }: {
   text: string
   confirmText?: string
-  onConfirm: () => void
+  onConfirm: () => void | Promise<void>
   onCancel: () => void
 }) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await onConfirm() }
+    catch (e: any) { toast('操作失败：' + (e?.message || '未知错误'), 'error') }
+    finally { setBusy(false) }
+  }
   return (
     <Modal title="确认操作" onClose={onCancel}>
       <div style={{ marginBottom: 16 }}>{text}</div>
       <div className="modal-foot">
         <button className="btn" onClick={onCancel}>取消</button>
-        <button className="btn btn-danger" onClick={onConfirm}>{confirmText}</button>
+        <button className="btn btn-danger" disabled={busy} onClick={() => void run()}>
+          {busy ? '处理中…' : confirmText}
+        </button>
       </div>
     </Modal>
   )
@@ -405,11 +418,39 @@ export function Select({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const current = options.find(o => o.value === value)
+
+  // 打开后把焦点交给选中项，键盘可直接继续上下选择
+  useEffect(() => {
+    if (!open) return
+    const t = window.setTimeout(() => {
+      const menu = document.querySelector<HTMLElement>('.popover-menu.sel-menu')
+      const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('.sel-item') || [])
+      ;(items.find(b => b.dataset.value === value) || items[0])?.focus()
+    }, 0)
+    return () => window.clearTimeout(t)
+  }, [open, value])
+
+  const onMenuKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    const items = Array.from(e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('.sel-item') || [])
+    if (!items.length) return
+    e.preventDefault()
+    const i = items.indexOf(e.currentTarget)
+    const next = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items[next]?.focus()
+  }
+  const pick = (v: string) => { onChange(v); setOpen(false); triggerRef.current?.focus() }
 
   return (
     <div ref={ref} className={`sel ${open ? 'is-open' : ''} ${className}`}>
-      <button type="button" className="sel-trigger" aria-haspopup="listbox" aria-expanded={open}
+      <button type="button" ref={triggerRef} className="sel-trigger" aria-haspopup="listbox" aria-expanded={open}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true) }
+        }}
         onClick={() => setOpen(v => !v)}>
         <span className={`sel-value ${current ? '' : 'is-placeholder'}`}>{current ? current.label : placeholder}</span>
         <span className="sel-caret" aria-hidden="true">▾</span>
@@ -417,13 +458,13 @@ export function Select({
       {open && (
         <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" role="listbox">
           {allowClear && value !== '' && (
-            <button type="button" role="option" className="sel-item is-clear"
-              onClick={() => { onChange(''); setOpen(false) }}>清除选择</button>
+            <button type="button" role="option" data-value="" className="sel-item is-clear"
+              onKeyDown={onMenuKey} onClick={() => pick('')}>清除选择</button>
           )}
           {options.map(o => (
-            <button type="button" key={o.value} role="option" aria-selected={o.value === value}
+            <button type="button" key={o.value} role="option" data-value={o.value} aria-selected={o.value === value}
               className={`sel-item ${o.value === value ? 'is-active' : ''}`}
-              onClick={() => { onChange(o.value); setOpen(false) }}>
+              onKeyDown={onMenuKey} onClick={() => pick(o.value)}>
               {o.label}
             </button>
           ))}

@@ -3,7 +3,8 @@ import MindElixir from 'mind-elixir'
 import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
 import nodeMenu from '@mind-elixir/node-menu'
 import { api } from '../api'
-import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer } from '../components'
+import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer, Popover } from '../components'
+import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
 import '../mindmap.css'
 
 /* v4 快捷键分组表：工具栏「? 快捷键」面板与键位实现共用同一份数据 */
@@ -86,6 +87,17 @@ function fromME(data: MindElixirData): Node {
   root.me = { ...(root.me || {}), direction: data.direction }
   return root
 }
+/** 预览专用：空数据或脏数据返回 null，不回退示例树，避免误导。 */
+function parsePreview(raw: string): Node | null {
+  if (!raw) return null
+  try {
+    const o = JSON.parse(raw)
+    if (o?.nodeData) return fromME(o as MindElixirData)
+    if (o && typeof o.id === 'string' && typeof o.text === 'string') return o as Node
+  } catch { /* 脏数据 */ }
+  return null
+}
+
 /** 惰性迁移：兼容 legacy / ME 两种历史格式；空内容或解析失败不覆盖原数据 */
 function parseAny(raw: string): Node {
   try {
@@ -174,17 +186,49 @@ function OutlineView({ tree, onPick, selected }: { tree: Node; onPick: (id: stri
   return <div className="mm-outline" role="tree" aria-label="脑图大纲">{walk(tree, 0)}</div>
 }
 
-/** 只读预览：纯静态文本树，无点击、无编辑、无任何交互元素。 */
-function PreviewTree({ tree }: { tree: Node }) {
-  const walk = (n: Node, depth: number): React.ReactNode => (
-    <div key={n.id} className={`mm-node ${depth === 0 ? 'root' : ''}`}>
-      {n.text}
-      {!!n.children?.length && <div className="mm-children">
-        {n.children.map(c => walk(c, depth + 1))}
-      </div>}
+/** 脑图导出：MD 走后端；PNG / SVG 用与编辑器同布局的静态矢量图。 */
+function MindmapExportMenu({
+  map, label = '导出', getTree, onBefore, size = 'sm',
+}: {
+  map: any
+  label?: string
+  getTree?: () => Node | null
+  onBefore?: () => Promise<void> | void
+  /** 列表卡片用小按钮；弹窗底部操作栏用常规按钮，避免与相邻按钮尺寸不齐 */
+  size?: 'sm' | 'md'
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const run = async (fmt: 'md' | 'png' | 'svg') => {
+    setOpen(false)
+    try {
+      if (onBefore) await onBefore()
+      if (fmt === 'md') {
+        await api.exportMindmap(map.id)
+        toast('已导出 MD')
+        return
+      }
+      const tree = getTree?.() ?? parsePreview(map.data_json || '')
+      if (!tree) { toast('暂无可导出的脑图内容', 'error'); return }
+      const result = buildMindmapSvg(tree)
+      if (fmt === 'svg') downloadSvg(result, map.title || 'mindmap')
+      else await downloadPng(result, map.title || 'mindmap')
+      toast(`已导出 ${fmt.toUpperCase()}`)
+    } catch (e: any) { toast(e.message, 'error') }
+  }
+  return (
+    <div className="export-pop" ref={ref}>
+      <button type="button" className={size === 'sm' ? 'btn btn-sm' : 'btn'}
+        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}>{label}</button>
+      {open && (
+        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" align="right" minWidth={92} role="menu">
+          <button type="button" className="sel-item" onClick={() => void run('md')}>MD</button>
+          <button type="button" className="sel-item" onClick={() => void run('png')}>PNG</button>
+          <button type="button" className="sel-item" onClick={() => void run('svg')}>SVG</button>
+        </Popover>
+      )}
     </div>
   )
-  return <>{walk(tree, 0)}</>
 }
 
 /* ---------- 自研小地图：160×110，节点缩略 + 视口框 + 点击定位 ---------- */
@@ -278,6 +322,7 @@ export function Mindmaps() {
   const dirtyRef = useRef(false)
   const timerRef = useRef<number | undefined>(undefined)
   const seqRef = useRef(0)
+  const editSeqRef = useRef(0)
   const initializedRef = useRef(false)
 
   currentRef.current = current
@@ -290,25 +335,33 @@ export function Mindmaps() {
 
   const bump = useCallback(() => setRev(v => v + 1), [])
 
-  /* ---------- 保存：800ms 防抖 + seq 防旧响应覆盖 ---------- */
-  const flush = useCallback(async () => {
+  /* ---------- 保存：800ms 防抖 + seq 防旧响应覆盖 ----------
+     返回是否可安全离开当前脑图：切换/返回前 await，保存失败就留在原图，
+     避免旧画布数据被写进下一张图、或带着未落库的编辑直接离开。 */
+  const flush = useCallback(async (): Promise<boolean> => {
     window.clearTimeout(timerRef.current)
     const m = mindRef.current, c = currentRef.current
-    if (!m || !c || !dirtyRef.current) return
+    if (!m || !c || !dirtyRef.current) return true
     const seq = ++seqRef.current
+    const editSeq = editSeqRef.current
     const legacy = fromME(m.getData())
+    const payload = { title: titleRef.current, data_json: JSON.stringify(legacy) }
     setSaveState('saving')
     try {
-      await api.update('mindmaps', c.id, { title: titleRef.current, data_json: JSON.stringify(legacy) })
-      if (seq !== seqRef.current) return
-      dirtyRef.current = false
+      await api.update('mindmaps', c.id, payload)
+      if (seq !== seqRef.current) return true
+      // 保存期间又产生新编辑时保留脏标记，交给下一次防抖保存
+      if (editSeq === editSeqRef.current) dirtyRef.current = false
       setSaveState('saved'); setSavedAt(hhmm())
       load()
+      return true
     } catch (e: any) {
       if (seq === seqRef.current) { setSaveState('error'); toast('保存失败：' + e.message, 'error') }
+      return false
     }
   }, [])
   const schedule = useCallback(() => {
+    editSeqRef.current++
     dirtyRef.current = true
     setSaveState('saving')
     window.clearTimeout(timerRef.current)
@@ -329,9 +382,11 @@ export function Mindmaps() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: titleRef.current, data_json: JSON.stringify(fromME(m.getData())) }),
         keepalive: true,
-      }).catch(() => {})
+      }).then(res => {
+        if (!res.ok) dirtyRef.current = true
+      }, () => { dirtyRef.current = true })
     } catch {
-      // 卸载期异常：seq 已递增，恢复脏标记以免静默丢数据
+      // 卸载期异常：恢复脏标记，避免静默丢数据
       dirtyRef.current = true
     }
   }, [])
@@ -377,7 +432,8 @@ export function Mindmaps() {
 
     return () => {
       window.clearTimeout(timerRef.current)
-      if (dirtyRef.current) void flush()
+      // 切换前已在 openMap/back 中 await flush；此处再读 currentRef 会指向下一张图，
+      // 把旧画布数据写进新图。卸载兜底统一交给 beforeunload/visibilitychange 的 keepalive。
       try { mind.destroy() } catch { /* 已卸载 */ }
       if (mindRef.current === mind) mindRef.current = null
       initializedRef.current = false
@@ -423,7 +479,10 @@ export function Mindmaps() {
 
     /* ---- v4 文件 / 模式 ---- */
     if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
-      e.preventDefault(); if (currentRef.current) api.exportMindmap(currentRef.current.id); return
+      e.preventDefault()
+      if (currentRef.current) void api.exportMindmap(currentRef.current.id)
+        .catch((err: any) => toast('导出失败：' + err.message, 'error'))
+      return
     }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); void newMap(); return }
     if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); setShowHelp(true); return }
@@ -528,14 +587,17 @@ export function Mindmaps() {
     if (next === 'canvas' && m) window.setTimeout(() => { try { m.toCenter() } catch { /* noop */ } }, 60)
   }
 
-  const openMap = (m: any) => {
-    void flush()
+  const openMap = async (m: any) => {
+    if (!await flush()) { toast('当前脑图尚未保存成功，请重试后再切换', 'error'); return }
     setFocused(false); setCurrent(m); setTitleEdit(m.title); setSelected('')
   }
-  const back = () => { void flush(); setFocused(false); setCurrent(null); setSelected('') }
+  const back = async () => {
+    if (!await flush()) { toast('当前脑图尚未保存成功，请重试后再返回', 'error'); return }
+    setFocused(false); setCurrent(null); setSelected('')
+  }
   const newMap = async () => {
     const r = await api.create('mindmaps', { title: '未命名脑图', data_json: JSON.stringify(sample()) })
-    await load(); openMap(r); toast('已创建')
+    await load(); await openMap(r); toast('已创建')
   }
   const removeMap = async (m: any) => {
     await api.remove('mindmaps', m.id); await load(); setConfirmDel(null); toast('已删除')
@@ -559,9 +621,19 @@ export function Mindmaps() {
     : saveState === 'error' ? '保存失败 · 重试'
     : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
 
-  /* ---------- 只读预览：纯文本大纲，无任何编辑元素 ---------- */
+  /* ---------- 只读预览：与画布同形态的静态矢量图 ---------- */
   const [preview, setPreview] = useState<any>(null)
-  const previewTree = preview ? parseAny(preview.data_json || '') : null
+  const [zoom, setZoom] = useState(1)
+  const previewWrapRef = useRef<HTMLDivElement>(null)
+  const previewTree = useMemo(() => preview ? parsePreview(preview.data_json || '') : null, [preview])
+  const previewSvg = useMemo(() => previewTree ? buildMindmapSvg(previewTree) : null, [previewTree])
+  const fitZoom = useCallback(() => {
+    const el = previewWrapRef.current
+    if (!el || !previewSvg) return 1
+    return Math.max(0.2, Math.min(1, (el.clientWidth - 48) / previewSvg.width))
+  }, [previewSvg])
+  useEffect(() => { if (previewSvg) setZoom(fitZoom()) }, [previewSvg, fitZoom])
+  const stepZoom = (d: number) => setZoom(z => Math.max(0.2, Math.min(3, +(z + d).toFixed(2))))
 
   return <div className="layout">
     <div className="main-col">
@@ -570,14 +642,14 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" onClick={newMap}>＋ 新建脑图</button>
         </div>
-        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 Markdown</div> : <div className="thumb-grid scroll-list">
-          {filtered.map(m => <div key={m.id} className="card">
+        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list">
+          {filtered.map(m => <div key={m.id} className="card mm-card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              <button className="btn btn-sm" onClick={() => openMap(m)}>打开</button>
+            <div className="row-actions">
+              <button className="btn btn-sm" onClick={() => void openMap(m)}>打开</button>
               <button className="btn btn-sm" onClick={() => setPreview(m)}>预览</button>
-              <button className="btn btn-sm" onClick={() => api.exportMindmap(m.id)}>导出 MD</button>
+              <MindmapExportMenu map={m} />
               <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel({ map: m })}>删除</button>
             </div>
           </div>)}
@@ -595,11 +667,12 @@ export function Mindmaps() {
         </div>}
         <div className="mm-stage-inner">
         <div className="toolbar">
-          <button className="btn" onClick={back}>← 返回</button>
+          <button className="btn" onClick={() => void back()}>← 返回</button>
           <input className="input" aria-label="脑图标题" value={titleEdit}
             onChange={e => { setTitleEdit(e.target.value); schedule() }} style={{ maxWidth: 220 }} />
           <button className="btn btn-sm" onClick={() => void flush()}>立即保存</button>
-          <button className="btn btn-sm" onClick={() => api.exportMindmap(current.id)}>导出 MD</button>
+          <MindmapExportMenu map={current} label="导出" onBefore={async () => { await flush() }}
+            getTree={() => mindRef.current ? fromME(mindRef.current.getData()) : parsePreview(current.data_json || '')} />
           <span className={'mm-save mm-save--' + saveState} role="status" onClick={() => saveState === 'error' && void flush()}>
             {saveLabel}
           </span>
@@ -651,7 +724,7 @@ export function Mindmaps() {
     </div>
     <div className="side">
       <SideCard label="脑图数" value={maps.length} hint="画布 / 大纲双模式" />
-      <div className="paste-hint" role="note">数据以 legacy 树存本项目 SQLite；保留 MD 导出，自动保存 800ms 防抖。按 F 可放大为专注窗口。</div>
+      <div className="paste-hint" role="note">数据存本项目 SQLite；列表可直接预览画布同形态脑图，支持 MD / PNG / SVG 导出；编辑自动保存（800ms 防抖）。按 F 放大为专注窗口。</div>
     </div>
 
     {/* 专注遮罩与 Esc 栈：点击遮罩或按 Esc 还原，Modal 仍在其上层 */}
@@ -673,12 +746,28 @@ export function Mindmaps() {
     {confirmDel?.node && <Confirm text="确认删除选中节点？根节点不可删除。"
       onCancel={() => setConfirmDel(null)} onConfirm={deleteNode} />}
     {preview && <Modal title={`预览 · ${preview.title}`} onClose={() => setPreview(null)} className="mm-preview-modal">
-      <div className="mm-preview">
-        <div className="mm-outline" role="tree" aria-label="脑图只读预览">
-          <PreviewTree tree={previewTree!} />
+      <div className="mm-preview-bar">
+        <button className="btn btn-sm" onClick={() => stepZoom(-0.15)} disabled={zoom <= 0.2} aria-label="缩小">－</button>
+        <span className="mm-zoom-value" aria-live="polite">{Math.round(zoom * 100)}%</span>
+        <button className="btn btn-sm" onClick={() => stepZoom(0.15)} disabled={zoom >= 3} aria-label="放大">＋</button>
+        <button className="btn btn-sm" onClick={() => setZoom(fitZoom())}>适应</button>
+        <span className="paste-hint">双击图片在「适应 / 原始」间切换</span>
+      </div>
+      <div className="mm-preview" ref={previewWrapRef}>
+        <div className="mm-preview-stage">
+          {previewSvg
+            ? <img className={`mm-preview-svg ${zoom >= 1 ? 'is-full' : ''}`}
+                style={{ width: Math.round(previewSvg.width * zoom) }}
+                src={svgToDataUrl(previewSvg.svg)} alt={`${preview.title} 脑图预览`}
+                draggable={false} onDoubleClick={() => setZoom(z => z >= 1 ? fitZoom() : 1)} />
+            : <div className="empty">暂无可预览内容</div>}
         </div>
       </div>
-      <div className="modal-foot"><button className="btn btn-primary" onClick={() => setPreview(null)}>关闭</button></div>
+      <div className="modal-foot">
+        <button className="btn" onClick={() => { setPreview(null); void openMap(preview) }}>打开编辑</button>
+        <MindmapExportMenu map={preview} label="导出" size="md" />
+        <button className="btn btn-primary" onClick={() => setPreview(null)}>关闭</button>
+      </div>
     </Modal>}
     {renaming && <Modal title="编辑节点文字" onClose={() => setRenaming(null)}>
       <Field label="节点文字"><input className="input" autoFocus value={renaming.text}

@@ -13,7 +13,7 @@ WEB_DIST = BASE_DIR / "web" / "dist"
 
 PREVIEW_MIMES = {
     "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp",
-    "image/svg+xml", "text/markdown", "text/plain", "text/html",
+    "image/svg+xml", "text/markdown", "text/plain", "text/html", "application/xhtml+xml",
 }
 MAX_UPLOAD = 50 * 1024 * 1024
 

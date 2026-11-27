@@ -1,7 +1,8 @@
 """导出：部署记录 / 脑图 的 MD 与 PDF。"""
 import html
+import logging
 import re
-import uuid
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -10,21 +11,30 @@ from .auth import require_auth
 from .db import connect
 
 router = APIRouter(prefix="/api/export", tags=["export"])
+logger = logging.getLogger(__name__)
 
 
 def _safe_name(title: str) -> str:
-    """部署名作为导出文件名：清洗非法字符，避免路径/协议歧义。"""
+    """导出文件名：清洗非法字符，避免路径/协议歧义。"""
     name = re.sub(r'[\\/:*?"<>|\r\n\t]+', "-", (title or "").strip())
     name = re.sub(r"\s+", "-", name).strip("-")
-    return name or "deploy"
+    return name or "export"
+
+
+def _attachment(name: str, ext: str) -> str:
+    """HTTP 响应头只接受 latin-1：中文名走 RFC 5987 filename*，并保留 ASCII 回退名。"""
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "export"
+    encoded = quote(f"{name}.{ext}", safe="")
+    return f'attachment; filename="{ascii_name}.{ext}"; filename*=UTF-8\'\'{encoded}'
 
 
 def _load_deployment(did):
     conn = connect()
     try:
-        dep = conn.execute("SELECT * FROM deployments WHERE id=?", (did,)).fetchone()
-        if not dep:
+        dep_row = conn.execute("SELECT * FROM deployments WHERE id=?", (did,)).fetchone()
+        if not dep_row:
             raise HTTPException(404, "部署记录不存在")
+        dep = dict(dep_row)
         steps = conn.execute(
             "SELECT * FROM deployment_steps WHERE deployment_id=? ORDER BY seq", (did,)
         ).fetchall()
@@ -38,7 +48,7 @@ def _load_deployment(did):
                 server_name = row["ip"] or ""
                 if row["username"]:
                     server_name += f"（{row['username']}）"
-        return dict(dep), [dict(s) for s in steps], server_name
+        return dep, [dict(s) for s in steps], server_name
     finally:
         conn.close()
 
@@ -64,7 +74,11 @@ def deployment_md(dep, steps, server_name=""):
     for i, s in enumerate(steps, 1):
         lines.append(f"### {i}. {s.get('step_title') or '步骤'}")
         if s.get("command"):
-            lines += ["", "```bash", s["command"], "```"]
+            kind = (s.get("step_kind") or "文档").strip()
+            if kind == "文档":
+                lines += ["", s["command"]]
+            else:
+                lines += ["", f"```{kind.lower()}", s["command"], "```"]
         if s.get("expected"):
             lines += ["", f"- **预期**：{s['expected']}"]
         if s.get("actual"):
@@ -84,7 +98,11 @@ def deployment_html(dep, steps, server_name=""):
     )
     step_blocks = []
     for i, s in enumerate(steps, 1):
-        cmd = f"<pre>{html.escape(s.get('command') or '')}</pre>" if s.get("command") else ""
+        kind = (s.get("step_kind") or "文档").strip()
+        cmd = ""
+        if s.get("command"):
+            label = f"<span class='kind'>{html.escape(kind)}</span>" if kind != "文档" else ""
+            cmd = f"<pre data-kind='{html.escape(kind)}'>{label}{html.escape(s['command'])}</pre>"
         extras = []
         for k, v in [("预期", "expected"), ("实际", "actual")]:
             if s.get(v):
@@ -118,27 +136,44 @@ def deployment_html(dep, steps, server_name=""):
     )
 
 
+def _print_fallback(dep, steps, server_name, reason=""):
+    """无 PDF 渲染能力时返回可直接打印的排版 HTML，由浏览器另存为 PDF。
+
+    weasyprint 依赖 pango/cairo 等系统库，macOS / Windows 本地开发常缺失；
+    此时不再抛 500/503，而是让前端打开打印窗口（中文由浏览器系统字体渲染）。
+    """
+    if reason:
+        logger.warning("部署 PDF 导出降级为浏览器打印：%s", reason)
+    return Response(
+        deployment_html(dep, steps, server_name),
+        media_type="text/html; charset=utf-8",
+        headers={"X-Export-Fallback": "print", "Content-Disposition": "inline"},
+    )
+
+
 @router.get("/deployment/{did}/{fmt}")
 def export_deployment(did: str, fmt: str, _=Depends(require_auth)):
     dep, steps, server_name = _load_deployment(did)
     fname = _safe_name(dep.get("title"))
+    disposition = _attachment(fname, fmt)
     if fmt == "md":
         return Response(
             deployment_md(dep, steps, server_name), media_type="text/markdown; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{fname}.md"'},
+            headers={"Content-Disposition": disposition},
         )
     if fmt == "pdf":
         try:
+            # 缺 pango/cairo 时 weasyprint 在 import 阶段抛 OSError（并非 ImportError）
             from weasyprint import HTML
-        except ImportError:
-            raise HTTPException(503, "PDF 导出需要 weasyprint，请安装 pdf 可选依赖")
+        except Exception as e:
+            return _print_fallback(dep, steps, server_name, f"PDF 渲染组件不可用：{e}")
         try:
             pdf = HTML(string=deployment_html(dep, steps, server_name)).write_pdf()
-        except OSError as e:
-            raise HTTPException(503, f"PDF 渲染缺少系统依赖（pango/cairo 等）：{e}")
+        except Exception as e:
+            return _print_fallback(dep, steps, server_name, f"PDF 渲染失败：{e}")
         return Response(
             pdf, media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{fname}.pdf"'},
+            headers={"Content-Disposition": disposition},
         )
     raise HTTPException(400, "仅支持 md / pdf")
 
@@ -164,5 +199,5 @@ def export_mindmap(mid: str, _=Depends(require_auth)):
     content = f"# {row['title']}\n\n" + walk(data)
     return Response(
         content, media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="mindmap-{mid}.md"'},
+        headers={"Content-Disposition": _attachment(_safe_name(row["title"] or ""), "md")},
     )

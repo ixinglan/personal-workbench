@@ -30,10 +30,10 @@ def health():
 @app.exception_handler(404)
 async def not_found(request, exc):
     if request.url.path.startswith("/api/"):
-        return JSONResponse({"error": "not found"}, status_code=404)
+        return JSONResponse({"detail": "接口不存在"}, status_code=404)
     if WEB_DIST.exists() and (WEB_DIST / "index.html").exists():
         return FileResponse(WEB_DIST / "index.html")
-    return JSONResponse({"error": "前端未构建"}, status_code=404)
+    return JSONResponse({"detail": "前端未构建"}, status_code=404)
 
 
 # 静态资源挂载必须最后，且仅挂 assets 目录，避免吞掉 /api 路由

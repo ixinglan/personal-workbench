@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -40,7 +40,7 @@ export function Servers() {
       if (edit.id) await api.update('servers', edit.id, edit)
       else await api.create('servers', edit)
       setEdit(null); await load(); toast('已保存')
-    } catch (e: any) { toast(e.message) }
+    } catch (e: any) { toast(e.message, 'error') }
   }
 
   const tagCounts = items.reduce((m: any, it) => {
@@ -144,7 +144,7 @@ export function Servers() {
         </div>
         <Field label="标签"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="多个标签用逗号分隔，例如：生产, 核心" /></Field>
         <Field label="用途"><input className="input" value={edit.purpose || ''} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
-        <Field label="备注"><textarea className="textarea" value={edit.note || ''} onChange={e => setEdit({ ...edit, note: e.target.value })} /></Field>
+        <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
       </Modal>}
       {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); await load(); toast('已删除') }} />}

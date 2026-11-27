@@ -11,7 +11,8 @@ function isDueSoon(due: string): boolean {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const dueDate = new Date(due + 'T00:00:00')
   const diff = (dueDate.getTime() - start.getTime()) / 86400000
-  return diff >= 0 && diff <= 1
+  // 逾期（diff < 0）同样需要提醒，比临期更不该被忽略
+  return diff <= 1
 }
 
 export function Todos() {
@@ -34,7 +35,7 @@ export function Todos() {
       if (edit.id) await api.update('todos', edit.id, edit)
       else await api.create('todos', edit)
       setEdit(null); await load(); toast('已保存')
-    } catch (e: any) { toast(e.message) }
+    } catch (e: any) { toast(e.message, 'error') }
   }
 
   const doComplete = async (it: any) => {
