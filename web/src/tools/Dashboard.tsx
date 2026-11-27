@@ -2,30 +2,93 @@ import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import { SideCard } from '../components'
 
+interface Overview {
+  week_done: number; today_due: number; running_tasks: number
+  last_deploy: { title: string; executed_at: string } | null
+  todos: { open: number; week_done: number; today_due: number }
+  tasks: { total: number; running: number; done: number }
+  ideas: { total: number; done: number }
+  notes: { total: number; done: number }
+  deployments: { total: number; week: number }
+  mindmaps: { total: number }
+  servers: { total: number }
+  files: { total: number; vault: number }
+  trend: Record<string, number>
+}
+
+/** 迷你趋势：近 7 日完成待办的小柱图 */
+function MiniTrend({ trend }: { trend: Record<string, number> }) {
+  const days: { label: string; key: string }[] = []
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date()
+    d.setDate(d.getDate() - i)
+    const key = d.toISOString().slice(0, 10)
+    days.push({ label: `${d.getMonth() + 1}/${d.getDate()}`, key })
+  }
+  const max = Math.max(1, ...days.map(d => trend[d.key] || 0))
+  return (
+    <div className="mini-trend">
+      {days.map(d => (
+        <div key={d.key} className="mini-trend-col" title={`${d.key}：${trend[d.key] || 0} 件`}>
+          <div className="mini-trend-bar" style={{ height: `${((trend[d.key] || 0) / max) * 100}%` }} />
+          <span className="mini-trend-label">{d.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function StatBlock({ label, value, sub, accent }: { label: string; value: React.ReactNode; sub?: string; accent?: string }) {
+  return (
+    <div className="stat-block" style={accent ? { borderTopColor: accent } : undefined}>
+      <div className="stat-block-label">{label}</div>
+      <div className="stat-block-value">{value}</div>
+      {sub && <div className="stat-block-sub">{sub}</div>}
+    </div>
+  )
+}
+
 export function Dashboard() {
-  const [data, setData] = useState<any>(null)
-  useEffect(() => { api.overview().then(setData).catch(() => setData({})) }, [])
+  const [data, setData] = useState<Overview | null>(null)
+  useEffect(() => { api.overview().then(setData).catch(() => setData(null)) }, [])
 
-  const cards = [
-    { label: '近 7 日完成待办', value: data?.week_done ?? '—', hint: '按完成时间统计' },
-    { label: '今日到期', value: data?.today_due ?? '—', hint: '未完成且今日截止' },
-    { label: '进行中任务', value: data?.running_tasks ?? '—', hint: '进行中 / 运行中' },
-    { label: '最近部署', value: data?.last_deploy?.title ?? '—', hint: data?.last_deploy?.executed_at || '暂无记录' },
-  ]
-
+  const d = data
   return (
     <div className="layout">
       <div className="main-col">
-        <div className="card">
-          <div className="metric-label" style={{ marginBottom: 10 }}>工作台信号</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
-            {cards.map(c => <div key={c.label} style={{ background: 'var(--paper)', borderRadius: 8, padding: 14 }}>
-              <div className="metric-label">{c.label}</div>
-              <div className="metric-value" style={{ fontSize: c.label === '最近部署' ? 16 : 26 }}>{c.value}</div>
-              <div className="paste-hint">{c.hint}</div>
-            </div>)}
+        {/* 关键信号 */}
+        <div className="card dash-hero">
+          <div className="metric-label">今日信号</div>
+          <div className="dash-hero-grid">
+            <StatBlock label="今日到期" value={d?.today_due ?? '—'} sub="未完成待办" accent="var(--color-warn)" />
+            <StatBlock label="进行中任务" value={d?.running_tasks ?? '—'} sub="进行中 / 运行中" accent="var(--color-accent)" />
+            <StatBlock label="近 7 日完成" value={d?.week_done ?? '—'} sub="待办" accent="var(--color-ok)" />
+            <StatBlock label="最近部署" value={d?.last_deploy?.title ?? '—'} sub={d?.last_deploy?.executed_at || '暂无记录'} accent="var(--color-danger)" />
           </div>
         </div>
+
+        {/* 完成趋势 */}
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="metric-label" style={{ marginBottom: 10 }}>近 7 日完成待办趋势</div>
+          <MiniTrend trend={d?.trend || {}} />
+        </div>
+
+        {/* 各工具数据总览 */}
+        <div className="card" style={{ marginTop: 14 }}>
+          <div className="metric-label" style={{ marginBottom: 12 }}>各工具数据总览</div>
+          <div className="dash-grid">
+            <StatBlock label="待办" value={d?.todos.open ?? '—'} sub={`近7日完成 ${d?.todos.week_done ?? 0}`} />
+            <StatBlock label="任务" value={d?.tasks.total ?? '—'} sub={`已完成 ${d?.tasks.done ?? 0}`} />
+            <StatBlock label="灵感" value={d?.ideas.total ?? '—'} sub={`已成文 ${d?.ideas.done ?? 0}`} />
+            <StatBlock label="随记" value={d?.notes.total ?? '—'} sub={`已整理 ${d?.notes.done ?? 0}`} />
+            <StatBlock label="部署" value={d?.deployments.total ?? '—'} sub={`近7日 ${d?.deployments.week ?? 0}`} />
+            <StatBlock label="脑图" value={d?.mindmaps.total ?? '—'} sub="思维导图" />
+            <StatBlock label="服务器" value={d?.servers.total ?? '—'} sub="已登记" />
+            <StatBlock label="私档文件" value={d?.files.vault ?? '—'} sub={`资料库文件 ${d?.files.total ?? 0}`} />
+          </div>
+        </div>
+
+        {/* 快速开始 */}
         <div className="card" style={{ marginTop: 14 }}>
           <div className="metric-label" style={{ marginBottom: 8 }}>快速开始</div>
           <div className="paste-hint" style={{ lineHeight: 2 }}>
@@ -34,9 +97,11 @@ export function Dashboard() {
           </div>
         </div>
       </div>
+
       <div className="side">
         <SideCard label="工作台" value="v1.0" hint="本地部署" />
-        <SideCard label="工具数" value="9" hint="可持续扩展" />
+        <SideCard label="工具数" value="10" hint="可持续扩展" />
+        <SideCard label="累计待办" value={(d?.todos.open ?? 0) + (d?.todos.week_done ?? 0)} hint="进行中 + 近7日完成" />
       </div>
     </div>
   )

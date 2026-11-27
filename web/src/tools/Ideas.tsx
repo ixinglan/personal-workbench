@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select } from '../components'
 
 // v4：灵感不再区分个人 / 工作。scope 字段保留仅为兼容历史数据，UI 不再暴露。
 const EMPTY = { content: '', tags: '', scope: 'personal', status: '待孵化', done_flag: '0', done_note: '' }
+const STATUS_OPTS = [{ value: '待孵化', label: '待孵化' }, { value: '已实践', label: '已实践' }, { value: '已放弃', label: '已放弃' }]
 
 export function Ideas() {
   const [items, setItems] = useState<any[]>([])
@@ -82,7 +83,7 @@ export function Ideas() {
         <Field label="内容"><PasteTextarea value={edit.content} onChange={v => setEdit({ ...edit, content: v })} /></Field>
         <div className="form-grid">
           <Field label="标签（逗号分隔）"><input className="input" value={edit.tags} onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>
-          <Field label="状态"><select className="select" value={edit.status} onChange={e => setEdit({ ...edit, status: e.target.value })}><option>待孵化</option><option>已实践</option><option>已放弃</option></select></Field>
+          <Field label="状态"><Select value={edit.status} options={STATUS_OPTS} onChange={v => setEdit({ ...edit, status: v })} /></Field>
         </div>
         <Field label="完成备忘"><input className="input" value={edit.done_note} onChange={e => setEdit({ ...edit, done_note: e.target.value })} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={() => save(edit)}>保存</button></div>

@@ -49,8 +49,31 @@ export const api = {
   deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
   listGroups: (lib: string) => request<any[]>(`/files/groups/${lib}`),
   createGroup: (name: string, lib: string) => request<any>('/files/groups', { method: 'POST', body: JSON.stringify({ name, library_type: lib }) }),
-  exportDeployment: (id: string, fmt: string) => window.open(`/api/export/deployment/${id}/${fmt}`, '_blank'),
-  exportMindmap: (id: string) => window.open(`/api/export/mindmap/${id}/md`, '_blank'),
+  /** 下载导出：不打开新标签页，直接以 blob 触发浏览器下载，文件名来自后端 Content-Disposition */
+  downloadExport: async (path: string) => {
+    const res = await fetch(BASE + path, { credentials: 'same-origin' })
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `导出失败 ${res.status}`)
+    }
+    const blob = await res.blob()
+    const cd = res.headers.get('Content-Disposition') || ''
+    const m = /filename="?([^";]+)"?/.exec(cd)
+    const name = m ? m[1] : 'export'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = name
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
+  exportDeployment: (id: string, fmt: string) => api.downloadExport(`/export/deployment/${id}/${fmt}`),
+  exportMindmap: (id: string) => api.downloadExport(`/export/mindmap/${id}/md`),
   backups: () => request<any[]>('/system/backups'),
   backup: () => request<any>('/system/backup', { method: 'POST' }),
+  dailyReports: () => request<any[]>('/data/reports/daily'),
+  saveDailyReport: (work_date: string, content: string) => request<any>('/data/reports/daily', { method: 'POST', body: JSON.stringify({ work_date, content }) }),
+  weeklyReports: () => request<any[]>('/data/reports/weekly'),
+  saveWeeklyReport: (content: string, week_label: string, week_start: string) => request<any>('/data/reports/weekly', { method: 'POST', body: JSON.stringify({ content, week_label, week_start }) }),
 }

@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '' }
+const ENV_OPTS = [
+  { value: '', label: '未分类' },
+  { value: '生产', label: '生产' },
+  { value: '测试', label: '测试' },
+  { value: '开发', label: '开发' },
+]
 
 export function Servers() {
   const [items, setItems] = useState<Item[]>([])
@@ -38,17 +44,34 @@ export function Servers() {
         {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新增」开始登记</div> : (
           <table className="table">
             <thead><tr><th>#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
-            <tbody>{shown.map((it, idx) => <tr key={it.id}>
-              <td className="rownum">{String(idx + 1).padStart(2, '0')}</td>
-              <td className="mono">{it.ip}</td><td className="mono">{it.port}</td><td className="mono">{it.username}</td>
-              <td className="mono">{it.password ? (reveal[it.id!] ? it.password : '••••••') : '—'} {it.password && <button className="btn btn-sm" onClick={() => setReveal(r => ({ ...r, [it.id!]: !r[it.id!] }))}>{reveal[it.id!] ? '隐藏' : '显示'}</button>}</td>
-              <td>{it.purpose}</td><td>{it.env || '—'}</td>
-              <td><div className="actions">
-                <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-                <button className="btn btn-sm" onClick={() => { navigator.clipboard.writeText(it.ip); toast('已复制 IP') }}>复制</button>
-                <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-              </div></td>
-            </tr>)}</tbody>
+            <tbody>{shown.map((it, idx) => {
+              const isReveal = !!reveal[it.id!]
+              return (
+                <tr key={it.id}>
+                  <td className="rownum">{String(idx + 1).padStart(2, '0')}</td>
+                  <td><span className="copy-cell"><span className="mono">{it.ip}</span><CopyBtn text={it.ip} label="复制" /></span></td>
+                  <td><span className="copy-cell"><span className="mono">{it.port || '—'}</span>{it.port && <CopyBtn text={it.port} label="复制" />}</span></td>
+                  <td><span className="copy-cell"><span className="mono">{it.username || '—'}</span>{it.username && <CopyBtn text={it.username} label="复制" />}</span></td>
+                  <td>
+                    <span className="copy-cell">
+                      <span className="mono">{it.password ? (isReveal ? it.password : '••••••••') : '—'}</span>
+                      {it.password && (
+                        <span style={{ display: 'inline-flex', gap: 4 }}>
+                          <button className="btn btn-sm" onClick={() => setReveal(r => ({ ...r, [it.id!]: !r[it.id!] }))}>{isReveal ? '隐藏' : '显示'}</button>
+                          {isReveal && <CopyBtn text={it.password} label="复制" />}
+                        </span>
+                      )}
+                    </span>
+                  </td>
+                  <td>{it.purpose || '—'}</td>
+                  <td>{it.env || '—'}</td>
+                  <td><div className="actions">
+                    <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
+                    <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
+                  </div></td>
+                </tr>
+              )
+            })}</tbody>
           </table>
         )}
       </div>
@@ -65,9 +88,9 @@ export function Servers() {
           <Field label="IP（必填）"><input className="input" value={edit.ip} onChange={e => setEdit({ ...edit, ip: e.target.value })} /></Field>
           <Field label="端口"><input className="input" value={edit.port} onChange={e => setEdit({ ...edit, port: e.target.value })} /></Field>
           <Field label="用户名"><input className="input" value={edit.username} onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
-          <Field label="环境"><select className="select" value={edit.env} onChange={e => setEdit({ ...edit, env: e.target.value })}><option value="">未分类</option><option>生产</option><option>测试</option><option>开发</option></select></Field>
+          <Field label="环境"><Select value={edit.env || ''} options={ENV_OPTS} onChange={v => setEdit({ ...edit, env: v })} placeholder="未分类" /></Field>
           <Field label="密码"><input className="input" type="password" value={edit.password} onChange={e => setEdit({ ...edit, password: e.target.value })} placeholder="留空表示不改" /></Field>
-          <Field label="到期日"><input className="input" type="date" value={edit.expiry_date} onChange={e => setEdit({ ...edit, expiry_date: e.target.value })} /></Field>
+          <Field label="到期日"><DateField value={edit.expiry_date || ''} onChange={v => setEdit({ ...edit, expiry_date: v })} placeholder="选择日期" /></Field>
         </div>
         <Field label="用途"><input className="input" value={edit.purpose} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
         <Field label="备注"><textarea className="textarea" value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} /></Field>

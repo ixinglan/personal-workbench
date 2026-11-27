@@ -174,6 +174,19 @@ function OutlineView({ tree, onPick, selected }: { tree: Node; onPick: (id: stri
   return <div className="mm-outline" role="tree" aria-label="脑图大纲">{walk(tree, 0)}</div>
 }
 
+/** 只读预览：纯静态文本树，无点击、无编辑、无任何交互元素。 */
+function PreviewTree({ tree }: { tree: Node }) {
+  const walk = (n: Node, depth: number): React.ReactNode => (
+    <div key={n.id} className={`mm-node ${depth === 0 ? 'root' : ''}`}>
+      {n.text}
+      {!!n.children?.length && <div className="mm-children">
+        {n.children.map(c => walk(c, depth + 1))}
+      </div>}
+    </div>
+  )
+  return <>{walk(tree, 0)}</>
+}
+
 /* ---------- 自研小地图：160×110，节点缩略 + 视口框 + 点击定位 ---------- */
 function MiniMap({ mind, rev }: { mind: MindElixir | null; rev: number }) {
   const [boxes, setBoxes] = useState<{ id: string; x: number; y: number; w: number; h: number }[]>([])
@@ -546,6 +559,10 @@ export function Mindmaps() {
     : saveState === 'error' ? '保存失败 · 重试'
     : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
 
+  /* ---------- 只读预览：纯文本大纲，无任何编辑元素 ---------- */
+  const [preview, setPreview] = useState<any>(null)
+  const previewTree = preview ? parseAny(preview.data_json || '') : null
+
   return <div className="layout">
     <div className="main-col">
       {!current ? <>
@@ -559,6 +576,7 @@ export function Mindmaps() {
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
             <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
               <button className="btn btn-sm" onClick={() => openMap(m)}>打开</button>
+              <button className="btn btn-sm" onClick={() => setPreview(m)}>预览</button>
               <button className="btn btn-sm" onClick={() => api.exportMindmap(m.id)}>导出 MD</button>
               <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel({ map: m })}>删除</button>
             </div>
@@ -654,6 +672,14 @@ export function Mindmaps() {
       onCancel={() => setConfirmDel(null)} onConfirm={() => void removeMap(confirmDel.map)} />}
     {confirmDel?.node && <Confirm text="确认删除选中节点？根节点不可删除。"
       onCancel={() => setConfirmDel(null)} onConfirm={deleteNode} />}
+    {preview && <Modal title={`预览 · ${preview.title}`} onClose={() => setPreview(null)} className="mm-preview-modal">
+      <div className="mm-preview">
+        <div className="mm-outline" role="tree" aria-label="脑图只读预览">
+          <PreviewTree tree={previewTree!} />
+        </div>
+      </div>
+      <div className="modal-foot"><button className="btn btn-primary" onClick={() => setPreview(null)}>关闭</button></div>
+    </Modal>}
     {renaming && <Modal title="编辑节点文字" onClose={() => setRenaming(null)}>
       <Field label="节点文字"><input className="input" autoFocus value={renaming.text}
         onChange={e => setRenaming({ ...renaming, text: e.target.value })}

@@ -11,10 +11,12 @@ import { Tasks } from './tools/Tasks'
 import { Deployments } from './tools/Deployments'
 import { Mindmaps } from './tools/Mindmaps'
 import { Vault } from './tools/Vault'
+import { Reports } from './tools/Reports'
 
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
   composite: Notes, board: Tasks, timeline: Deployments, vault: Vault,
+  report: Reports,
 }
 
 /** 网络/服务失败统一文案；业务错误保留后端 detail。 */

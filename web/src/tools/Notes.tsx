@@ -1,8 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, parseContent, toast } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, parseContent, toast, Select } from '../components'
 
-const EMPTY = { title: '', content: '', source: '', tags: '', done_flag: '0', done_note: '', images: '' }
+const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
+const TAG_OPTS = [
+  { value: 'personal', label: '个人' },
+  { value: 'work', label: '工作' },
+]
 
 /** 随记与资料：摘录草稿 / 资料库 / 工作资料库 三子标签 */
 export function Notes() {
@@ -27,7 +31,6 @@ function Excerpts() {
 
   const save = async () => {
     if (!edit.content?.trim()) { toast('内容不能为空'); return }
-    // 把内容里的图片引用同步写入 notes.images，便于以后单独取图
     const urls = parseContent(edit.content || '')
       .filter((p): p is { url: string; alt: string; raw: string } => typeof p !== 'string')
       .map(p => p.url).join(',')
@@ -56,31 +59,35 @@ function Excerpts() {
           <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 摘录</button>
         </div>
         {filtered.length === 0 ? <div className="empty">尚无摘录 · 复制粘贴的内容可在这里暂存为草稿</div> : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {filtered.map(it => <div key={it.id} className="card" style={{ padding: 12 }}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <strong style={{ flex: 1 }}>{it.title || '未命名摘录'}</strong>
-              {(it.tags || '').split(',').filter(Boolean).map((t: string) => <span key={t} className="chip">#{t.trim()}</span>)}
-            </div>
-            <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={it.content} clamp /></div>
-            {it.source && <div className="paste-hint" style={{ marginTop: 6 }}>来源：{it.source}</div>}
-            {it.done_note && <div className="paste-hint">备忘：{it.done_note}</div>}
-            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              <button className="btn btn-sm" onClick={() => mark(it)}>{it.done_flag === '1' ? '↺ 取消标记' : '✓ 已整理'}</button>
-              <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-              <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-            </div>
-          </div>)}
+          {filtered.map(it => {
+            const isArranged = it.done_flag === '1'
+            return (
+              <div key={it.id} className={`card note-card ${isArranged ? 'is-arranged' : ''}`} style={{ padding: 12 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <strong style={{ flex: 1 }}>{it.title || '未命名摘录'}</strong>
+                  <span className="arranged-tag">{isArranged ? '✓ 已整理' : '○ 未整理'}</span>
+                  {(it.tags || '').split(',').filter(Boolean).map((t: string) => <span key={t} className="chip">#{t.trim() === 'personal' ? '个人' : t.trim() === 'work' ? '工作' : t.trim()}</span>)}
+                </div>
+                <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }} className={isArranged ? '' : ''}><RichText value={it.content} clamp /></div>
+                {it.source && <div className="paste-hint" style={{ marginTop: 6 }}>来源：{it.source}</div>}
+                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <button className="btn btn-sm" onClick={() => mark(it)}>{isArranged ? '↺ 取消标记' : '✓ 已整理'}</button>
+                  <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
+                  <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
+                </div>
+              </div>
+            )
+          })}
         </div>}
       </div>
-      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；整理完成后打标做备忘。通过标签区分个人/工作。</div></div>
+      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；已整理与未整理有明显区分。通过标签区分个人/工作。</div></div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
         <Field label="内容 / 摘录"><PasteTextarea value={edit.content} onChange={v => setEdit({ ...edit, content: v })} rows={6} /></Field>
         <div className="form-grid">
           <Field label="来源"><input className="input" value={edit.source} onChange={e => setEdit({ ...edit, source: e.target.value })} /></Field>
-          <Field label="标签（含 personal/work）"><input className="input" value={edit.tags} onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>
+          <Field label="标签"><Select value={edit.tags || 'personal'} options={TAG_OPTS} onChange={v => setEdit({ ...edit, tags: v })} /></Field>
         </div>
-        <Field label="整理备忘"><input className="input" value={edit.done_note} onChange={e => setEdit({ ...edit, done_note: e.target.value })} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
       </Modal>}
       {confirm && <Confirm text="确定删除这条摘录？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('notes', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
@@ -102,7 +109,6 @@ function FileLibrary({ mode }: { mode: 'library' | 'work_library' }) {
   }
   useEffect(() => { load() }, [mode, group])
 
-  // 资料库也支持「截图直接粘贴上传」：焦点不在输入框时，Ctrl/Cmd+V 图片即入库
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
@@ -138,36 +144,49 @@ function FileLibrary({ mode }: { mode: 'library' | 'work_library' }) {
     <div className="layout">
       <div className="main-col">
         <div className="toolbar">
-          <select className="select" value={group} onChange={e => setGroup(e.target.value)}>
-            <option value="">全部分组</option>
-            {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-          </select>
-          <input className="input" placeholder="新分组名" value={newGroup} onChange={e => setNewGroup(e.target.value)} onKeyDown={e => e.key === 'Enter' && addGroup()} style={{ width: 140 }} />
+          <input className="input" placeholder="新分组名" value={newGroup} onChange={e => setNewGroup(e.target.value)} onKeyDown={e => e.key === 'Enter' && addGroup()} style={{ width: 160 }} />
           <button className="btn" onClick={addGroup}>建分组</button>
           <label className="btn btn-primary" style={{ marginLeft: 'auto' }}>
             上传文件
             <input type="file" multiple hidden onChange={e => e.target.files && uploadFiles(e.target.files)} />
           </label>
         </div>
-        <div className={`card ${drag ? '' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
-          onDrop={e => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files) }}
-          style={{ borderStyle: drag ? 'solid' : 'dashed', borderColor: drag ? 'var(--cinnabar)' : 'var(--line)', marginBottom: 12 }}>
-          <div className="paste-hint" style={{ textAlign: 'center' }}>拖拽文件、点击「上传文件」，或直接粘贴截图（⌘/Ctrl + V）· 支持 PDF / 图片 / MD / HTML 预览</div>
-        </div>
-        {files.length === 0 ? <div className="empty">该分组暂无文件</div> : <div className="thumb-grid">
-          {files.map(f => <div key={f.id} className="thumb">
-            {isImage(f.mime) ? <img src={`/api/files/${f.id}/preview`} /> : <div className="thumb-file">{f.mime?.includes('pdf') ? 'PDF' : f.mime?.includes('markdown') ? 'MD' : 'DOC'}</div>}
-            <div className="thumb-meta">
-              <div title={f.original_name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.original_name}</div>
-              <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                {['application/pdf', 'image/png', 'image/jpeg', 'text/markdown', 'text/html'].includes(f.mime) &&
-                  <a className="btn btn-sm" href={`/api/files/${f.id}/preview`} target="_blank">预览</a>}
-                <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
-                <button className="btn btn-sm btn-danger" onClick={() => setConfirm(f)}>删</button>
-              </div>
+        {/* 分组树（左侧）+ 文件（右侧） */}
+        <div className="tree-layout">
+          <div className="tree-panel">
+            <div className="tree-title">分组目录</div>
+            <button className={`tree-item ${group === '' ? 'is-active' : ''}`} onClick={() => setGroup('')}>
+              <span className="tw">▸</span>全部分组
+            </button>
+            {groups.map(g => (
+              <button key={g.id} className={`tree-item ${group === g.id ? 'is-active' : ''}`} onClick={() => setGroup(g.id)}>
+                <span className="tw">▸</span>{g.name}
+              </button>
+            ))}
+            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组</div>}
+          </div>
+          <div>
+            <div className={`card ${drag ? '' : ''}`} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
+              onDrop={e => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files) }}
+              style={{ borderStyle: drag ? 'solid' : 'dashed', borderColor: drag ? 'var(--cinnabar)' : 'var(--line)', marginBottom: 12 }}>
+              <div className="paste-hint" style={{ textAlign: 'center' }}>拖拽文件、点击「上传文件」，或直接粘贴截图（⌘/Ctrl + V）· 支持 PDF / 图片 / MD / HTML 预览</div>
             </div>
-          </div>)}
-        </div>}
+            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : <div className="thumb-grid">
+              {files.map(f => <div key={f.id} className="thumb">
+                {isImage(f.mime) ? <img src={`/api/files/${f.id}/preview`} /> : <div className="thumb-file">{f.mime?.includes('pdf') ? 'PDF' : f.mime?.includes('markdown') ? 'MD' : 'DOC'}</div>}
+                <div className="thumb-meta">
+                  <div title={f.original_name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.original_name}</div>
+                  <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+                    {['application/pdf', 'image/png', 'image/jpeg', 'text/markdown', 'text/html'].includes(f.mime) &&
+                      <a className="btn btn-sm" href={`/api/files/${f.id}/preview`} target="_blank">预览</a>}
+                    <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
+                    <button className="btn btn-sm btn-danger" onClick={() => setConfirm(f)}>删</button>
+                  </div>
+                </div>
+              </div>)}
+            </div>}
+          </div>
+        </div>
       </div>
       <div className="side"><div className="paste-hint">{mode === 'work_library' ? '工作资料库：工作文档独立分组管理。' : '资料库：随时上传的资料，分组管理。'}</div></div>
       {confirm && <Confirm text={`删除文件「${confirm.original_name}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.deleteFile(confirm.id); setConfirm(null); await load(); toast('已删除') }} />}

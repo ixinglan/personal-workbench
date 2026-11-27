@@ -297,3 +297,96 @@ export function SideCard({ label, value, hint }: { label: string; value: React.R
     </div>
   )
 }
+
+/* ------------------------------------------------------------------
+   通用交互组件（跨页复用）：自定义下拉、日期选择、复制按钮
+   ------------------------------------------------------------------ */
+
+export interface SelectOption { value: string; label: string }
+
+/** 原生 select 体验差：换成自绘下拉，支持键盘、点击外部关闭、滚动定位。 */
+export function Select({
+  value, options, onChange, placeholder = '请选择', className = '', allowClear = false,
+}: {
+  value: string
+  options: SelectOption[]
+  onChange: (v: string) => void
+  placeholder?: string
+  className?: string
+  allowClear?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const current = options.find(o => o.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
+  }, [open])
+
+  return (
+    <div ref={ref} className={`sel ${open ? 'is-open' : ''} ${className}`}>
+      <button type="button" className="sel-trigger" aria-haspopup="listbox" aria-expanded={open}
+        onClick={() => setOpen(v => !v)}>
+        <span className={`sel-value ${current ? '' : 'is-placeholder'}`}>{current ? current.label : placeholder}</span>
+        <span className="sel-caret" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="sel-menu" role="listbox">
+          {allowClear && value !== '' && (
+            <button type="button" role="option" className="sel-item is-clear"
+              onClick={() => { onChange(''); setOpen(false) }}>清除选择</button>
+          )}
+          {options.map(o => (
+            <button type="button" key={o.value} role="option" aria-selected={o.value === value}
+              className={`sel-item ${o.value === value ? 'is-active' : ''}`}
+              onClick={() => { onChange(o.value); setOpen(false) }}>
+              {o.label}
+            </button>
+          ))}
+          {options.length === 0 && <div className="sel-empty">无选项</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 日期选择：点击输入框即弹出原生日期面板；支持清空。 */
+export function DateField({
+  value, onChange, placeholder = '选择日期', className = '',
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder?: string
+  className?: string
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const clear = (e: React.MouseEvent) => { e.stopPropagation(); onChange('') }
+  return (
+    <div className={`datefield ${value ? 'has-value' : ''} ${className}`}>
+      <input ref={inputRef} type="date" className="datefield-input" value={value}
+        placeholder={placeholder} aria-label={placeholder}
+        onClick={e => { e.currentTarget.showPicker?.() }}
+        onChange={e => onChange(e.target.value)} />
+      {value && <button type="button" className="datefield-clear" aria-label="清空日期" onClick={clear}>✕</button>}
+    </div>
+  )
+}
+
+/** 通用复制按钮：点击复制文案，短暂显示成功态。 */
+export function CopyBtn({ text, label = '复制' }: { text: string; label?: string }) {
+  const [ok, setOk] = useState(false)
+  const doCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      await navigator.clipboard.writeText(text || '')
+      setOk(true); setTimeout(() => setOk(false), 1200)
+    } catch { /* 剪贴板不可用时静默 */ }
+  }
+  return <button type="button" className={`btn btn-sm copybtn ${ok ? 'is-ok' : ''}`} onClick={doCopy}
+    title={`复制${label}`}>{ok ? '✓' : label}</button>
+}

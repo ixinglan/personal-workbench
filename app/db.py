@@ -22,6 +22,7 @@ SCHEMAS = {
             ("07", "部署", "部署记录", "DEPLOY LOG", 7, 1, "timeline", 0),
             ("08", "脑图", "思维导图", "MINDMAP", 8, 1, "canvas", 0),
             ("09", "私档", "私人档案", "PRIVATE VAULT", 9, 1, "vault", 0),
+            ("10", "日报", "工作日报", "DAILY REPORT", 10, 1, "report", 0),
         ],
     },
     "servers": {"columns": {
@@ -64,6 +65,14 @@ SCHEMAS = {
     "mindmaps": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "data_json": "TEXT",
         "thumbnail": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "work_reports": {"columns": {
+        "id": "TEXT PRIMARY KEY", "work_date": "TEXT NOT NULL", "content": "TEXT",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "week_reports": {"columns": {
+        "id": "TEXT PRIMARY KEY", "week_start": "TEXT", "week_label": "TEXT",
+        "content": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }},
     "files": {"columns": {
         "id": "TEXT PRIMARY KEY", "original_name": "TEXT", "stored_name": "TEXT",

@@ -1,0 +1,248 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { api } from '../api'
+import { Modal, Field, Confirm, PasteTextarea, RichText, toast, Subtabs } from '../components'
+
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
+
+function todayStr(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function fmtDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** 计算某天所在周的周一（周报起点） */
+function mondayOf(dateStr: string): string {
+  const d = new Date(dateStr + 'T00:00:00')
+  const day = d.getDay() || 7
+  d.setDate(d.getDate() - day + 1)
+  return fmtDate(d)
+}
+
+export function Reports() {
+  const [tab, setTab] = useState<'daily' | 'weekly'>('daily')
+  return (
+    <div className="layout">
+      <div className="main-col">
+        <Subtabs items={[{ key: 'daily', label: '日报' }, { key: 'weekly', label: '周报' }]} value={tab} onChange={v => setTab(v as any)} />
+        {tab === 'daily' ? <DailyReports /> : <WeeklyReports />}
+      </div>
+      <div className="side">
+        <div className="paste-hint">日报按天记录当天工作；周报独立成文，倒序排列。数据保存在本地 SQLite。</div>
+      </div>
+    </div>
+  )
+}
+
+function DailyReports() {
+  const [reports, setReports] = useState<any[]>([])
+  const [selected, setSelected] = useState<string>(todayStr())
+  const [content, setContent] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
+  const [confirmDel, setConfirmDel] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+
+  // 当前选中月份
+  const [ym, setYm] = useState(() => todayStr().slice(0, 7))
+
+  const load = () => api.dailyReports().then(setReports)
+  useEffect(() => { load() }, [])
+
+  const reportByDate = useMemo(() => {
+    const m: Record<string, any> = {}
+    reports.forEach(r => { m[r.work_date] = r })
+    return m
+  }, [reports])
+
+  // 选中某天时加载其内容
+  const cur = reportByDate[selected]
+
+  // 近 7 日（含今天，时间倒序）
+  const recent = useMemo(() => {
+    const list: string[] = []
+    for (let i = 0; i < 7; i++) {
+      const d = new Date()
+      d.setDate(d.getDate() - i)
+      list.push(fmtDate(d))
+    }
+    return list.map(d => ({ date: d, report: reportByDate[d] }))
+  }, [reportByDate])
+
+  // 日历格
+  const cells = useMemo(() => {
+    const [y, m] = ym.split('-').map(Number)
+    const first = new Date(y, m - 1, 1)
+    const startWeek = first.getDay()
+    const daysInMonth = new Date(y, m, 0).getDate()
+    const arr: { date: string; day: number; other: boolean }[] = []
+    for (let i = 0; i < startWeek; i++) arr.push({ date: '', day: 0, other: true })
+    for (let d = 1; d <= daysInMonth; d++) arr.push({ date: fmtDate(new Date(y, m - 1, d)), day: d, other: false })
+    while (arr.length % 7 !== 0) arr.push({ date: '', day: 0, other: true })
+    return arr
+  }, [ym])
+
+  const openEdit = (date?: string) => {
+    const d = date || selected
+    setSelected(d)
+    setContent(reportByDate[d]?.content || '')
+    setEditOpen(true)
+  }
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      await api.saveDailyReport(selected, content)
+      await load(); setEditOpen(false); toast('已保存当日工作')
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setBusy(false) }
+  }
+
+  const del = async () => {
+    if (!confirmDel) return
+    await api.remove('work_reports', confirmDel.id); setConfirmDel(null); await load(); toast('已删除')
+  }
+
+  const moveMonth = (delta: number) => {
+    const [y, m] = ym.split('-').map(Number)
+    const d = new Date(y, m - 1 + delta, 1)
+    setYm(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+
+  return (
+    <>
+      <div className="toolbar">
+        <button className="btn btn-sm" onClick={() => moveMonth(-1)}>‹ 上月</button>
+        <span className="mono" style={{ fontWeight: 600 }}>{ym}</span>
+        <button className="btn btn-sm" onClick={() => moveMonth(1)}>下月 ›</button>
+        <button className="btn btn-sm" onClick={() => { setYm(todayStr().slice(0, 7)); setSelected(todayStr()) }}>回到今天</button>
+        <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => openEdit()}>＋ 新建当日工作</button>
+      </div>
+
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div className="metric-label" style={{ marginBottom: 8 }}>{ym} 日历 · 点击某天查看/填写当日工作</div>
+        <div className="cal-grid">
+          {WEEK_CN.map(w => <div key={w} className="cal-head">{w}</div>)}
+          {cells.map((c, i) => {
+            if (c.other) return <div key={`o${i}`} className="cal-cell is-other" />
+            const isToday = c.date === todayStr()
+            const isSel = c.date === selected
+            const has = !!reportByDate[c.date]
+            return (
+              <div key={c.date} className={`cal-cell ${isToday ? 'is-today' : ''} ${isSel ? 'is-active' : ''} ${has ? 'is-has' : ''}`}
+                onClick={() => setSelected(c.date)} title={c.date}>
+                <span>{c.day}</span>
+                {has && <span className="cal-dot" />}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* 当日内容 + 近一周列表 */}
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <strong>{selected}</strong>
+          {isToday(selected) && <span className="chip active">今天</span>}
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+            <button className="btn btn-sm" onClick={() => openEdit()}>{cur ? '编辑' : '填写'}</button>
+            {cur && <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(cur)}>删除</button>}
+          </span>
+        </div>
+        {cur ? <div style={{ marginTop: 8 }}><RichText value={cur.content || '（无内容）'} /></div> : <div className="paste-hint" style={{ marginTop: 8 }}>这一天还没有记录，点「填写」开始。</div>}
+      </div>
+
+      <div className="card">
+        <div className="metric-label" style={{ marginBottom: 8 }}>近一周记录</div>
+        {recent.every(r => !r.report) ? <div className="paste-hint">近一周暂无记录</div> : (
+          <div>
+            {recent.map(r => (
+              <div key={r.date} className="report-row" onClick={() => setSelected(r.date)} style={{ cursor: 'pointer' }}>
+                <span className="mono report-date">{r.date}</span>
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.report ? 'var(--color-text)' : 'var(--color-muted)' }}>
+                  {r.report ? (r.report.content || '（无内容）') : '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {editOpen && <Modal title={`${selected} 工作日报`} onClose={() => setEditOpen(false)}>
+        <Field label="工作内容（文字描述）"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="今天做了什么…" /></Field>
+        <div className="modal-foot"><button className="btn" onClick={() => setEditOpen(false)}>取消</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</button></div>
+      </Modal>}
+      {confirmDel && <Confirm text={`删除 ${confirmDel.work_date} 的工作日报？`} onCancel={() => setConfirmDel(null)} onConfirm={del} />}
+    </>
+  )
+}
+
+function isToday(s: string) { return s === todayStr() }
+
+function WeeklyReports() {
+  const [reports, setReports] = useState<any[]>([])
+  const [editOpen, setEditOpen] = useState(false)
+  const [content, setContent] = useState('')
+  const [label, setLabel] = useState('')
+  const [start, setStart] = useState('')
+  const [confirmDel, setConfirmDel] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = () => api.weeklyReports().then(setReports)
+  useEffect(() => { load() }, [])
+
+  const newReport = () => {
+    const mon = mondayOf(todayStr())
+    const d = new Date(mon + 'T00:00:00')
+    const sun = new Date(d); sun.setDate(d.getDate() + 6)
+    setStart(mon)
+    setLabel(`${mon} ~ ${fmtDate(sun)}`)
+    setContent('')
+    setEditOpen(true)
+  }
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      await api.saveWeeklyReport(content, label, start)
+      await load(); setEditOpen(false); toast('周报已保存')
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setBusy(false) }
+  }
+
+  const del = async () => {
+    if (!confirmDel) return
+    await api.remove('week_reports', confirmDel.id); setConfirmDel(null); await load(); toast('已删除')
+  }
+
+  return (
+    <>
+      <div className="toolbar">
+        <span className="paste-hint" style={{ flex: 1 }}>按周记录，列表按时间倒序。</span>
+        <button className="btn btn-primary" onClick={newReport}>＋ 写周报</button>
+      </div>
+      {reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「写周报」开始</div> : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {reports.map(r => (
+            <div key={r.id} className="card" style={{ padding: 12 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <strong style={{ flex: 1 }}>{r.week_label || r.week_start || '未命名周'}</strong>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{r.created_at?.slice(0, 10)}</span>
+                <button className="btn btn-sm" onClick={() => { setStart(r.week_start); setLabel(r.week_label); setContent(r.content); setEditOpen(true) }}>编辑</button>
+                <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(r)}>删除</button>
+              </div>
+              <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={r.content} clamp /></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editOpen && <Modal title={label ? `周报 · ${label}` : '写周报'} onClose={() => setEditOpen(false)}>
+        <Field label="周区间"><input className="input" value={label} onChange={e => setLabel(e.target.value)} placeholder="如 2026-11-23 ~ 2026-11-29" /></Field>
+        <Field label="周报内容"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="本周工作总结…" /></Field>
+        <div className="modal-foot"><button className="btn" onClick={() => setEditOpen(false)}>取消</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</button></div>
+      </Modal>}
+      {confirmDel && <Confirm text="删除这条周报？" onCancel={() => setConfirmDel(null)} onConfirm={del} />}
+    </>
+  )
+}
