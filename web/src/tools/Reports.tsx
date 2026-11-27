@@ -117,7 +117,6 @@ function DailyReports() {
     <>
       <div className="toolbar">
         <span className="paste-hint">按天记录当天工作；右侧小日历可快速跳转日期。</span>
-        <button className="btn btn-primary" style={{ marginLeft: 'auto' }} aria-label="新建当日工作" title="新建当日工作" onClick={() => openEdit()}>＋ 新建</button>
       </div>
 
       <div className="daily-layout">
@@ -134,7 +133,7 @@ function DailyReports() {
               <div className="report-day-actions">
                 <button className="icon-btn" title="前一天" aria-label="前一天" onClick={() => shiftDay(-1)}>‹</button>
                 <button className="icon-btn" title="后一天" aria-label="后一天" onClick={() => shiftDay(1)}>›</button>
-                <button className="btn btn-sm" onClick={() => openEdit()}>{cur ? '编辑' : '填写'}</button>
+                <button className="btn btn-sm btn-primary" onClick={() => openEdit()}>{cur ? '编辑' : '填写'}</button>
                 {cur && <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(cur)}>删除</button>}
               </div>
             </div>
