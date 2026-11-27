@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea, useSaving } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -35,7 +35,8 @@ export function Servers() {
   const load = () => api.list('servers', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
-  const save = async () => {
+  const { saving, run } = useSaving()
+  const save = () => run(async () => {
     if (!edit) return
     if (!edit.ip?.trim()) { toast('IP 不能为空'); return }
     try {
@@ -43,7 +44,8 @@ export function Servers() {
       else await api.create('servers', edit)
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
+
 
   const tagCounts = items.reduce((m: any, it) => {
     parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
@@ -147,7 +149,7 @@ export function Servers() {
         <Field label="标签"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="多个标签用逗号分隔，例如：生产, 核心" /></Field>
         <Field label="用途"><input className="input" value={edit.purpose || ''} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); await load(); toast('已删除') }} />}
     </div>

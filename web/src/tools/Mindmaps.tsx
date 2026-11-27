@@ -774,7 +774,7 @@ export function Mindmaps() {
     {renaming && <Modal title="编辑节点文字" onClose={() => setRenaming(null)}>
       <Field label="节点文字"><input className="input" autoFocus value={renaming.text}
         onChange={e => setRenaming({ ...renaming, text: e.target.value })}
-        onKeyDown={e => e.key === 'Enter' && commitRename()} /></Field>
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitRename() } }} /></Field>
       <div className="modal-foot">
         <button className="btn" onClick={() => setRenaming(null)}>取消</button>
         <button className="btn btn-primary" onClick={commitRename}>保存</button>

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './api'
 import type { Tool } from './types'
-import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer } from './components'
+import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer, useSaving } from './components'
 import { Dashboard } from './tools/Dashboard'
 import { Servers } from './tools/Servers'
 import { Todos } from './tools/Todos'
@@ -220,6 +220,12 @@ function Shell() {
         if (t) { e.preventDefault(); e.stopPropagation(); setActive(t.id) }
         return
       }
+      // ⌘0 补上第 10 个可见 tab；再往后的页签用 ⌘⌥↑↓ 循环
+      if (mod && e.key === '0') {
+        const vis = tools.filter(x => x.visible).sort((a, b) => a.ord - b.ord)
+        const t = vis[9]
+        if (t) { e.preventDefault(); e.stopPropagation(); setActive(t.id) }
+      }
       if (mod && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault(); e.stopPropagation()
         const vis = tools.filter(x => x.visible).sort((a, b) => a.ord - b.ord)
@@ -253,13 +259,14 @@ function Shell() {
     }
   }
 
-  const saveTool = async () => {
+  const { saving: toolSaving, run: runToolSave } = useSaving()
+  const saveTool = () => runToolSave(async () => {
     if (!editTool) return
     try {
       await api.update('tools', editTool.id, { name: editTool.name, display_name: editTool.display_name, visible: editTool.visible, ord: editTool.ord })
       setEditTool(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
 
   const onTabKey = (e: React.KeyboardEvent, t: Tool) => {
     const i = visible.findIndex(x => x.id === t.id)
@@ -346,7 +353,7 @@ function Shell() {
         <Field label="页面展示名"><input className="input" value={editTool.display_name} onChange={e => setEditTool({ ...editTool, display_name: e.target.value })} /></Field>
         <Field label="序号"><input className="input" type="number" value={editTool.ord} onChange={e => setEditTool({ ...editTool, ord: Number(e.target.value) })} /></Field>
         <Field label="显示"><input type="checkbox" checked={!!editTool.visible} onChange={e => setEditTool({ ...editTool, visible: e.target.checked ? 1 : 0 })} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" onClick={saveTool}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" disabled={toolSaving} onClick={saveTool}>{toolSaving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {confirmLogout && <Confirm text="确认退出登录？" confirmText="确认退出" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
       {reveal && <div key={reveal.key} className="theme-reveal" aria-hidden="true"

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
-import { Confirm, Field, Modal, Select, toast } from './components'
+import { Confirm, Field, Modal, Select, toast, useSaving } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
@@ -189,13 +189,14 @@ export function FileLibraryPanel({
     catch (e: any) { toast(e.message, 'error') }
   }
 
-  const saveRename = async () => {
+  const { saving, run } = useSaving()
+  const saveRename = () => run(async () => {
     if (!rename || !renameValue.trim()) return
     try {
       await api.renameGroup(rename.id, renameValue.trim(), mode)
       setRename(null); await load(); toast('分组已改名')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
 
   const dropGroup = async (targetId: string) => {
     if (!dragGroup || dragGroup === targetId) return
@@ -211,7 +212,7 @@ export function FileLibraryPanel({
 
   const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
 
-  const doMove = async () => {
+  const doMove = () => run(async () => {
     if (!moveIds?.length) return
     const target = moveTarget === '__none__' ? '' : moveTarget
     try {
@@ -219,7 +220,7 @@ export function FileLibraryPanel({
       else await api.moveFiles(moveIds, target)
       setMoveIds(null); await load(); toast('已更新分组')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
 
   const openMove = (ids: string[]) => {
     setMoveIds(ids)
@@ -357,7 +358,7 @@ export function FileLibraryPanel({
         <Field label="分组名"><input className="input" value={renameValue} onChange={e => setRenameValue(e.target.value)} /></Field>
         <div className="modal-foot">
           <button className="btn" onClick={() => setRename(null)}>取消</button>
-          <button className="btn btn-primary" onClick={() => void saveRename()}>保存</button>
+          <button className="btn btn-primary" disabled={saving} onClick={() => void saveRename()}>{saving ? '保存中…' : '保存'}</button>
         </div>
       </Modal>}
 
@@ -376,7 +377,7 @@ export function FileLibraryPanel({
         <Field label="目标分组"><Select value={moveTarget} options={groupOptions} onChange={setMoveTarget} /></Field>
         <div className="modal-foot">
           <button className="btn" onClick={() => setMoveIds(null)}>取消</button>
-          <button className="btn btn-primary" onClick={() => void doMove()}>确定</button>
+          <button className="btn btn-primary" disabled={saving} onClick={() => void doMove()}>{saving ? '处理中…' : '确定'}</button>
         </div>
       </Modal>}
 

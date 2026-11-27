@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, parseContent, toast, Select } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, parseContent, toast, Select, useSaving } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -39,7 +39,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const load = () => api.list('notes', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
-  const save = async () => {
+  const { saving, run } = useSaving()
+  const save = () => run(async () => {
     if (!edit.content?.trim()) { toast('内容不能为空'); return }
     const urls = parseContent(edit.content || '')
       .filter((p): p is { url: string; alt: string; raw: string } => typeof p !== 'string')
@@ -50,7 +51,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
       else await api.create('notes', payload)
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
+
 
   const mark = async (it: any) => {
     await api.patch(`notes/${it.id}/done`, { done_flag: it.done_flag === '1' ? 0 : 1, done_note: it.done_note || '' })
@@ -105,7 +107,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           <Field label="标签"><Select value={edit.tags || 'personal'} options={TAG_OPTS} onChange={v => setEdit({ ...edit, tags: v })} /></Field>
         </div>
         <Field label="内容 / 摘录"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={6} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {confirm && <Confirm text="确定删除这条摘录？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('notes', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>

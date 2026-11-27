@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, useSaving } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', step_kind: '文档', command: '', expected: '', actual: '', note: '' }
@@ -60,16 +60,17 @@ export function Deployments() {
   const loadSteps = (id: string) => api.list('deployment_steps', { deployment_id: id, size: 500 }).then(r => setSteps(r.items.sort((a: any, b: any) => a.seq - b.seq)))
   useEffect(() => { if (selected) loadSteps(selected.id) }, [selected])
 
-  const saveDep = async () => {
+  const { saving, run } = useSaving()
+  const saveDep = () => run(async () => {
     if (!edit.title?.trim()) { toast('标题不能为空'); return }
     try {
       if (edit.id) { const r = await api.update('deployments', edit.id, edit); setSelected(r) }
       else { const r = await api.create('deployments', edit); setSelected(r) }
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
 
-  const saveStep = async () => {
+  const saveStep = () => run(async () => {
     if (!stepEdit) return
     if (!stepEdit.step_title?.trim() && !stepEdit.command?.trim()) { toast('步骤标题或内容至少填一项'); return }
     // 删除中间步骤后 seq 会有空洞，用现存最大序号 +1，避免生成重复序号
@@ -80,7 +81,7 @@ export function Deployments() {
       else await api.create('deployment_steps', data)
       setStepEdit(null); await loadSteps(selected.id); toast('步骤已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
 
   const delStep = async (s: any) => {
     await api.remove('deployment_steps', s.id); await loadSteps(selected.id); toast('步骤已删除')
@@ -198,7 +199,7 @@ export function Deployments() {
           <Field label="标签"><input className="input" value={edit.tags} onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>
         </div>
         <Field label="总备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={6} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={saveDep}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={saveDep}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
 
       {stepEdit && <Modal title={stepEdit.id ? '编辑步骤' : '添加步骤'} onClose={() => setStepEdit(null)}>
@@ -210,7 +211,7 @@ export function Deployments() {
           <Field label="实际结果"><input className="input" value={stepEdit.actual || ''} onChange={e => setStepEdit({ ...stepEdit, actual: e.target.value })} /></Field>
         </div>
         <Field label="备注"><PasteTextarea value={stepEdit.note || ''} onChange={v => setStepEdit({ ...stepEdit, note: v })} rows={4} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setStepEdit(null)}>取消</button><button className="btn btn-primary" onClick={saveStep}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setStepEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={saveStep}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
 
       {confirm && <Confirm text={confirm._step ? `删除该部署步骤？` : `删除部署记录「${confirm.title}」及其全部步骤？`} onCancel={() => setConfirm(null)} onConfirm={async () => {

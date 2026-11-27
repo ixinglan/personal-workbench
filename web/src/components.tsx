@@ -39,12 +39,40 @@ export function hasLayer(): boolean { return layers.length > 0 }
 const popoverClosers: Array<() => void> = []
 export function hasPopover(): boolean { return popoverClosers.length > 0 }
 
+/** 浮层关闭后把焦点交还给打开它的元素。只在焦点没有别的去处时才接管：
+ *  用户点了别处（焦点已转移）、触发元素已被移除或不可见（列表刷新后）都不处理 */
+function restoreFocus(el: HTMLElement | null) {
+  if (!el || el === document.body || el === document.documentElement) return
+  const a = document.activeElement
+  if (a && a !== document.body && a.isConnected) return
+  if (!el.isConnected || !el.getClientRects().length) return
+  el.focus({ preventScroll: true })
+}
+
+/** 保存类操作防重复提交：请求返回前再次触发（连点、回车连按）直接忽略。
+ *  用 ref 上锁——连点发生在重新渲染之前，光靠 state 的 disabled 拦不住第二下 */
+export function useSaving() {
+  const [saving, setSaving] = useState(false)
+  const lock = useRef(false)
+  const run = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+    if (lock.current) return undefined
+    lock.current = true
+    setSaving(true)
+    try { return await fn() }
+    finally { lock.current = false; setSaving(false) }
+  }
+  return { saving, run }
+}
+
 /** 供结构非 Modal 的浮层（如 CapturePalette）注册到同一个栈 */
 export function useLayer(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  // 打开这个浮层时焦点在哪：首次渲染时取（子元素 autoFocus 在提交阶段才生效，取到的是触发元素）
+  const [opener] = useState<HTMLElement | null>(() => document.activeElement as HTMLElement | null)
   const [id, setId] = useState(0)
   const [top, setTop] = useState(true)
+  useEffect(() => () => restoreFocus(opener), [opener])
   useEffect(() => {
     const lid = pushLayer(() => closeRef.current(), ref.current)
     setId(lid)
@@ -208,12 +236,27 @@ export function Modal({
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
   }
+  /** 单行输入框里按回车 = 点底栏的保存按钮（各页弹窗都没有 <form>，原生提交不生效）。
+   *  多行文本域、只读框、文件 / 勾选 / 数字滚轮框、输入法选词的回车不参与；
+   *  子元素自己已处理（defaultPrevented）的也不重复触发 */
+  const onKey = (e: React.KeyboardEvent) => {
+    trapTab(e)
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+    const t = e.target as HTMLElement
+    if (!(t instanceof HTMLInputElement) || t.readOnly) return
+    if (['file', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t.type)) return
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    const primary = ref.current?.querySelector<HTMLButtonElement>('.modal-foot button.btn-primary:not([disabled])')
+    if (!primary) return
+    e.preventDefault()
+    primary.click()
+  }
 
   return (
     <div className={'modal-mask' + (isTop ? ' is-top' : '')}
       onMouseDown={e => { if (isTop && e.target === e.currentTarget) onClose() }}>
       <div ref={ref} className={`modal ${className}`} role="dialog" aria-modal="true"
-        aria-labelledby={titleId} onMouseDown={e => e.stopPropagation()} onKeyDown={trapTab}>
+        aria-labelledby={titleId} onMouseDown={e => e.stopPropagation()} onKeyDown={onKey}>
         <button className="modal-close" aria-label="关闭" onClick={onClose} />
         <h3 id={titleId}>{title}</h3>
         {children}
@@ -284,6 +327,11 @@ export function Popover({
       if (i >= 0) popoverClosers.splice(i, 1)
       document.removeEventListener('mousedown', onDoc, true)
       document.removeEventListener('keydown', onKey, true)
+      // 用键盘选中 / Esc 收起后焦点落在被移除的菜单项上，交还给触发按钮；
+      // 点了别处（焦点已转移）则不抢
+      const anchor = anchorRef.current
+      const a = document.activeElement
+      if (anchor?.isConnected && (!a || a === document.body)) anchor.focus({ preventScroll: true })
       ticket?.stop()
       ghostOnExit(ticket)
     }
@@ -586,6 +634,8 @@ export function Select({
   }
   const pick = (v: string) => { onChange(v); setOpen(false); triggerRef.current?.focus() }
 
+  // 锚点 ref 指向外层 div（不可聚焦），Popover 的通用焦点归还对这里不生效，
+  // 所以收起时显式把焦点还给触发按钮。注释必须写在 JSX 外：JSX 里的裸 // 会被当成可见文本渲染。
   return (
     <div ref={ref} className={`sel ${open ? 'is-open' : ''} ${className}`}>
       <button type="button" ref={triggerRef} className="sel-trigger" aria-haspopup="listbox" aria-expanded={open}
@@ -597,7 +647,7 @@ export function Select({
         <span className="sel-caret" aria-hidden="true">▾</span>
       </button>
       {open && (
-        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" role="listbox">
+        <Popover anchorRef={ref} onClose={() => { setOpen(false); triggerRef.current?.focus({ preventScroll: true }) }} className="sel-menu" role="listbox">
           {allowClear && value !== '' && (
             <button type="button" role="option" data-value="" className="sel-item is-clear"
               onKeyDown={onMenuKey} onClick={() => pick('')}>清除选择</button>

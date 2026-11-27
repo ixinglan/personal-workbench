@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, SideCard, toast, Select, DateField } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, SideCard, toast, Select, DateField, useSaving } from '../components'
 
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
@@ -43,7 +43,8 @@ export function Tasks() {
     return { progress: String(n), status }
   }
 
-  const save = async () => {
+  const { saving, run } = useSaving()
+  const save = () => run(async () => {
     if (!edit.title?.trim()) { toast('任务名不能为空'); return }
     try {
       const changed = edit.status === '已完成' && Number(edit.progress) < 100 ? 'status' : 'progress'
@@ -53,7 +54,8 @@ export function Tasks() {
       else await api.create('tasks', data)
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
+
 
   /** 列表内直接改状态 / 进度 */
   const quickUpdate = async (it: any, patch: Record<string, any>) => {
@@ -143,7 +145,7 @@ export function Tasks() {
         </div>
         <Field label="目录路径"><input className="input mono" value={edit.directory || ''} onChange={e => setEdit({ ...edit, directory: e.target.value })} placeholder="/Users/.../项目目录" /></Field>
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={4} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {detail && <Modal title={`任务描述 · ${detail.title}`} onClose={() => setDetail(null)}>
         <div className="form-grid">

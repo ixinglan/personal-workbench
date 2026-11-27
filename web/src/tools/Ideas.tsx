@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, useSaving } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
@@ -22,7 +22,8 @@ export function Ideas() {
   useEffect(() => { load() }, [])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [])
 
-  const save = async (data: any): Promise<boolean> => {
+  const { saving, run } = useSaving()
+  const save = (data: any): Promise<boolean | undefined> => run(async () => {
     if (!data.content?.trim()) { toast('内容不能为空'); return false }
     const payload: any = { content: data.content, tags: data.tags || '', scope: data.scope || 'personal' }
     if (!data.id) payload.done_flag = '0'
@@ -32,7 +33,7 @@ export function Ideas() {
       setEdit(null); await load(); toast('已保存')
       return true
     } catch (e: any) { toast(e.message, 'error'); return false }
-  }
+  })
 
   const quickSave = async () => {
     if (!quick.trim()) return
@@ -118,7 +119,7 @@ export function Ideas() {
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>
         <Field label="内容"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={7} /></Field>
         <Field label="标签（逗号分隔）"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="例如：产品, 工具, 灵感" /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={() => save(edit)}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={() => save(edit)}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {confirm && <Confirm text="确定删除这条灵感？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('ideas', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, RichText, toast, Select, DateField } from '../components'
+import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, RichText, toast, Select, DateField, useSaving } from '../components'
 
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
@@ -31,14 +31,16 @@ export function Todos() {
   useEffect(() => { load() }, [scope])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [scope])
 
-  const save = async () => {
+  const { saving, run } = useSaving()
+  const save = () => run(async () => {
     if (!edit.title?.trim()) { toast('事项不能为空'); return }
     try {
       if (edit.id) await api.update('todos', edit.id, edit)
       else await api.create('todos', edit)
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
-  }
+  })
+
 
   const doComplete = async (it: any) => {
     await api.patch(`todos/${it.id}/complete`, { status: it.status === 'done' ? 'todo' : 'done' })
@@ -130,7 +132,7 @@ export function Todos() {
           <Field label="截止日"><DateField value={edit.due_date || ''} onChange={v => setEdit({ ...edit, due_date: v })} placeholder="选择日期" /></Field>
         </div>
         <Field label="描述 / 附图"><PasteTextarea value={edit.description || ''} onChange={v => setEdit({ ...edit, description: v })} rows={6} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
 
       {detail && <Modal title="待办详情" onClose={() => setDetail(null)}>
