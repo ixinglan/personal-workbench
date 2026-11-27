@@ -28,7 +28,7 @@ SCHEMAS = {
     "servers": {"columns": {
         "id": "TEXT PRIMARY KEY", "ip": "TEXT NOT NULL", "port": "TEXT", "username": "TEXT",
         "password": "TEXT", "purpose": "TEXT", "note": "TEXT", "env": "TEXT",
-        "expiry_date": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        "expiry_date": "TEXT", "tags": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
     "todos": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
@@ -118,6 +118,10 @@ def init_db():
         for table, spec in SCHEMAS.items():
             cols = ", ".join(f"{k} {v}" for k, v in spec["columns"].items())
             conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({cols})")
+        # 老库补列：servers.tags 为后加字段，不能靠 CREATE TABLE IF NOT EXISTS 生效
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(servers)")}
+        if "tags" not in existing:
+            conn.execute("ALTER TABLE servers ADD COLUMN tags TEXT")
         for row in SCHEMAS["tools"]["seed"]:
             conn.execute(
                 "INSERT OR IGNORE INTO tools (id,name,display_name,en_label,ord,visible,view_type,scope_enabled,created_at) "

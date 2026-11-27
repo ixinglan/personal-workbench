@@ -304,17 +304,17 @@ h1, h2, h3 { margin: 0; }
 }
 .table td { border-bottom: 1px solid var(--color-border); line-height: 1.5; }
 .table tr:last-child td { border-bottom: 0; }
-.table tbody tr { position: relative; }
-.table tbody tr::before {
-  content: ""; position: absolute; inset: 0; z-index: -1;
-  background: var(--color-accent-soft); opacity: 0;
-  transition: opacity var(--dur-micro);
-}
-.table tbody tr:hover::before { opacity: 1; }
+.table tbody td { transition: background-color var(--dur-micro); }
+.table tbody tr:hover td { background: var(--color-accent-soft); }
 .table .rownum {
   font-family: var(--font-data); color: var(--color-accent); width: 34px;
   border: 1px solid var(--color-accent); text-align: center; font-size: 12px;
 }
+.table-scroll { overflow-x: auto; }
+.servers-table { min-width: 720px; white-space: nowrap; }
+.servers-table th, .servers-table td { padding: 8px 10px; }
+.servers-table .rownum-head { text-align: center; }
+.row-icons { display: inline-flex; align-items: center; gap: 4px; }
 .actions { display: flex; gap: 8px; }
 .actions .btn { opacity: .55; transform: translateY(0); transition: opacity var(--dur-micro), transform var(--dur-micro); }
 .table tr:hover .actions .btn { opacity: 1; }
@@ -357,7 +357,7 @@ h1, h2, h3 { margin: 0; }
 
 .input, .select, .textarea {
   background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm); padding: 10px 12px; outline: none; width: 100%;
+  border-radius: var(--radius-sm); padding: 10px 12px; outline: none; width: 100%; min-height: 40px;
 }.input:focus-visible, .textarea:focus-visible, .select:focus-visible {
   outline: 2px solid var(--color-text); outline-offset: 2px;
   box-shadow: inset 3px 0 0 var(--color-accent), 0 0 0 2px var(--color-bg);
@@ -429,6 +429,14 @@ h1, h2, h3 { margin: 0; }
   background: var(--color-accent); transform: translateX(-50%);
   transition: transform var(--dur-micro) var(--ease-out);
 }
+.subtab .cnt { margin-left: 4px; font-family: var(--font-data); font-size: 11px; opacity: .7; }
+.tag-tabs { flex-wrap: wrap; gap: 2px 6px; }
+.tag-cell { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tag-chip {
+  padding: 2px 8px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill);
+  background: transparent; color: var(--color-muted); font-size: 12px; cursor: pointer;
+}
+.tag-chip:hover { color: var(--color-accent); border-color: var(--color-accent); }
 
 /* ---------- drawer / thumbs / steps / code / empty ---------- */
 .drawer { border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); margin-top: 12px; }
@@ -515,6 +523,8 @@ h1, h2, h3 { margin: 0; }
 .modal-close { display: none; }
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: var(--fs--1); color: var(--color-muted); letter-spacing: var(--ls-label); text-transform: uppercase; margin-bottom: 4px; }
+.field > .sel, .field > .datefield, .field > .input, .field > .textarea { width: 100%; }
+.field > .sel { min-width: 0; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; border-top: 1px solid var(--color-border); padding-top: 14px; }
 
@@ -681,26 +691,53 @@ h1, h2, h3 { margin: 0; }
 .sel-item.is-clear { color: var(--color-danger); border-bottom: 1px solid var(--color-border); }
 .sel-empty { padding: 8px 12px; font-size: var(--fs--1); color: var(--color-muted); }
 
-/* ---- 日期选择 DateField ---- */
-.datefield { position: relative; }
+/* ---- 日期选择 DateField：自绘日历，弹层与输入框等宽 ---- */
+.datefield { position: relative; width: 100%; }
 .datefield-input {
-  width: 100%; min-height: 40px; padding: 8px 34px 8px 12px;
+  width: 100%; min-height: 40px; padding: 8px 62px 8px 12px;
   background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm); outline: none; cursor: pointer;
 }
 .datefield-input:hover { border-color: var(--color-accent); }
 .datefield-input:focus-visible { border-color: var(--color-accent); box-shadow: inset 3px 0 0 var(--color-accent); }
-.datefield-clear {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-  width: 22px; height: 22px; padding: 0; border: 0; background: transparent;
-  color: var(--color-muted); font-size: 13px; border-radius: 50%;
-  transition: color var(--dur-micro), background-color var(--dur-micro);
+.datefield .datefield-icon { position: absolute; right: 8px; top: 8px; }
+.datefield.has-value .datefield-icon { right: 34px; }
+.datefield .datefield-clear { position: absolute; right: 8px; top: 8px; color: var(--color-danger); }
+.datefield-panel {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: var(--z-modal);
+  padding: 10px; background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-2);
 }
-.datefield-clear:hover { color: var(--color-danger); background: var(--color-danger-soft); }
+.datefield-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.datefield-head span { font-size: var(--fs--1); font-weight: 600; }
+.datefield-week, .datefield-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.datefield-week span { text-align: center; font-size: 11px; color: var(--color-muted); padding: 4px 0; }
+.datefield-day {
+  min-height: 30px; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text); font-size: 12px; cursor: pointer;
+}
+.datefield-day:hover { background: var(--color-accent-soft); }
+.datefield-day.is-today { box-shadow: inset 0 0 0 1px var(--color-accent); }
+.datefield-day.is-selected { background: var(--color-accent); color: var(--color-accent-ink); }
+.datefield-day.is-empty { cursor: default; }
+.datefield-foot {
+  display: flex; justify-content: space-between; margin-top: 8px;
+  border-top: 1px solid var(--color-border); padding-top: 8px;
+}
+.datefield-foot button { border: 0; background: transparent; color: var(--color-accent); cursor: pointer; font-size: 12px; }
 
-/* ---- 复制按钮 ---- */
-.copybtn { border-style: dotted; padding: 2px 8px; min-height: 26px; font-size: 12px; }
-.copybtn.is-ok { color: var(--color-ok); border-color: var(--color-ok); }
+/* ---- 小图标按钮：复制 / 密码显示 ---- */
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0;
+  background: transparent; border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm); color: var(--color-muted); cursor: pointer;
+  transition: color var(--dur-micro), border-color var(--dur-micro), background-color var(--dur-micro);
+}
+.icon-btn:hover { color: var(--color-accent); border-color: var(--color-accent); background: var(--color-accent-soft); }
+.icon-btn svg { width: 14px; height: 14px; }
+.copybtn { border-style: dotted; }
+.copybtn.is-ok, .copybtn.is-ok:hover { color: var(--color-ok); border-color: var(--color-ok); }
 
 /* ---- 待办 tab 化列表 + 滚动 ---- */
 .seg-tabs { display: inline-flex; gap: 4px; background: var(--color-surface-3); border-radius: var(--radius-pill); padding: 3px; }
@@ -790,10 +827,9 @@ h1, h2, h3 { margin: 0; }
 /* ---- 导出下拉 ---- */
 .export-pop { position: relative; display: inline-block; }
 
-/* 表格内复制单元格 */
-.copy-cell { display: flex; align-items: center; gap: 6px; }
-.copy-cell .copybtn { opacity: 0; transition: opacity var(--dur-micro); }
-.copy-cell:hover .copybtn, .copy-cell .copybtn.is-ok, .copy-cell .copybtn:focus-visible { opacity: 1; }
+/* 表格内复制单元格：图标常显且右对齐，文字完整不截断 */
+.copy-cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
+.copy-cell > .mono { white-space: nowrap; }
 
 /* ---- 总览页仪表 ---- */
 .dash-hero { border-top-width: 3px; border-top-color: var(--color-accent); }

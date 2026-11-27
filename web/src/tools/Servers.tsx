@@ -3,7 +3,7 @@ import { api } from '../api'
 import type { Item } from '../types'
 import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn } from '../components'
 
-const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '' }
+const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
   { value: '', label: '未分类' },
   { value: '生产', label: '生产' },
@@ -11,9 +11,21 @@ const ENV_OPTS = [
   { value: '开发', label: '开发' },
 ]
 
+const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
+
+function EyeIcon({ revealed }: { revealed: boolean }) {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+    aria-hidden="true" focusable="false">
+    <path d="M2 8s2.6-4 6-4 6 4 6 4-2.6 4-6 4-6-4-6-4Z" strokeLinejoin="round" />
+    <circle cx="8" cy="8" r="1.7" />
+    {revealed && <path d="M3 13 13 3" strokeLinecap="round" />}
+  </svg>
+}
+
 export function Servers() {
   const [items, setItems] = useState<Item[]>([])
   const [q, setQ] = useState('')
+  const [activeTag, setActiveTag] = useState('')
   const [edit, setEdit] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
@@ -31,48 +43,86 @@ export function Servers() {
     } catch (e: any) { toast(e.message) }
   }
 
-  const shown = items.filter(it => [it.ip, it.port, it.username, it.purpose, it.note].some(v => (v || '').toLowerCase().includes(q.toLowerCase())))
+  const tagCounts = items.reduce((m: any, it) => {
+    parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
+    return m
+  }, {})
+  const tags = Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const shown = items.filter(it => {
+    const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
+    const hitQ = !q || [it.ip, it.port, it.username, it.purpose, it.note, it.tags]
+      .some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
+    return hitTag && hitQ
+  })
   const envs = items.reduce((m: any, i) => { const k = i.env || '未分类'; m[k] = (m[k] || 0) + 1; return m }, {})
 
   return (
     <div className="layout">
       <div className="main-col">
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-          <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
+          <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 新增</button>
         </div>
+        {tags.length > 0 && (
+          <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
+            <button type="button" role="tab" aria-selected={activeTag === ''}
+              className={`subtab ${activeTag === '' ? 'active' : ''}`} onClick={() => setActiveTag('')}>
+              全部<span className="cnt">{items.length}</span>
+            </button>
+            {tags.map(t => (
+              <button type="button" role="tab" key={t} aria-selected={activeTag === t}
+                className={`subtab ${activeTag === t ? 'active' : ''}`} onClick={() => setActiveTag(t)}>
+                {t}<span className="cnt">{tagCounts[t]}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新增」开始登记</div> : (
-          <table className="table">
-            <thead><tr><th>#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
-            <tbody>{shown.map((it, idx) => {
-              const isReveal = !!reveal[it.id!]
-              return (
-                <tr key={it.id}>
-                  <td className="rownum">{String(idx + 1).padStart(2, '0')}</td>
-                  <td><span className="copy-cell"><span className="mono">{it.ip}</span><CopyBtn text={it.ip} label="复制" /></span></td>
-                  <td><span className="copy-cell"><span className="mono">{it.port || '—'}</span>{it.port && <CopyBtn text={it.port} label="复制" />}</span></td>
-                  <td><span className="copy-cell"><span className="mono">{it.username || '—'}</span>{it.username && <CopyBtn text={it.username} label="复制" />}</span></td>
-                  <td>
-                    <span className="copy-cell">
-                      <span className="mono">{it.password ? (isReveal ? it.password : '••••••••') : '—'}</span>
-                      {it.password && (
-                        <span style={{ display: 'inline-flex', gap: 4 }}>
-                          <button className="btn btn-sm" onClick={() => setReveal(r => ({ ...r, [it.id!]: !r[it.id!] }))}>{isReveal ? '隐藏' : '显示'}</button>
-                          {isReveal && <CopyBtn text={it.password} label="复制" />}
-                        </span>
-                      )}
-                    </span>
-                  </td>
-                  <td>{it.purpose || '—'}</td>
-                  <td>{it.env || '—'}</td>
-                  <td><div className="actions">
-                    <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-                    <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-                  </div></td>
-                </tr>
-              )
-            })}</tbody>
-          </table>
+          <div className="table-scroll">
+            <table className="table servers-table">
+              <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
+              <tbody>{shown.map((it, idx) => {
+                const isReveal = !!reveal[it.id!]
+                return (
+                  <tr key={it.id}>
+                    <td className="rownum">{String(idx + 1).padStart(2, '0')}</td>
+                    <td><span className="copy-cell"><span className="mono">{it.ip}</span><CopyBtn text={it.ip} label="IP" /></span></td>
+                    <td><span className="copy-cell"><span className="mono">{it.port || '—'}</span>{it.port && <CopyBtn text={it.port} label="端口" />}</span></td>
+                    <td><span className="copy-cell"><span className="mono">{it.username || '—'}</span>{it.username && <CopyBtn text={it.username} label="用户名" />}</span></td>
+                    <td>
+                      <span className="copy-cell">
+                        <span className="mono">{it.password ? (isReveal ? it.password : '••••••••') : '—'}</span>
+                        {it.password && (
+                          <span className="row-icons">
+                            <button type="button" className="icon-btn reveal-btn"
+                              title={isReveal ? '隐藏密码' : '显示密码'}
+                              aria-label={isReveal ? '隐藏密码' : '显示密码'}
+                              onClick={() => setReveal(r => ({ ...r, [it.id!]: !r[it.id!] }))}>
+                              <EyeIcon revealed={isReveal} />
+                            </button>
+                            <CopyBtn text={it.password} label="密码" />
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="tag-cell">
+                        {parseTags(it.tags).map(t => <button type="button" key={t} className="tag-chip"
+                          onClick={() => setActiveTag(t)}>{t}</button>)}
+                        {!parseTags(it.tags).length && '—'}
+                      </span>
+                    </td>
+                    <td>{it.purpose || '—'}</td>
+                    <td>{it.env || '—'}</td>
+                    <td><div className="actions">
+                      <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
+                      <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
+                    </div></td>
+                  </tr>
+                )
+              })}</tbody>
+            </table>
+          </div>
         )}
       </div>
       <div className="side">
@@ -85,15 +135,16 @@ export function Servers() {
 
       {edit && <Modal title={edit.id ? '编辑服务器' : '新增服务器'} onClose={() => setEdit(null)}>
         <div className="form-grid">
-          <Field label="IP（必填）"><input className="input" value={edit.ip} onChange={e => setEdit({ ...edit, ip: e.target.value })} /></Field>
-          <Field label="端口"><input className="input" value={edit.port} onChange={e => setEdit({ ...edit, port: e.target.value })} /></Field>
-          <Field label="用户名"><input className="input" value={edit.username} onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
+          <Field label="IP（必填）"><input className="input" value={edit.ip || ''} onChange={e => setEdit({ ...edit, ip: e.target.value })} /></Field>
+          <Field label="端口"><input className="input" value={edit.port || ''} onChange={e => setEdit({ ...edit, port: e.target.value })} /></Field>
+          <Field label="用户名"><input className="input" value={edit.username || ''} onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
           <Field label="环境"><Select value={edit.env || ''} options={ENV_OPTS} onChange={v => setEdit({ ...edit, env: v })} placeholder="未分类" /></Field>
-          <Field label="密码"><input className="input" type="password" value={edit.password} onChange={e => setEdit({ ...edit, password: e.target.value })} placeholder="留空表示不改" /></Field>
+          <Field label="密码"><input className="input" type="password" value={edit.password || ''} onChange={e => setEdit({ ...edit, password: e.target.value })} placeholder="留空表示不改" /></Field>
           <Field label="到期日"><DateField value={edit.expiry_date || ''} onChange={v => setEdit({ ...edit, expiry_date: v })} placeholder="选择日期" /></Field>
         </div>
-        <Field label="用途"><input className="input" value={edit.purpose} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
-        <Field label="备注"><textarea className="textarea" value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} /></Field>
+        <Field label="标签"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="多个标签用逗号分隔，例如：生产, 核心" /></Field>
+        <Field label="用途"><input className="input" value={edit.purpose || ''} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
+        <Field label="备注"><textarea className="textarea" value={edit.note || ''} onChange={e => setEdit({ ...edit, note: e.target.value })} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" onClick={save}>保存</button></div>
       </Modal>}
       {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); await load(); toast('已删除') }} />}

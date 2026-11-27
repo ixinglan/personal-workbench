@@ -264,13 +264,20 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
   )
 }
 
-export function Confirm({ text, onConfirm, onCancel }: { text: string; onConfirm: () => void; onCancel: () => void }) {
+export function Confirm({
+  text, confirmText = '确认删除', onConfirm, onCancel,
+}: {
+  text: string
+  confirmText?: string
+  onConfirm: () => void
+  onCancel: () => void
+}) {
   return (
     <Modal title="确认操作" onClose={onCancel}>
       <div style={{ marginBottom: 16 }}>{text}</div>
       <div className="modal-foot">
         <button className="btn" onClick={onCancel}>取消</button>
-        <button className="btn btn-danger" onClick={onConfirm}>确认删除</button>
+        <button className="btn btn-danger" onClick={onConfirm}>{confirmText}</button>
       </div>
     </Modal>
   )
@@ -355,7 +362,32 @@ export function Select({
   )
 }
 
-/** 日期选择：点击输入框即弹出原生日期面板；支持清空。 */
+function parseDate(s?: string) {
+  if (!s) return null
+  const [y, m, d] = s.split('-').map(Number)
+  return y && m && d ? new Date(y, m - 1, d) : null
+}
+
+function formatDate(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function CalendarIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+    aria-hidden="true" focusable="false">
+    <rect x="2.5" y="3.5" width="11" height="10" rx="1.4" />
+    <path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5" strokeLinecap="round" />
+  </svg>
+}
+
+function CloseSmallIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5}
+    aria-hidden="true" focusable="false">
+    <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round" />
+  </svg>
+}
+
+/** 日期选择：自绘日历弹层，宽度与输入框完全一致；支持清空与回到今天。 */
 export function DateField({
   value, onChange, placeholder = '选择日期', className = '',
 }: {
@@ -364,21 +396,92 @@ export function DateField({
   placeholder?: string
   className?: string
 }) {
-  const inputRef = useRef<HTMLInputElement>(null)
-  const clear = (e: React.MouseEvent) => { e.stopPropagation(); onChange('') }
+  const [open, setOpen] = useState(false)
+  const [view, setView] = useState(() => {
+    const d = parseDate(value)
+    return d ? new Date(d.getFullYear(), d.getMonth(), 1) : new Date()
+  })
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const d = parseDate(value)
+    if (d) setView(new Date(d.getFullYear(), d.getMonth(), 1))
+  }, [value])
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey) }
+  }, [open])
+
+  const y = view.getFullYear()
+  const m = view.getMonth()
+  const lead = (new Date(y, m, 1).getDay() + 6) % 7
+  const days = new Date(y, m + 1, 0).getDate()
+  const cells: (number | null)[] = [
+    ...Array(lead).fill(null),
+    ...Array.from({ length: days }, (_, i) => i + 1),
+  ]
+  while (cells.length % 7) cells.push(null)
+  const today = formatDate(new Date())
+  const pick = (d: number) => { onChange(formatDate(new Date(y, m, d))); setOpen(false) }
+  const shift = (delta: number) => setView(new Date(y, m + delta, 1))
+
   return (
-    <div className={`datefield ${value ? 'has-value' : ''} ${className}`}>
-      <input ref={inputRef} type="date" className="datefield-input" value={value}
-        placeholder={placeholder} aria-label={placeholder}
-        onClick={e => { e.currentTarget.showPicker?.() }}
-        onChange={e => onChange(e.target.value)} />
-      {value && <button type="button" className="datefield-clear" aria-label="清空日期" onClick={clear}>✕</button>}
+    <div ref={ref} className={`datefield ${value ? 'has-value' : ''} ${open ? 'is-open' : ''} ${className}`}>
+      <input className="datefield-input" value={value} placeholder={placeholder} aria-label={placeholder}
+        readOnly onClick={() => setOpen(v => !v)} />
+      <button type="button" className="icon-btn datefield-icon" title="选择日期" aria-label="选择日期"
+        onClick={() => setOpen(v => !v)}><CalendarIcon /></button>
+      {value && <button type="button" className="icon-btn datefield-clear" title="清空日期" aria-label="清空日期"
+        onClick={() => { onChange(''); setOpen(false) }}><CloseSmallIcon /></button>}
+      {open && (
+        <div className="datefield-panel" role="dialog" aria-label="选择日期">
+          <div className="datefield-head">
+            <button type="button" className="icon-btn" title="上个月" aria-label="上个月" onClick={() => shift(-1)}>‹</button>
+            <span>{y}年{m + 1}月</span>
+            <button type="button" className="icon-btn" title="下个月" aria-label="下个月" onClick={() => shift(1)}>›</button>
+          </div>
+          <div className="datefield-week">{'一二三四五六日'.split('').map(d => <span key={d}>{d}</span>)}</div>
+          <div className="datefield-grid">
+            {cells.map((d, i) => {
+              if (!d) return <span key={i} className="datefield-day is-empty" />
+              const iso = formatDate(new Date(y, m, d))
+              return <button type="button" key={i}
+                className={`datefield-day ${iso === today ? 'is-today' : ''} ${iso === value ? 'is-selected' : ''}`}
+                onClick={() => pick(d)}>{d}</button>
+            })}
+          </div>
+          <div className="datefield-foot">
+            <button type="button" onClick={() => { onChange(''); setOpen(false) }}>清除</button>
+            <button type="button" onClick={() => { onChange(today); setOpen(false) }}>今天</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
-/** 通用复制按钮：点击复制文案，短暂显示成功态。 */
-export function CopyBtn({ text, label = '复制' }: { text: string; label?: string }) {
+function CopyIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+    aria-hidden="true" focusable="false">
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
+    <path d="M10.5 3.5H4a1 1 0 0 0-1 1v6" strokeLinecap="round" />
+  </svg>
+}
+
+function CheckIcon() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.8}
+    aria-hidden="true" focusable="false">
+    <path d="M3 8.5 6.3 11.8 13 5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+}
+
+/** 通用复制按钮：小图标常显，点击复制文案，短暂显示成功态。 */
+export function CopyBtn({ text, label = '' }: { text: string; label?: string }) {
   const [ok, setOk] = useState(false)
   const doCopy = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -387,6 +490,9 @@ export function CopyBtn({ text, label = '复制' }: { text: string; label?: stri
       setOk(true); setTimeout(() => setOk(false), 1200)
     } catch { /* 剪贴板不可用时静默 */ }
   }
-  return <button type="button" className={`btn btn-sm copybtn ${ok ? 'is-ok' : ''}`} onClick={doCopy}
-    title={`复制${label}`}>{ok ? '✓' : label}</button>
+  const title = label ? (ok ? `已复制${label}` : `复制${label}`) : (ok ? '已复制' : '复制')
+  return <button type="button" className={`icon-btn copybtn ${ok ? 'is-ok' : ''}`} onClick={doCopy}
+    title={title} aria-label={title}>
+    {ok ? <CheckIcon /> : <CopyIcon />}
+  </button>
 }

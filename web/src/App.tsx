@@ -290,7 +290,7 @@ function Shell() {
         <Field label="显示"><input type="checkbox" checked={!!editTool.visible} onChange={e => setEditTool({ ...editTool, visible: e.target.checked ? 1 : 0 })} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" onClick={saveTool}>保存</button></div>
       </Modal>}
-      {confirmLogout && <Confirm text="确认退出登录？" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
+      {confirmLogout && <Confirm text="确认退出登录？" confirmText="确认退出" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
     </div>
   )
 }

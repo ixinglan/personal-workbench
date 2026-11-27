@@ -120,7 +120,7 @@ export function Deployments() {
                   <button className="btn btn-sm" onClick={() => setStepEdit({ ...s })}>编辑</button>
                   <button className="btn btn-sm btn-danger" onClick={() => setConfirm({ ...s, _step: true })}>删除</button>
                 </div>
-                {s.command && <div className="code" style={{ marginTop: 8 }}><CopyBtn text={s.command} label="复制" />{s.command.includes('![') ? <RichText value={s.command} /> : s.command}</div>}
+                {s.command && <div className="code" style={{ marginTop: 8 }}><CopyBtn text={s.command} label="命令" />{s.command.includes('![') ? <RichText value={s.command} /> : s.command}</div>}
                 <div style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 12 }}>
                   {s.expected && <span><b>预期：</b>{s.expected}</span>}
                   {s.actual && <span><b>实际：</b>{s.actual}</span>}
