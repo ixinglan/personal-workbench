@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, RichText, toast, Select, DateField, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, useSaving } from '../components'
 
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
@@ -60,44 +60,34 @@ export function Todos() {
 
   const renderList = () => {
     if (!loaded) return null
-    if (tab === 'open') {
-      if (open.length === 0) return <div className="paste-hint">没有待处理事项</div>
-      return <div className="scroll-list">{open.map(it => {
-        const soon = isDueSoon(it.due_date)
-        return (
-          <div key={it.id} className={`todo-row ${soon ? 'due-soon' : ''}`}>
-            <div className="todo-row-main">
-              <button className="btn btn-sm" onClick={() => setConfirmComplete(it)}>完成</button>
-              <span className="todo-title">{it.title}</span>
-              {it.due_date && <span className={`mono todo-due ${soon ? 'due-badge' : ''}`}>{it.due_date}</span>}
-              <span className="chip">{it.priority}</span>
-              <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-            </div>
-            {it.description && <div className="todo-desc"><RichText value={it.description} clamp /></div>}
+    const list = tab === 'open' ? open : tab === 'recent' ? recent : history
+    if (list.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
+    return <div className="scroll-list data-rows">{list.map(it => {
+      const soon = tab === 'open' && isDueSoon(it.due_date)
+      const desc = contentSummary(it.description)
+      return (
+        <div key={it.id} className={`data-row ${soon ? 'due-soon' : ''} ${tab !== 'open' ? 'is-done' : ''}`}>
+          {tab === 'open' && <button className="btn btn-sm" onClick={() => setConfirmComplete(it)}>完成</button>}
+          <div className="data-row-text" title={desc ? `${it.title} · ${desc}` : it.title}>
+            <strong>{it.title}</strong>
+            {desc && <><span className="data-row-sep">·</span><span className="data-row-sub">{desc}</span></>}
           </div>
-        )
-      })}</div>
-    }
-    if (tab === 'recent') {
-      if (recent.length === 0) return <div className="paste-hint">本周尚无完成项</div>
-      return <div className="scroll-list"><div className="chips">{recent.map(it => (
-        <span key={it.id} className="chip done" title={it.completed_at}>{it.title}
-          <button className="btn btn-sm" style={{ marginLeft: 6, border: 'none' }} onClick={() => setDetail(it)}>查看</button>
-          <button className="btn btn-sm" style={{ marginLeft: 6, border: 'none' }} onClick={() => doComplete(it)}>↺</button>
-        </span>
-      ))}</div></div>
-    }
-    // history
-    if (history.length === 0) return <div className="paste-hint">暂无历史完成项</div>
-    return <div className="scroll-list">{history.map(it => (
-      <div key={it.id} className="todo-history-row">
-        <span style={{ flex: 1 }}>{it.title}</span>
-        <span className="mono">{it.completed_at?.slice(0, 10)}</span>
-        <button className="btn btn-sm" onClick={() => setDetail(it)}>查看</button>
-        <button className="btn btn-sm" onClick={() => doComplete(it)}>↺ 恢复</button>
-        <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-      </div>
-    ))}</div>
+          <div className="data-row-meta">
+            {tab === 'open' && <span className="chip">{it.priority}</span>}
+            {tab === 'open' && it.due_date && <span className={`mono data-row-date ${soon ? 'due-badge' : ''}`}>{it.due_date}</span>}
+            {tab !== 'open' && <span className="mono data-row-date">{it.completed_at?.slice(0, 10) || '—'}</span>}
+          </div>
+          <div className="data-row-actions">
+            <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
+            <MoreMenu label={`「${it.title}」更多操作`} items={[
+              { label: '编辑', onClick: () => setEdit({ ...it }) },
+              ...(tab !== 'open' ? [{ label: '恢复为待办', onClick: () => { void doComplete(it) } }] : []),
+              ...(tab === 'history' ? [{ label: '删除', danger: true, onClick: () => setConfirm(it) }] : []),
+            ]} />
+          </div>
+        </div>
+      )
+    })}</div>
   }
 
   return (
@@ -117,12 +107,12 @@ export function Todos() {
           ))}
         </div>
 
-        <div className="card">{renderList()}</div>
+        {renderList()}
       </div>
       <div className="side">
         <SideCard label="进行中" value={view.open.length} hint={scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="近 7 日完成" value={view.recent.length} hint="胶囊带展示" />
-        <div className="paste-hint">完成时间超过 7 天自动沉入历史；历史不自动清理。临期（1 天内）事项会高亮提醒。</div>
+        <SideCard label="近 7 日完成" value={view.recent.length} hint="紧凑行展示" />
+        <div className="paste-hint">完成时间超过 7 天自动沉入历史；历史不自动清理。临期（1 天内）事项会高亮提醒。行内只显示一行摘要，点「查看详情」看完整描述与附图；「⋯」里可编辑、恢复或删除。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>
@@ -135,21 +125,17 @@ export function Todos() {
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
 
-      {detail && <Modal title="待办详情" onClose={() => setDetail(null)}>
-        <Field label="事项"><input className="input" value={detail.title || ''} readOnly /></Field>
-        <div className="form-grid">
-          <Field label="优先级"><input className="input" value={detail.priority || '—'} readOnly /></Field>
-          <Field label="截止日"><input className="input" value={detail.due_date || '—'} readOnly /></Field>
-        </div>
-        <Field label="完成时间"><input className="input" value={detail.completed_at || '—'} readOnly /></Field>
-        <Field label="描述 / 附图">
-          {detail.description ? <RichText value={detail.description} /> : <div className="paste-hint">无描述</div>}
-        </Field>
-        <div className="modal-foot">
-          <button className="btn" onClick={() => setDetail(null)}>关闭</button>
-          <button className="btn btn-primary" onClick={() => { void doComplete(detail); setDetail(null) }}>恢复为待办</button>
-        </div>
-      </Modal>}
+      {detail && <DetailModal title={detail.title || '待办详情'} onClose={() => setDetail(null)}
+        meta={[
+          { label: '优先级', value: detail.priority || '—' },
+          { label: '截止日', value: detail.due_date || '—' },
+          { label: '完成时间', value: detail.completed_at || '—' },
+        ]}
+        content={detail.description} empty="无描述"
+        actions={<>
+          <button className="btn" onClick={() => { setEdit({ ...detail }); setDetail(null) }}>编辑</button>
+          {detail.status === 'done' && <button className="btn btn-primary" onClick={() => { void doComplete(detail); setDetail(null) }}>恢复为待办</button>}
+        </>} />}
 
       {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}
       {confirm && <Confirm text={`删除历史事项「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}

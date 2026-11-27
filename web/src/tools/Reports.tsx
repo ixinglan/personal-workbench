@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, toast, Subtabs } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, contentSummary, DetailModal, MoreMenu, toast, Subtabs } from '../components'
 
 const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -149,7 +149,7 @@ function DailyReports() {
                   <div key={r.date} className="report-row" onClick={() => { setSelected(r.date); setYm(r.date.slice(0, 7)) }} style={{ cursor: 'pointer' }}>
                     <span className="mono report-date">{r.date}</span>
                     <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.report ? 'var(--color-text)' : 'var(--color-muted)' }}>
-                      {r.report ? (r.report.content || '（无内容）') : '—'}
+                      {r.report ? (contentSummary(r.report.content) || '（无内容）') : '—'}
                     </span>
                   </div>
                 ))}
@@ -207,6 +207,7 @@ function WeeklyReports() {
   const [label, setLabel] = useState('')
   const [start, setStart] = useState('')
   const [confirmDel, setConfirmDel] = useState<any>(null)
+  const [view, setView] = useState<any>(null)
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
@@ -256,18 +257,25 @@ function WeeklyReports() {
             <button className="btn btn-primary" aria-label="新建周报" title="新建周报" onClick={newReport}>＋ 新建</button>
           </div>
           {!loaded ? null : reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「新建」开始</div> : (
-            <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {reports.map(r => (
-                <div key={r.id} className="card" style={{ padding: 12 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <strong style={{ flex: 1 }}>{r.week_label || r.week_start || '未命名周'}</strong>
-                    <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{r.created_at?.slice(0, 10)}</span>
-                    <button className="btn btn-sm" onClick={() => editReport(r)}>编辑</button>
-                    <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(r)}>删除</button>
+            <div className="scroll-list data-rows">
+              {reports.map(r => {
+                const summary = contentSummary(r.content) || '（无内容）'
+                return (
+                  <div key={r.id} className="data-row">
+                    <div className="data-row-text" title={summary}>
+                      <strong>{r.week_label || r.week_start || '未命名周'}</strong>
+                      <span className="data-row-sep">·</span>
+                      <span className="data-row-sub">{summary}</span>
+                    </div>
+                    <div className="data-row-meta"><span className="mono data-row-date">{r.created_at?.slice(0, 10)}</span></div>
+                    <div className="data-row-actions">
+                      <button className="btn btn-sm" onClick={() => editReport(r)}>编辑</button>
+                      <button className="btn btn-sm" onClick={() => setView(r)}>查看详情</button>
+                      <MoreMenu items={[{ label: '删除', danger: true, onClick: () => setConfirmDel(r) }]} />
+                    </div>
                   </div>
-                  <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={r.content} clamp /></div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>
@@ -281,6 +289,13 @@ function WeeklyReports() {
         <Field label="周报内容"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="本周工作总结…" /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEditOpen(false)}>取消</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</button></div>
       </Modal>}
+      {view && <DetailModal title={`周报 · ${view.week_label || view.week_start || '未命名周'}`} onClose={() => setView(null)}
+        meta={[
+          { label: '周起始', value: view.week_start || '—' },
+          { label: '创建', value: view.created_at?.slice(0, 10) || '—' },
+        ]}
+        content={view.content} empty="（无内容）"
+        actions={<button className="btn btn-primary" onClick={() => { editReport(view); setView(null) }}>编辑周报</button>} />}
       {confirmDel && <Confirm text="删除这条周报？" onCancel={() => setConfirmDel(null)} onConfirm={del} />}
     </>
   )

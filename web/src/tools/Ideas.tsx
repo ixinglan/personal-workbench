@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, useSaving } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
@@ -12,6 +12,7 @@ export function Ideas() {
   const [quick, setQuick] = useState('')
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
+  const [detail, setDetail] = useState<any>(null)
   const [q, setQ] = useState('')
   const [showDone, setShowDone] = useState(false)
   const [activeTag, setActiveTag] = useState('')
@@ -89,23 +90,36 @@ export function Ideas() {
           </div>
         )}
         {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
-          <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {filtered.map(it => <div key={it.id} className="card" style={{ padding: 12 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                <div style={{ flex: 1, minWidth: 0 }} className={it.done_flag === '1' ? 'is-done' : ''}>
-                  <RichText value={it.content} />
+          <div className="scroll-list data-rows">
+            {filtered.map(it => {
+              const summary = contentSummary(it.content) || '（无内容）'
+              const done = it.done_flag === '1'
+              const rowTags = parseTags(it.tags)
+              return (
+                <div key={it.id} className={`data-row ${done ? 'is-done' : ''}`}>
+                  <div className="data-row-text" title={summary}>
+                    <span>{summary}</span>
+                    {rowTags.length > 0 && <span className="data-row-sub"> · {rowTags.join(' / ')}</span>}
+                  </div>
+                  <div className="data-row-meta">
+                    {rowTags.length > 0 && <span className="data-row-tags">
+                      {rowTags.slice(0, 2).map(t => (
+                        <button type="button" key={t} className="tag-chip" onClick={() => setActiveTag(t)}>#{t}</button>
+                      ))}
+                    </span>}
+                    <span className="mono data-row-date">{it.created_at?.slice(0, 10)}</span>
+                  </div>
+                  <div className="data-row-actions">
+                    <button className="btn btn-sm" onClick={() => void markDone(it)}>{done ? '↺ 取消标记' : '✓ 已成文'}</button>
+                    <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
+                    <MoreMenu items={[
+                      { label: '编辑', onClick: () => setEdit({ ...it }) },
+                      { label: '删除', danger: true, onClick: () => setConfirm(it) },
+                    ]} />
+                  </div>
                 </div>
-                <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{it.created_at?.slice(0, 10)}</span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                <button className="btn btn-sm" onClick={() => markDone(it)}>{it.done_flag === '1' ? '↺ 取消标记' : '✓ 已成文'}</button>
-                <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-                <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-                {parseTags(it.tags).map(t => (
-                  <button type="button" key={t} className="tag-chip" onClick={() => setActiveTag(t)}>#{t}</button>
-                ))}
-              </div>
-            </div>)}
+              )
+            })}
           </div>
         )}
       </div>
@@ -113,7 +127,7 @@ export function Ideas() {
         <SideCard label="灵感总数" value={items.length} hint="持续积累" />
         <SideCard label="已成文" value={items.filter(i => i.done_flag === '1').length} hint="已打标" />
         <SideCard label="标签数" value={tags.length} hint="按标签快速筛选" />
-        <div className="paste-hint">截图可直接粘贴，图片会随灵感一起保存；点标签即可筛选。「状态 / 完成备忘」不在弹窗编辑，已成文可随时标记。</div>
+        <div className="paste-hint">截图可直接粘贴，图片会随灵感一起保存；点标签即可筛选。列表只显示一行摘要，点「查看详情」看全文与图片，「⋯」里可编辑或删除；已成文可随时标记。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>
@@ -121,6 +135,19 @@ export function Ideas() {
         <Field label="标签（逗号分隔）"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="例如：产品, 工具, 灵感" /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={() => save(edit)}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
+      {detail && <DetailModal title={detail.done_flag === '1' ? '灵感详情 · 已成文' : '灵感详情'} onClose={() => setDetail(null)}
+        meta={[
+          { label: '创建', value: detail.created_at?.slice(0, 10) || '—' },
+          { label: '状态', value: detail.done_flag === '1' ? '已成文' : '待成文' },
+          { label: '标签', value: parseTags(detail.tags).join('、') || '—' },
+        ]}
+        content={detail.content} empty="无内容"
+        actions={<>
+          <button className="btn" onClick={() => { setEdit({ ...detail }); setDetail(null) }}>编辑</button>
+          <button className="btn btn-primary" onClick={() => { void markDone(detail); setDetail(null) }}>
+            {detail.done_flag === '1' ? '取消成文标记' : '标记已成文'}
+          </button>
+        </>} />}
       {confirm && <Confirm text="确定删除这条灵感？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('ideas', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>
   )

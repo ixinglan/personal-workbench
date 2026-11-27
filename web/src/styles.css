@@ -449,7 +449,6 @@ html.wb-theme-revealing::view-transition-group(root) { pointer-events: none; }
 .rich-text { white-space: pre-wrap; word-break: break-word; }
 .is-done .rich-text { opacity: .55; text-decoration: line-through; }
 .rich-text.has-image { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.rich-text.is-clamped { max-height: 220px; overflow: hidden; }
 .rich-thumb {
   display: block; padding: 0; max-width: 100%; border: 1px solid var(--color-border);
   background: var(--color-surface-2); border-radius: var(--radius-sm); overflow: hidden;
@@ -632,6 +631,31 @@ body.wb-layer-open { overflow: hidden; }
   position: sticky; bottom: -16px; z-index: 2; background: var(--color-surface);
 }
 
+/* ---- 详情预览弹窗：头尾固定，只有正文区滚动 ---- */
+.modal.detail-modal {
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(720px, 100%); max-height: min(86vh, 820px);
+}
+.detail-modal > h3 { flex: none; margin-bottom: 10px; }
+.detail-meta {
+  flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--color-border);
+}
+.detail-meta-item { display: inline-flex; align-items: baseline; gap: 6px; font-size: var(--fs--1); }
+.detail-meta-label { color: var(--color-muted); letter-spacing: var(--ls-label); }
+.detail-meta-value { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+.detail-scroll {
+  flex: 1 1 auto; min-height: 0; margin-top: 12px; padding: 14px 16px;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.detail-scroll:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.detail-scroll::-webkit-scrollbar { width: 8px; }
+.detail-scroll::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 4px; }
+.detail-content { line-height: var(--lh-body); }
+.detail-scroll .rich-thumb img { max-height: min(48vh, 420px); }
+.detail-foot { position: static; flex: none; margin-top: 12px; background: transparent; }
+
 .modal.palette { width: min(600px, 100%); border-top: 2px solid var(--color-accent); }
 .palette-input {
   width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--color-border-strong);
@@ -759,6 +783,8 @@ body.wb-layer-open { overflow: hidden; }
     width: 44px; height: 44px; align-items: center; justify-content: center;
     background: transparent; border: 1px solid var(--color-border-strong); z-index: 3;
   }
+  .detail-modal > h3 { padding-right: 48px; }
+  .detail-scroll { padding: 12px; }
   .modal-close::before { content: "✕"; }
   .toast-stack { right: 12px; left: 12px; bottom: 12px; align-items: stretch; }
   /* 残影沿用抽屉的出场方向：普通弹窗下沉，捕获面板上收 */
@@ -812,7 +838,10 @@ body.wb-layer-open { overflow: hidden; }
 .sel-item:hover { background: var(--color-accent-soft); }
 .sel-item.is-active { color: var(--color-accent); font-weight: 600; }
 .sel-item.is-active::before { content: "✓ "; }
-.sel-item.is-clear { color: var(--color-danger); border-bottom: 1px solid var(--color-border); }
+.sel-item.is-clear, .sel-item.is-danger { color: var(--color-danger); }
+.sel-item.is-clear { border-bottom: 1px solid var(--color-border); }
+.more-menu { display: inline-flex; flex-shrink: 0; }
+.more-trigger { padding: 3px 9px; font-size: 15px; line-height: 1; }
 .sel-empty { padding: 8px 12px; font-size: var(--fs--1); color: var(--color-muted); }
 
 /* ---- 日期选择 DateField：自绘日历，弹层与输入框等宽 ---- */
@@ -893,7 +922,7 @@ body.wb-layer-open { overflow: hidden; }
 .task-card-head { display: flex; align-items: center; gap: 8px; }
 .task-card-body { flex: 1; min-height: 84px; margin-top: 6px; overflow: hidden; }
 .task-card-body > * + * { margin-top: 6px; }
-.task-desc { max-height: 84px; overflow: hidden; }
+.task-desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .task-card .task-progress-row { margin-top: 10px; }
 .task-card-foot {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
@@ -903,22 +932,48 @@ body.wb-layer-open { overflow: hidden; }
 
 /* ---- 临期高亮 ---- */
 .due-soon { border-left: 3px solid var(--color-warn) !important; background: color-mix(in srgb, var(--color-warn) 8%, var(--color-surface)) !important; }
+.data-row.due-soon:hover { background: color-mix(in srgb, var(--color-warn) 16%, var(--color-surface)) !important; }
 .due-badge { color: var(--color-warn); font-weight: 600; }
 .due-badge::before { content: "⚠ "; }
 
-/* ---- 待办行 ---- */
-.todo-row { padding: 10px 0; border-bottom: 1px solid var(--color-border); border-left: 3px solid transparent; padding-left: 10px; transition: background-color var(--dur-micro); }
-.todo-row:last-child { border-bottom: 0; }
-.todo-row-main { display: flex; gap: 10px; align-items: center; }
-.todo-title { flex: 1; min-width: 0; }
-.todo-due { font-size: 12px; color: var(--color-muted); }
-.todo-desc { margin: 6px 0 0 52px; color: var(--color-muted); font-size: 14px; }
-.todo-history-row { display: flex; gap: 10px; padding: 8px 0; font-size: 13px; color: var(--color-muted); align-items: center; border-bottom: 1px solid var(--color-border); }
+/* ---- 统一紧凑数据行：固定行高、单行省略、操作常驻行尾 ----
+   待办 / 灵感 / 随记 / 周报等长内容列表共用，内容再多也不撑高行 */
+.data-rows {
+  display: flex; flex-direction: column;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-1);
+}
+.data-row {
+  display: flex; align-items: center; gap: 8px;
+  height: 46px; min-height: 46px; padding: 0 10px;
+  border-bottom: 1px solid var(--color-border); border-left: 3px solid transparent;
+  transition: background-color var(--dur-micro);
+}
+.data-row:last-child { border-bottom: 0; }
+.data-row:hover { background: var(--color-accent-soft); }
+.data-row-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.data-row-text strong { font-weight: 600; }
+.data-row-text .data-row-sub { color: var(--color-muted); font-size: var(--fs--1); }
+.data-row-text .data-row-sep { color: var(--color-border-strong); padding: 0 6px; }
+.data-row-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.data-row-tags { display: inline-flex; align-items: center; gap: 4px; }
+.data-row-date { font-family: var(--font-data); font-size: 12px; color: var(--color-muted); white-space: nowrap; }
+.data-row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.data-row.is-done .data-row-text { opacity: .55; text-decoration: line-through; }
 
 /* ---- 随记已整理/未整理区分 ---- */
-.note-card.is-arranged { border-left: 3px solid var(--color-ok); background: color-mix(in srgb, var(--color-ok) 5%, var(--color-surface)); }
-.note-card.is-arranged .arranged-tag { color: var(--color-ok); font-weight: 600; }
-.note-card:not(.is-arranged) .arranged-tag { color: var(--color-warn); font-weight: 600; }
+.data-row.is-arranged { border-left-color: var(--color-ok); }
+.is-arranged .arranged-tag { color: var(--color-ok); font-weight: 600; }
+.data-row:not(.is-arranged) .arranged-tag { color: var(--color-warn); font-weight: 600; }
+.arranged-tag { font-size: 12px; white-space: nowrap; }
+
+/* 放在基础规则之后：同特异性下响应式才能覆盖，避免触屏命中区被 46px 压回 */
+@media (max-width: 640px), (pointer: coarse) {
+  .data-row { height: 52px; min-height: 52px; }
+  .data-row-date, .data-row-tags { display: none; }
+  .modal.detail-modal { max-height: 82vh; }
+}
 
 /* ---- 私档分组树 ---- */
 .tree-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-3); align-items: start; }

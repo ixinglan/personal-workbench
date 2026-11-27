@@ -345,6 +345,29 @@ export function Popover({
   )
 }
 
+/** 行内「更多操作」溢出菜单：次要动作收起，紧凑行不会被按钮撑高。 */
+export function MoreMenu({ items, label = '更多操作' }: {
+  items: { label: string; onClick: () => void; danger?: boolean }[]
+  label?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  return (
+    <div className="more-menu" ref={ref}>
+      <button type="button" className="btn btn-sm more-trigger" aria-label={label} title={label}
+        aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}>⋯</button>
+      {open && (
+        <Popover anchorRef={ref} onClose={() => setOpen(false)} className="sel-menu" align="right" minWidth={132} role="menu">
+          {items.map(it => (
+            <button type="button" key={it.label} className={`sel-item ${it.danger ? 'is-danger' : ''}`}
+              onClick={() => { setOpen(false); it.onClick() }}>{it.label}</button>
+          ))}
+        </Popover>
+      )}
+    </div>
+  )
+}
+
 /* ------------------------------------------------------------------
    图片附件：统一的「Markdown 图片引用」解析与上传。
    内容字段用 ![名称](/api/files/{id}/preview) 存图片，
@@ -367,6 +390,16 @@ export function parseContent(text: string): ContentPart[] {
   }
   if (last < text.length) out.push(text.slice(last))
   return out
+}
+
+/** 列表摘要：图片引用折成占位文字、换行折成空格，配合 CSS 单行省略展示。 */
+export function contentSummary(text?: string): string {
+  if (!text) return ''
+  return parseContent(text)
+    .map(p => typeof p === 'string' ? p : `[图片${p.alt ? `·${p.alt}` : ''}]`)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /** 上传一批图片，返回 Markdown 引用数组；非图片文件自动跳过。 */
@@ -395,13 +428,13 @@ function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
 }
 
 /** 只读展示：文字保留换行，图片引用渲染为可点击放大的缩略图。 */
-export function RichText({ value, className = '', clamp }: { value?: string; className?: string; clamp?: boolean }) {
+export function RichText({ value, className = '' }: { value?: string; className?: string }) {
   const [lightbox, setLightbox] = useState<string | null>(null)
   const parts = parseContent(value || '')
   const hasImage = parts.some(p => typeof p !== 'string')
   return (
     <>
-      <div className={`rich-text ${hasImage ? 'has-image' : ''} ${clamp ? 'is-clamped' : ''} ${className}`}>
+      <div className={`rich-text ${hasImage ? 'has-image' : ''} ${className}`}>
         {parts.map((p, i) => typeof p === 'string'
           ? <span key={i}>{p}</span>
           : <button key={i} type="button" className="rich-thumb" title={p.alt || '查看大图'}
@@ -411,6 +444,43 @@ export function RichText({ value, className = '', clamp }: { value?: string; cla
       </div>
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
     </>
+  )
+}
+
+interface DetailMeta { label: string; value?: React.ReactNode }
+
+/**
+ * 详情预览弹窗：标题 / 元信息固定在顶部，正文独立滚动（不带动整个弹窗），
+ * 底部操作栏常驻；正文区可聚焦后用方向键滚动，Esc / 遮罩关闭沿用浮层栈。
+ */
+export function DetailModal({ title, onClose, meta = [], content, empty = '暂无内容', children, actions }: {
+  title: string
+  onClose: () => void
+  meta?: DetailMeta[]
+  content?: string
+  empty?: string
+  children?: React.ReactNode
+  actions?: React.ReactNode
+}) {
+  return (
+    <Modal title={title} onClose={onClose} className="detail-modal">
+      {meta.length > 0 && <div className="detail-meta">
+        {meta.map((m, i) => (
+          <span key={i} className="detail-meta-item">
+            <span className="detail-meta-label">{m.label}</span>
+            <span className="detail-meta-value">{m.value ?? '—'}</span>
+          </span>
+        ))}
+      </div>}
+      <div className="detail-scroll" tabIndex={0} role="region" aria-label="详细内容">
+        {content ? <RichText value={content} className="detail-content" /> : <div className="paste-hint">{empty}</div>}
+        {children}
+      </div>
+      <div className="modal-foot detail-foot">
+        <button className="btn" onClick={onClose}>关闭</button>
+        {actions}
+      </div>
+    </Modal>
   )
 }
 

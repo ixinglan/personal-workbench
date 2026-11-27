@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, SideCard, toast, Select, DateField, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, useSaving } from '../components'
 
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
@@ -102,7 +102,7 @@ export function Tasks() {
                   <Select value={it.status} options={STATUS_OPTS} onChange={v => quickUpdate(it, { status: v })} className="task-status-sel" />
                 </div>
                 <div className="task-card-body">
-                  <div className="task-desc"><RichText value={it.description || '暂无描述'} clamp /></div>
+                  <div className="task-desc" title={contentSummary(it.description) || '暂无描述'}>{contentSummary(it.description) || '暂无描述'}</div>
                   {it.directory && <div className="mono paste-hint" title={it.directory}>{it.directory}</div>}
                   {it.next_step && <div className="paste-hint">下一步：{it.next_step}</div>}
                 </div>
@@ -114,7 +114,7 @@ export function Tasks() {
                   <ProgressInput value={it.progress} onCommit={v => quickUpdate(it, { progress: v })} />
                 </div>
                 <div className="task-card-foot">
-                  <button className="btn btn-sm" onClick={() => setDetail(it)}>查看描述</button>
+                  <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                   <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
                   <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
                   <span className="paste-hint task-date">{it.last_active?.slice(0, 10)}</span>
@@ -147,18 +147,19 @@ export function Tasks() {
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={4} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
-      {detail && <Modal title={`任务描述 · ${detail.title}`} onClose={() => setDetail(null)}>
-        <div className="form-grid">
-          <Field label="状态"><input className="input" value={detail.status || '—'} readOnly /></Field>
-          <Field label="进度"><input className="input" value={`${progressOf(detail)}%`} readOnly /></Field>
-        </div>
-        <Field label="完整描述">
-          {detail.description ? <RichText value={detail.description} /> : <div className="paste-hint">暂无描述</div>}
-        </Field>
+      {detail && <DetailModal title={`任务详情 · ${detail.title}`} onClose={() => setDetail(null)}
+        meta={[
+          { label: '状态', value: detail.status || '—' },
+          { label: '进度', value: `${progressOf(detail)}%` },
+          { label: '优先级', value: detail.priority || '—' },
+          { label: '截止日', value: detail.due_date || '—' },
+        ]}
+        content={detail.description} empty="暂无描述"
+        actions={<button className="btn btn-primary" onClick={() => { setEdit({ ...detail }); setDetail(null) }}>编辑任务</button>}>
         {detail.next_step && <Field label="下一步"><div className="paste-hint">{detail.next_step}</div></Field>}
         {detail.directory && <Field label="目录路径"><div className="mono paste-hint">{detail.directory}</div></Field>}
-        <div className="modal-foot"><button className="btn" onClick={() => setDetail(null)}>关闭</button></div>
-      </Modal>}
+        {detail.note && <Field label="备注"><RichText value={detail.note} /></Field>}
+      </DetailModal>}
       {confirm && <Confirm text={`删除任务「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('tasks', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>
   )

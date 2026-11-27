@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, parseContent, toast, Select, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -31,6 +31,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
+  const [detail, setDetail] = useState<any>(null)
   const [q, setQ] = useState('')
   const [scope, setScope] = useState('all')
   // 首次数据返回前不渲染空状态，避免切子标签时闪一下「尚无摘录」
@@ -79,27 +80,38 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         </div>
         {!loaded ? null : filtered.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
-          : <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {filtered.map(it => (
-              <div key={it.id} className={`card note-card ${tab === 'arranged' ? 'is-arranged' : ''}`} style={{ padding: 12 }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <strong style={{ flex: 1 }}>{it.title || '未命名摘录'}</strong>
-                  <span className="arranged-tag">{tab === 'arranged' ? '✓ 已整理' : '○ 未整理'}</span>
-                  {(it.tags || '').split(/[,，\s]+/).filter(Boolean).map((t: string) =>
-                    <span key={t} className="chip">#{t === 'personal' ? '个人' : t === 'work' ? '工作' : t}</span>)}
+          : <div className="scroll-list data-rows">
+            {filtered.map(it => {
+              const summary = contentSummary(it.content) || '（无内容）'
+              const scopes = (it.tags || '').split(/[,，\s]+/).filter(Boolean)
+              return (
+                <div key={it.id} className={`data-row ${tab === 'arranged' ? 'is-arranged' : ''}`}>
+                  <div className="data-row-text" title={`${it.title || '未命名摘录'} · ${summary}`}>
+                    <strong>{it.title || '未命名摘录'}</strong>
+                    <span className="data-row-sep">·</span>
+                    <span className="data-row-sub">{summary}</span>
+                  </div>
+                  <div className="data-row-meta">
+                    <span className="arranged-tag">{tab === 'arranged' ? '✓ 已整理' : '○ 未整理'}</span>
+                    {scopes.length > 0 && <span className="data-row-tags">
+                      {scopes.map((t: string) =>
+                        <span key={t} className="chip">#{t === 'personal' ? '个人' : t === 'work' ? '工作' : t}</span>)}
+                    </span>}
+                  </div>
+                  <div className="data-row-actions">
+                    <button className="btn btn-sm" onClick={() => void mark(it)}>{tab === 'arranged' ? '↺ 移回未整理' : '✓ 标记已整理'}</button>
+                    <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
+                    <MoreMenu items={[
+                      { label: '编辑', onClick: () => setEdit({ ...it }) },
+                      { label: '删除', danger: true, onClick: () => setConfirm(it) },
+                    ]} />
+                  </div>
                 </div>
-                <div style={{ marginTop: 6, color: 'var(--muted)', fontSize: 14 }}><RichText value={it.content} clamp /></div>
-                {it.source && <div className="paste-hint" style={{ marginTop: 6 }}>来源：{it.source}</div>}
-                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                  <button className="btn btn-sm" onClick={() => mark(it)}>{tab === 'arranged' ? '↺ 移回未整理' : '✓ 标记已整理'}</button>
-                  <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
-                  <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>}
       </div>
-      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；未整理与已整理分 tab 管理，两个 tab 都支持个人 / 工作筛选。</div></div>
+      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；未整理与已整理分 tab 管理，两个 tab 都支持个人 / 工作筛选。列表只显示一行摘要，点「查看详情」看全文、图片与来源，「⋯」里可编辑或删除。</div></div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
         <div className="form-grid">
@@ -109,6 +121,20 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         <Field label="内容 / 摘录"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={6} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
+      {detail && <DetailModal title={detail.title || '未命名摘录'} onClose={() => setDetail(null)}
+        meta={[
+          { label: '状态', value: detail.done_flag === '1' ? '已整理' : '未整理' },
+          { label: '归属', value: (detail.tags || '').split(/[,，\s]+/).filter(Boolean)
+            .map((t: string) => t === 'personal' ? '个人' : t === 'work' ? '工作' : t).join('、') || '—' },
+          { label: '来源', value: detail.source || '—' },
+        ]}
+        content={detail.content} empty="无内容"
+        actions={<>
+          <button className="btn" onClick={() => { setEdit({ ...detail }); setDetail(null) }}>编辑</button>
+          <button className="btn btn-primary" onClick={() => { void mark(detail); setDetail(null) }}>
+            {detail.done_flag === '1' ? '移回未整理' : '标记已整理'}
+          </button>
+        </>} />}
       {confirm && <Confirm text="确定删除这条摘录？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('notes', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>
   )
