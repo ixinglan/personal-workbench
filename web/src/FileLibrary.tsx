@@ -4,12 +4,17 @@ import { Confirm, Field, Modal, Select, toast } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
+// 与后端 PREVIEW_MIMES 保持一致：未知 image/* 不再内联预览，避免伪造 MIME 绕过 CSP
+const IMAGE_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml',
+  'image/bmp', 'image/avif', 'image/tiff', 'image/x-icon',
+])
 const PREVIEWABLE = new Set([
   'application/pdf', 'text/markdown', 'text/plain', 'text/html',
-  'application/xhtml+xml', 'image/svg+xml',
+  'application/xhtml+xml', ...IMAGE_MIMES,
 ])
 
-const isImage = (mime = '') => mime.startsWith('image/')
+const isImage = (mime = '') => IMAGE_MIMES.has(mime)
 const isPreviewable = (mime = '') => isImage(mime) || PREVIEWABLE.has(mime)
 const kindLabel = (mime = '') => {
   if (isImage(mime)) return 'IMG'
@@ -35,7 +40,10 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
   if (isImage(file.mime)) {
     body = <img className="file-preview-img" src={url} alt={file.original_name} />
   } else if (['application/pdf', 'text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)) {
-    body = <iframe className="file-preview-frame" src={url} title={file.original_name} />
+    // HTML/SVG 是可执行文档：后端 CSP 之外再用 sandbox 禁止脚本与同源访问
+    const active = ['text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)
+    body = <iframe className="file-preview-frame" src={url} title={file.original_name}
+      sandbox={active ? '' : undefined} />
   } else if (text !== null) {
     body = <pre className="file-preview-text">{text}</pre>
   } else {

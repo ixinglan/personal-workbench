@@ -2,7 +2,10 @@
 import hashlib
 import hmac
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -12,6 +15,56 @@ from .db import connect, now
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 SESSION_COOKIE = "workbench_session"
 SESSION_TTL_DAYS = 30
+
+# 服务端登录限流（前端的失败计数刷新即清零，不能作为安全边界）
+_LOGIN_STATE: dict[str, dict] = {}
+_LOGIN_LOCK = threading.Lock()
+_FAIL_LIMIT = 5
+_FAIL_WINDOW = 15 * 60
+_LOCK_SECONDS = 5 * 60
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _guard_login(request: Request):
+    key = _client_key(request)
+    moment = time.monotonic()
+    with _LOGIN_LOCK:
+        st = _LOGIN_STATE.get(key)
+        if not st:
+            return
+        if st.get("until", 0) > moment:
+            wait = int(st["until"] - moment) // 60 + 1
+            raise HTTPException(429, f"尝试次数过多，请 {wait} 分钟后再试")
+        if moment - st.get("first", moment) > _FAIL_WINDOW:
+            _LOGIN_STATE.pop(key, None)
+
+
+def _note_login_fail(request: Request):
+    key = _client_key(request)
+    moment = time.monotonic()
+    with _LOGIN_LOCK:
+        st = _LOGIN_STATE.setdefault(key, {"count": 0, "first": moment, "until": 0.0})
+        st["count"] += 1
+        if st["count"] >= _FAIL_LIMIT:
+            st.update(count=0, first=moment, until=moment + _LOCK_SECONDS)
+
+
+def _clear_login_fail(request: Request):
+    with _LOGIN_LOCK:
+        _LOGIN_STATE.pop(_client_key(request), None)
+
+
+def _set_session_cookie(response: Response, request: Request, token: str):
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    # 本地 http 部署不能强制 Secure（浏览器会拒绝保存 cookie），HTTPS/反代时启用
+    secure = request.url.scheme == "https" or forwarded == "https"
+    response.set_cookie(
+        SESSION_COOKIE, token, httponly=True, samesite="lax",
+        secure=secure, max_age=SESSION_TTL_DAYS * 86400,
+    )
 
 
 def _get_setting(key):
@@ -39,6 +92,8 @@ def _hash(password: str, salt: str | None = None):
 
 
 def _verify(password: str, stored: str):
+    if ":" not in stored:
+        return False
     salt, expected = stored.split(":", 1)
     _, actual = _hash(password, salt)
     return hmac.compare_digest(actual, expected)
@@ -79,6 +134,18 @@ def _session_valid(token: str | None) -> bool:
 def require_auth(request: Request):
     if not _session_valid(request.cookies.get(SESSION_COOKIE)):
         raise HTTPException(401, "未登录")
+    # SameSite=Lax 不覆盖「同站跨源」（本机其它端口 / 子域 / DNS rebinding），
+    # 写请求再校验来源，作为 CSRF 的第二道防线。
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        hosts = set()
+        for h in (request.headers.get("host"), request.headers.get("x-forwarded-host")):
+            if h:
+                hosts.update(x.strip() for x in h.split(","))
+        if origin and hosts and urlsplit(origin).netloc not in hosts:
+            raise HTTPException(403, "跨站请求被拒绝")
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(403, "跨站请求被拒绝")
     return True
 
 
@@ -97,7 +164,7 @@ def auth_status(request: Request):
 
 
 @router.post("/setup")
-def setup(body: PasswordIn, response: Response):
+def setup(body: PasswordIn, request: Request, response: Response):
     if _get_setting("password_hash"):
         raise HTTPException(400, "口令已设置，请不要重复初始化")
     if len(body.password) < 6:
@@ -105,19 +172,22 @@ def setup(body: PasswordIn, response: Response):
     salt, digest = _hash(body.password)
     _set_setting("password_hash", f"{salt}:{digest}")
     token = _add_session()
-    response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", max_age=30 * 86400)
+    _set_session_cookie(response, request, token)
     return {"ok": True}
 
 
 @router.post("/login")
-def login(body: PasswordIn, response: Response):
+def login(body: PasswordIn, request: Request, response: Response):
+    _guard_login(request)
     stored = _get_setting("password_hash")
     if not stored:
         raise HTTPException(400, "尚未设置口令")
     if not _verify(body.password, stored):
+        _note_login_fail(request)
         raise HTTPException(401, "口令错误")
+    _clear_login_fail(request)
     token = _add_session()
-    response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", max_age=30 * 86400)
+    _set_session_cookie(response, request, token)
     return {"ok": True}
 
 

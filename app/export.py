@@ -23,6 +23,8 @@ def _safe_name(title: str) -> str:
 
 def _attachment(name: str, ext: str) -> str:
     """HTTP 响应头只接受 latin-1：中文名走 RFC 5987 filename*，并保留 ASCII 回退名。"""
+    # ext 来自 URL，必须先清洗，避免注入额外的 Content-Disposition 参数
+    ext = re.sub(r"[^A-Za-z0-9]", "", ext)[:8] or "bin"
     ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "export"
     encoded = quote(f"{name}.{ext}", safe="")
     return f'attachment; filename="{ascii_name}.{ext}"; filename*=UTF-8\'\'{encoded}'
@@ -153,6 +155,8 @@ def _print_fallback(dep, steps, server_name, reason=""):
 
 @router.get("/deployment/{did}/{fmt}")
 def export_deployment(did: str, fmt: str, _=Depends(require_auth)):
+    if fmt not in ("md", "pdf"):
+        raise HTTPException(400, "仅支持 md / pdf")
     dep, steps, server_name = _load_deployment(did)
     fname = _safe_name(dep.get("title"))
     disposition = _attachment(fname, fmt)
@@ -175,7 +179,6 @@ def export_deployment(did: str, fmt: str, _=Depends(require_auth)):
             pdf, media_type="application/pdf",
             headers={"Content-Disposition": disposition},
         )
-    raise HTTPException(400, "仅支持 md / pdf")
 
 
 @router.get("/mindmap/{mid}/md")

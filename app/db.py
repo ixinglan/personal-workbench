@@ -118,15 +118,29 @@ def init_db():
         for table, spec in SCHEMAS.items():
             cols = ", ".join(f"{k} {v}" for k, v in spec["columns"].items())
             conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({cols})")
-        # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段
-        for table, col, ddl in (
-            ("servers", "tags", "TEXT"),
-            ("groups", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
-            ("deployment_steps", "step_kind", "TEXT NOT NULL DEFAULT '文档'"),
-        ):
+        # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段。
+        # 按 SCHEMAS 自动做差集，避免新增字段忘记登记迁移后导致内容扫描缺列。
+        for table, spec in SCHEMAS.items():
             existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-            if col not in existing:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+            for col, ddl in spec["columns"].items():
+                if col in existing or "PRIMARY KEY" in ddl:
+                    continue
+                # SQLite 不允许 ADD COLUMN NOT NULL 且无默认值；历史库补列一律允许 NULL
+                safe_ddl = ddl.replace("NOT NULL", "").strip() if "NOT NULL" in ddl and "DEFAULT" not in ddl else ddl
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {safe_ddl}")
+        # 历史库可能有同日重复日报：保留最新一条后建唯一索引，保证后续 upsert 原子生效
+        dup_dates = [
+            r["work_date"] for r in conn.execute(
+                "SELECT work_date FROM work_reports GROUP BY work_date HAVING COUNT(*)>1"
+            )
+        ]
+        for d in dup_dates:
+            keep = conn.execute(
+                "SELECT id FROM work_reports WHERE work_date=? "
+                "ORDER BY COALESCE(updated_at, created_at, '') DESC, rowid DESC LIMIT 1", (d,)
+            ).fetchone()
+            conn.execute("DELETE FROM work_reports WHERE work_date=? AND id<>?", (d, keep["id"]))
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_work_reports_date ON work_reports(work_date)")
         for row in SCHEMAS["tools"]["seed"]:
             conn.execute(
                 "INSERT OR IGNORE INTO tools (id,name,display_name,en_label,ord,visible,view_type,scope_enabled,created_at) "

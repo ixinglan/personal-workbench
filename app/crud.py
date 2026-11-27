@@ -1,15 +1,17 @@
 """通用 CRUD：tools 注册表驱动，按 schema 白名单过滤字段。"""
 import os
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .auth import require_auth
 from .crypto import decrypt, encrypt, is_encrypted
 from .db import CASCADE, DATA_TABLES, SCHEMAS, connect, now, rows_to_dicts
-from .settings import UPLOAD_DIR, VAULT_DIR
+from .settings import UPLOAD_DIR
 
 router = APIRouter(prefix="/api/data", tags=["data"])
 
@@ -28,6 +30,20 @@ _CONTENT_FIELDS = {
     "week_reports": ["content"],
 }
 
+# 服务端生成/只读列：客户端提交的整条记录快照不能覆盖它们，否则可伪造时间、
+# 篡改完成统计，甚至把 files.path 指向任意文件。
+_SERVER_COLUMNS = {
+    "id", "created_at", "updated_at", "uploaded_at", "completed_at",
+    "path", "stored_name", "size", "sort_order",
+}
+# 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）
+_PROTECTED_TABLES = {"files", "groups", "settings", "sessions"}
+_FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
+# 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
+_IMG_GRACE_HOURS = 24
+# 部署业务时间：空执行时间回退创建时间，overview / 列表共用同一口径
+_DEP_TIME = "COALESCE(NULLIF(executed_at,''), created_at, '')"
+
 
 def _collect_img_ids(*texts):
     ids = set()
@@ -39,37 +55,77 @@ def _collect_img_ids(*texts):
     return ids
 
 
-def _cleanup_orphan_images(conn):
-    """删除不再被任何内容字段引用的「内嵌图片」文件。
-
-    仅处理 files 表里 library_type='library' 且 note='内嵌图片' 的记录（由前端粘贴上传产生），
-    避免误删资料库/私档的正式文件。删除前会全库扫描内容字段确认无引用，再物理删除文件。
-    """
-    # 收集全库所有内容字段中仍被引用的图片 id
-    referenced = set()
+def content_field_references(conn, fid: str) -> bool:
+    """判断内嵌图片是否仍被任意内容字段引用；扫描失败按「仍被引用」保守处理。"""
+    needle = f"%/api/files/{fid}/preview%"
     for table, fields in _CONTENT_FIELDS.items():
+        try:
+            actual = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            usable = [f for f in fields if f in actual]
+            if not usable:
+                continue
+            clause = " OR ".join(f"COALESCE({f}, '') LIKE ?" for f in usable)
+            if conn.execute(
+                f"SELECT 1 FROM {table} WHERE {clause} LIMIT 1", [needle] * len(usable)
+            ).fetchone():
+                return True
+        except Exception:
+            return True
+    return False
+
+
+def _cleanup_orphan_images(conn):
+    """在同一事务内删除无引用的内嵌图片记录，返回 commit 之后才能删除的磁盘路径。
+
+    安全原则：① 按实际表列扫描，任何扫描失败就一个都不删（读不到 ≠ 无引用）；
+    ② 只回收宽限期之前上传的图片，保护「刚粘贴、尚未保存」的文件；
+    ③ 磁盘删除延后到 DB commit 成功后，避免事务回滚造成永久死链。
+    """
+    cutoff = (datetime.now() - timedelta(hours=_IMG_GRACE_HOURS)).isoformat(timespec="seconds")
+    selects = []
+    for table, fields in _CONTENT_FIELDS.items():
+        try:
+            actual = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        except Exception:
+            return []
+        usable = [f for f in fields if f in actual]
+        if usable:
+            selects.append((table, usable))
+    referenced = set()
+    for table, fields in selects:
         try:
             rows = conn.execute(f"SELECT {', '.join(fields)} FROM {table}").fetchall()
         except Exception:
-            continue
+            return []
         for r in rows:
-            for f in fields:
-                referenced |= _collect_img_ids(r[f] if f in r.keys() else None)
-    # 找出内嵌图片里已无引用的
+            referenced |= _collect_img_ids(*(r[f] for f in fields))
     rows = conn.execute(
-        "SELECT id, path FROM files WHERE library_type='library' AND note='内嵌图片'"
+        "SELECT id, path FROM files WHERE library_type='library' AND note='内嵌图片' "
+        "AND COALESCE(uploaded_at, '')<=?", (cutoff,),
     ).fetchall()
+    pending = []
     for r in rows:
-        fid, path = r["id"], r["path"]
-        if fid in referenced:
+        if r["id"] in referenced:
             continue
-        # 物理删除 + 记录删除
-        if path:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        conn.execute("DELETE FROM files WHERE id=?", (fid,))
+        conn.execute("DELETE FROM files WHERE id=?", (r["id"],))
+        raw = r["path"]
+        if not raw:
+            continue
+        try:
+            resolved = Path(raw).resolve()
+            if resolved.is_relative_to(UPLOAD_DIR.resolve()):
+                pending.append(str(resolved))
+        except OSError:
+            pass
+    return pending
+
+
+def _remove_files_after_commit(paths):
+    for p in paths:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 @router.get("/overview")
@@ -98,7 +154,7 @@ def overview(_=Depends(require_auth)):
         note_done = one("SELECT COUNT(*) FROM notes WHERE done_flag='1'")
         # 部署
         dep_total = one("SELECT COUNT(*) FROM deployments")
-        dep_week = one("SELECT COUNT(*) FROM deployments WHERE COALESCE(executed_at, created_at, '')>=?", cutoff)
+        dep_week = one(f"SELECT COUNT(*) FROM deployments WHERE {_DEP_TIME}>=?", cutoff)
         # 脑图 / 服务器 / 私档 / 文件
         mm_total = one("SELECT COUNT(*) FROM mindmaps")
         server_total = one("SELECT COUNT(*) FROM servers")
@@ -107,8 +163,8 @@ def overview(_=Depends(require_auth)):
 
         # 最近部署
         last_dep = conn.execute(
-            "SELECT title, executed_at FROM deployments "
-            "ORDER BY COALESCE(executed_at, created_at, '') DESC, rowid DESC LIMIT 1"
+            f"SELECT title, {_DEP_TIME} AS executed_at FROM deployments "
+            f"ORDER BY {_DEP_TIME} DESC, rowid DESC LIMIT 1"
         ).fetchone()
 
         # 近 7 日各日完成待办数（迷你趋势）
@@ -182,8 +238,24 @@ def _columns(name: str):
     return list(SCHEMAS[name]["columns"].keys())
 
 
+def _assert_writable(table: str, method: str):
+    if table in _PROTECTED_TABLES:
+        raise HTTPException(403, "该数据只能通过专用接口维护")
+    if table == "tools" and method != "put":
+        raise HTTPException(403, "工具注册表不支持该操作")
+
+
+def _validate_relations(conn, table: str, clean: dict):
+    if table == "deployment_steps" and clean.get("deployment_id"):
+        if not conn.execute(
+            "SELECT 1 FROM deployments WHERE id=?", (clean["deployment_id"],)
+        ).fetchone():
+            raise HTTPException(400, "所属部署记录不存在")
+
+
 # 通用列表的业务日期字段：有值的排前面并按日期倒序；其余按更新/创建时间倒序。
 _TABLE_DATE = {
+    "todos": "due_date",
     "servers": "expiry_date",
     "tasks": "due_date",
     "deployments": "executed_at",
@@ -217,7 +289,7 @@ def _order_by(table: str) -> str:
 
 def _read_body(table: str, payload: dict, partial=False):
     allowed = _columns(table)
-    clean = {k: v for k, v in payload.items() if k in allowed and k != "id"}
+    clean = {k: v for k, v in payload.items() if k in allowed and k not in _SERVER_COLUMNS}
     enc = SCHEMAS.get(table, {}).get("encrypted", [])
     for key in enc:
         if key not in clean or not clean[key]:
@@ -254,11 +326,14 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
     order = _order_by(table)
     conn = connect()
     try:
+        query_cols = (
+            [c.strip() for c in _FILE_PUBLIC_COLS.split(",")] if table == "files" else _columns(table)
+        )
         where, values = [], []
         for key, val in params.items():
             # `tag` 是 `tags` 的查询别名，必须在列白名单校验前归一化
             col = "tags" if key == "tag" else key
-            if col in _columns(table):
+            if col in query_cols:
                 if col == "tags":
                     where.append("tags LIKE ?")
                     values.append(f"%{val}%")
@@ -267,8 +342,9 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
                     values.append(val)
         clause = " WHERE " + " AND ".join(where) if where else ""
         total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
+        cols = _FILE_PUBLIC_COLS if table == "files" else "*"
         rows = conn.execute(
-            f"SELECT * FROM {table}{clause} ORDER BY {order} LIMIT ? OFFSET ?",
+            f"SELECT {cols} FROM {table}{clause} ORDER BY {order} LIMIT ? OFFSET ?",
             values + [size, (page - 1) * size],
         ).fetchall()
         return {"total": total, "page": page, "items": _decode(table, rows_to_dicts(rows))}
@@ -279,6 +355,7 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
 @router.post("/{table}")
 def create_item(table: str, payload: dict, _=Depends(require_auth)):
     table = _table(table)
+    _assert_writable(table, "post")
     clean = _read_body(table, payload)
     now_str = now()
     if "created_at" in _columns(table) and "created_at" not in clean:
@@ -291,10 +368,13 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
     marks = ", ".join("?" for _ in clean)
     conn = connect()
     try:
+        _validate_relations(conn, table, clean)
         conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", list(clean.values()))
         conn.commit()
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (clean.get("id"),)).fetchone()
         return _decode(table, [dict(row)])[0] if row else clean
+    except sqlite3.IntegrityError as e:
+        raise HTTPException(400, f"数据不满足约束：{e}")
     finally:
         conn.close()
 
@@ -302,6 +382,7 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
 @router.put("/{table}/{item_id}")
 def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)):
     table = _table(table)
+    _assert_writable(table, "put")
     clean = _read_body(table, payload, partial=True)
     if "updated_at" in _columns(table):
         clean["updated_at"] = now()
@@ -310,15 +391,19 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
     sets = ", ".join(f"{k}=?" for k in clean)
     conn = connect()
     try:
-        exists = conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (item_id,)).fetchone()
-        if not exists:
+        _validate_relations(conn, table, clean)
+        cur = conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", list(clean.values()) + [item_id])
+        if cur.rowcount == 0:
             raise HTTPException(404, "记录不存在")
-        conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", list(clean.values()) + [item_id])
-        # 内容字段可能移除了图片：清理不再被引用的内嵌图片，避免文件残留
-        if table in _CONTENT_FIELDS:
-            _cleanup_orphan_images(conn)
+        # 只有内容字段真的被改动时才回收图片，减少无关编辑触发全库扫描
+        pending = []
+        if table in _CONTENT_FIELDS and any(f in clean for f in _CONTENT_FIELDS[table]):
+            pending = _cleanup_orphan_images(conn)
         conn.commit()
+        _remove_files_after_commit(pending)
         return _decode(table, [dict(conn.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone())])[0]
+    except sqlite3.IntegrityError as e:
+        raise HTTPException(400, f"数据不满足约束：{e}")
     finally:
         conn.close()
 
@@ -326,16 +411,19 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
 @router.delete("/{table}/{item_id}")
 def delete_item(table: str, item_id: str, _=Depends(require_auth)):
     table = _table(table)
+    _assert_writable(table, "delete")
     conn = connect()
     try:
-        conn.execute(f"DELETE FROM {table} WHERE id=?", (item_id,))
+        cur = conn.execute(f"DELETE FROM {table} WHERE id=?", (item_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "记录不存在")
         # 按声明式 CASCADE 配置清理关联子表
         for child, fk in CASCADE.get(table, []):
             conn.execute(f"DELETE FROM {child} WHERE {fk}=?", (item_id,))
         # 内容字段可能含图片：清理不再被引用的内嵌图片，避免文件残留
-        if table in _CONTENT_FIELDS:
-            _cleanup_orphan_images(conn)
+        pending = _cleanup_orphan_images(conn) if table in _CONTENT_FIELDS else []
         conn.commit()
+        _remove_files_after_commit(pending)
         return {"ok": True}
     finally:
         conn.close()
@@ -348,15 +436,17 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
     conn = connect()
     try:
         if status == "done":
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE todos SET status=?, completed_at=?, updated_at=? WHERE id=?",
                 (status, now(), now(), item_id),
             )
         else:
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE todos SET status=?, completed_at=NULL, updated_at=? WHERE id=?",
                 (status, now(), item_id),
             )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "记录不存在")
         conn.commit()
         return {"ok": True}
     finally:
@@ -410,22 +500,16 @@ def save_daily_report(payload: dict, _=Depends(require_auth)):
     content = payload.get("content", "")
     if not work_date:
         raise HTTPException(400, "缺少 work_date")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(work_date)):
+        raise HTTPException(400, "work_date 格式应为 YYYY-MM-DD")
     conn = connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM work_reports WHERE work_date=?", (work_date,)
-        ).fetchone()
-        if row:
-            conn.execute(
-                "UPDATE work_reports SET content=?, updated_at=? WHERE work_date=?",
-                (content, now(), work_date),
-            )
-            conn.commit()
-            return dict(conn.execute("SELECT * FROM work_reports WHERE work_date=?", (work_date,)).fetchone())
-        rid = uuid.uuid4().hex
+        t = now()
+        # 单条 upsert 依赖 ux_work_reports_date 唯一索引，避免并发「先查后插」产生重复日报
         conn.execute(
-            "INSERT INTO work_reports (id, work_date, content, created_at, updated_at) VALUES (?,?,?,?,?)",
-            (rid, work_date, content, now(), now()),
+            "INSERT INTO work_reports (id, work_date, content, created_at, updated_at) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(work_date) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at",
+            (uuid.uuid4().hex, work_date, content, t, t),
         )
         conn.commit()
         return dict(conn.execute("SELECT * FROM work_reports WHERE work_date=?", (work_date,)).fetchone())
@@ -438,7 +522,7 @@ def weekly_reports(_=Depends(require_auth)):
     conn = connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM week_reports ORDER BY COALESCE(week_start, created_at, '') DESC, rowid DESC"
+            "SELECT * FROM week_reports ORDER BY COALESCE(NULLIF(week_start,''), created_at, '') DESC, rowid DESC"
         ).fetchall()
         return rows_to_dicts(rows)
     finally:

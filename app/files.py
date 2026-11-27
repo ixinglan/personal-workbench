@@ -2,21 +2,61 @@
 import mimetypes
 import re
 import uuid
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from .auth import require_auth
+from .crud import content_field_references
 from .db import connect, now
-from .settings import MAX_UPLOAD, PREVIEW_MIMES, THUMB_DIR, UPLOAD_DIR, VAULT_DIR, ensure_dirs
+from .settings import MAX_UPLOAD, PREVIEW_MIMES, UPLOAD_DIR, VAULT_DIR, ensure_dirs
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
-# 需要隔离脚本执行的内容类型：预览时强制禁止一切脚本/外链，防 SVG/HTML 注入 XSS
-_ACTIVE_MIMES = {"image/svg+xml", "text/html", "application/xhtml+xml"}
-
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _FILENAME_MAX = 200
+_STORED_NAME_RE = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,10})?$")
+# 列表只投影前端需要的列，绝不下发服务端绝对路径 / 存储名
+_FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
+
+
+def _norm_mime(raw: str | None) -> str:
+    """归一化 Content-Type：去参数、转小写；客户端声明不能影响 CSP 判定。"""
+    return (raw or "").split(";")[0].strip().lower() or "application/octet-stream"
+
+
+def _active_mime(mime: str) -> bool:
+    """可能被浏览器当文档执行的内容类型，预览时必须隔离脚本。"""
+    return (
+        mime in ("image/svg+xml", "text/html", "application/xhtml+xml")
+        or mime.endswith("+xml")
+        or mime.endswith("+html")
+    )
+
+
+def _safe_stored_path(item) -> Path | None:
+    """只允许访问 uploads/vault 根目录下、由服务端生成的存储文件。
+
+    即便 files 表被历史数据或外部导入污染，也无法借此读写/删除任意路径。
+    """
+    raw = (item.get("path") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute():
+        return None
+    try:
+        resolved = p.resolve()
+    except OSError:
+        return None
+    root = (VAULT_DIR if item.get("library_type") == "vault" else UPLOAD_DIR).resolve()
+    if resolved.parent != root or not _STORED_NAME_RE.fullmatch(resolved.name):
+        return None
+    stored = item.get("stored_name")
+    if stored and resolved.name != stored:
+        return None
+    return resolved
 
 
 def _sanitize_filename(name: str | None) -> str:
@@ -41,54 +81,67 @@ async def upload(
     note: str = Form(""),
     _=Depends(require_auth),
 ):
-    data = await file.read()
-    if not data:
+    # 分块读取，超限立即中断，避免超大 body 一次性占满内存
+    buf = bytearray()
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        buf += chunk
+        if len(buf) > MAX_UPLOAD:
+            raise HTTPException(413, "文件超过 50MB")
+    if not buf:
         raise HTTPException(400, "空文件")
-    if len(data) > MAX_UPLOAD:
-        raise HTTPException(413, "文件超过 50MB")
     if library_type not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
-    if group_id:
-        chk = connect()
-        try:
-            grp = chk.execute("SELECT library_type FROM groups WHERE id=?", (group_id,)).fetchone()
-        finally:
-            chk.close()
-        if not grp or grp["library_type"] != library_type:
-            raise HTTPException(400, "分组不属于该资料库")
 
-    ext = mimetypes.guess_extension(file.content_type or "") or ""
+    mime = _norm_mime(file.content_type)
+    ext = mimetypes.guess_extension(mime) or ""
+    if not re.fullmatch(r"(\.[A-Za-z0-9]{1,10})?", ext):
+        ext = ""
     stored = uuid.uuid4().hex + ext
     target_dir = _dir_for(library_type)
     path = target_dir / stored
-    path.write_bytes(data)
-
     fid = uuid.uuid4().hex
     conn = connect()
     try:
-        conn.execute(
-            "INSERT INTO files (id,original_name,stored_name,path,mime,size,group_id,library_type,note,uploaded_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (fid, _sanitize_filename(file.filename), stored, str(path), file.content_type or "application/octet-stream",
-             len(data), group_id, library_type, note, now()),
-        )
-        conn.commit()
+        # 分组归属校验与入库在同一写事务里，消除 TOCTOU
+        conn.execute("BEGIN IMMEDIATE")
+        if group_id:
+            grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (group_id,)).fetchone()
+            if not grp or grp["library_type"] != library_type:
+                raise HTTPException(400, "分组不属于该资料库")
+        path.write_bytes(buf)
+        try:
+            conn.execute(
+                "INSERT INTO files (id,original_name,stored_name,path,mime,size,group_id,library_type,note,uploaded_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (fid, _sanitize_filename(file.filename), stored, str(path), mime,
+                 len(buf), group_id, library_type, note, now()),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            path.unlink(missing_ok=True)  # 入库失败不留孤儿磁盘文件
+            raise
     finally:
         conn.close()
     return {
         "id": fid,
         "name": file.filename,
         "url": f"/api/files/{fid}/preview",
-        "mime": file.content_type,
-        "size": len(data),
+        "mime": mime,
+        "size": len(buf),
     }
 
 
 @router.get("/list/{library_type}")
 def list_files(library_type: str, group_id: str = "", ungrouped: int = 0, _=Depends(require_auth)):
+    if library_type not in ("library", "work_library", "vault"):
+        raise HTTPException(400, "unknown library_type")
     conn = connect()
     try:
-        sql = "SELECT * FROM files WHERE library_type=?"
+        sql = f"SELECT {_FILE_PUBLIC_COLS} FROM files WHERE library_type=?"
         vals = [library_type]
         if ungrouped:
             sql += " AND (group_id IS NULL OR group_id='')"
@@ -112,15 +165,21 @@ def preview(file_id: str, _=Depends(require_auth)):
     if not row:
         raise HTTPException(404, "文件不存在")
     item = dict(row)
-    mime = item["mime"] or ""
-    # 与前端 isImage 口径一致：所有 image/* 都允许预览；其它类型走白名单
-    if mime not in PREVIEW_MIMES and not mime.startswith("image/"):
+    path = _safe_stored_path(item)
+    if not path or not path.is_file():
+        raise HTTPException(404, "文件不存在或存储路径非法")
+    mime = _norm_mime(item.get("mime"))
+    # 只内联渲染明确白名单类型；未知/伪造 MIME 一律拒绝，避免绕过 CSP
+    if mime not in PREVIEW_MIMES:
         raise HTTPException(415, "该类型不支持预览，请下载")
-    headers = {"X-Content-Type-Options": "nosniff"}
-    if mime in _ACTIVE_MIMES:
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"}
+    if _active_mime(mime):
         # SVG/HTML 等可执行内容：禁用脚本、对象、内联事件与一切外部加载，仅作纯静态展示
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; sandbox"
-    return FileResponse(item["path"], media_type=mime or "application/octet-stream", headers=headers)
+        headers["Content-Security-Policy"] = (
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; "
+            "form-action 'none'; base-uri 'none'; sandbox"
+        )
+    return FileResponse(path, media_type=mime, headers=headers)
 
 
 @router.get("/{file_id}/download")
@@ -133,9 +192,13 @@ def download(file_id: str, _=Depends(require_auth)):
     if not row:
         raise HTTPException(404, "文件不存在")
     item = dict(row)
+    path = _safe_stored_path(item)
+    if not path or not path.is_file():
+        raise HTTPException(404, "文件不存在或存储路径非法")
     return FileResponse(
-        item["path"], filename=item["original_name"],
+        path, filename=item["original_name"],
         media_type="application/octet-stream",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -146,16 +209,22 @@ def delete_file(file_id: str, _=Depends(require_auth)):
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, "文件不存在")
-        import os
-        try:
-            os.remove(row["path"])
-        except OSError:
-            pass
+        item = dict(row)
+        # 仍被富文本引用的图片不允许直接删除，避免内容变成永久死链
+        if content_field_references(conn, file_id):
+            raise HTTPException(409, "该文件仍被内容引用，请先在内容里移除后再删除")
+        path = _safe_stored_path(item)
         conn.execute("DELETE FROM files WHERE id=?", (file_id,))
         conn.commit()
-        return {"ok": True}
     finally:
         conn.close()
+    # commit 成功后才删磁盘：事务失败不会留下指向已删文件的记录
+    if path and path.is_file():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return {"ok": True}
 
 
 @router.get("/groups/{library_type}")
@@ -181,6 +250,8 @@ def create_group(payload: dict, _=Depends(require_auth)):
         raise HTTPException(400, "unknown library_type")
     conn = connect()
     try:
+        # 查重 + 取最大序号 + 插入必须串行，避免并发创建同名分组
+        conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT 1 FROM groups WHERE library_type=? AND name=?", (lib, name)).fetchone():
             raise HTTPException(400, "同名分组已存在")
         order = conn.execute(
@@ -205,6 +276,7 @@ def reorder_groups(payload: dict, _=Depends(require_auth)):
         raise HTTPException(400, "参数错误")
     conn = connect()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         known = [r["id"] for r in conn.execute("SELECT id FROM groups WHERE library_type=?", (lib,))]
         if len(ids) != len(known) or set(ids) != set(known):
             raise HTTPException(400, "分组列表不完整")
@@ -285,22 +357,25 @@ def move_files(payload: dict, _=Depends(require_auth)):
     gid = payload.get("group_id") or ""
     if not isinstance(ids, list) or not ids:
         raise HTTPException(400, "请先选择文件")
+    unique_ids = list(dict.fromkeys(ids))
     conn = connect()
     try:
-        marks = ",".join("?" for _ in ids)
-        libs = conn.execute(
-            f"SELECT DISTINCT library_type FROM files WHERE id IN ({marks})", ids
+        conn.execute("BEGIN IMMEDIATE")
+        marks = ",".join("?" for _ in unique_ids)
+        rows = conn.execute(
+            f"SELECT id, library_type FROM files WHERE id IN ({marks})", unique_ids
         ).fetchall()
-        if len(libs) != 1:
-            raise HTTPException(400, "只能批量移动同一资料库的文件")
+        libs = {r["library_type"] for r in rows}
+        if len(rows) != len(unique_ids) or len(libs) != 1:
+            raise HTTPException(400, "只能批量移动同一资料库存在的文件")
         if gid:
             grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (gid,)).fetchone()
-            if not grp or grp["library_type"] != libs[0]["library_type"]:
+            if not grp or grp["library_type"] != rows[0]["library_type"]:
                 raise HTTPException(400, "分组不属于该资料库")
-        conn.execute(
-            f"UPDATE files SET group_id=? WHERE id IN ({marks})", [gid] + list(ids)
+        cur = conn.execute(
+            f"UPDATE files SET group_id=? WHERE id IN ({marks})", [gid] + unique_ids
         )
         conn.commit()
-        return {"ok": True, "moved": len(ids)}
+        return {"ok": True, "moved": cur.rowcount}
     finally:
         conn.close()
