@@ -81,7 +81,7 @@ SCHEMAS = {
     }},
     "groups": {"columns": {
         "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "library_type": "TEXT",
-        "created_at": "TEXT",
+        "created_at": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
     }},
     "settings": {"columns": {"key": "TEXT PRIMARY KEY", "value": "TEXT"}},
     "sessions": {"columns": {
@@ -118,10 +118,14 @@ def init_db():
         for table, spec in SCHEMAS.items():
             cols = ", ".join(f"{k} {v}" for k, v in spec["columns"].items())
             conn.execute(f"CREATE TABLE IF NOT EXISTS {table} ({cols})")
-        # 老库补列：servers.tags 为后加字段，不能靠 CREATE TABLE IF NOT EXISTS 生效
-        existing = {r["name"] for r in conn.execute("PRAGMA table_info(servers)")}
-        if "tags" not in existing:
-            conn.execute("ALTER TABLE servers ADD COLUMN tags TEXT")
+        # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段
+        for table, col, ddl in (
+            ("servers", "tags", "TEXT"),
+            ("groups", "sort_order", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if col not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         for row in SCHEMAS["tools"]["seed"]:
             conn.execute(
                 "INSERT OR IGNORE INTO tools (id,name,display_name,en_label,ord,visible,view_type,scope_enabled,created_at) "

@@ -45,10 +45,16 @@ export const api = {
     if (!res.ok) throw new Error((await res.json()).detail || '上传失败')
     return res.json()
   },
-  listFiles: (lib: string, groupId = '') => request<any[]>(`/files/list/${lib}${groupId ? '?group_id=' + groupId : ''}`),
+  listFiles: (lib: string, groupId = '', ungrouped = false) =>
+    request<any[]>(`/files/list/${lib}${ungrouped ? '?ungrouped=1' : groupId ? '?group_id=' + encodeURIComponent(groupId) : ''}`),
   deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
   listGroups: (lib: string) => request<any[]>(`/files/groups/${lib}`),
   createGroup: (name: string, lib: string) => request<any>('/files/groups', { method: 'POST', body: JSON.stringify({ name, library_type: lib }) }),
+  renameGroup: (id: string, name: string, lib: string) => request<any>(`/files/groups/${id}`, { method: 'PATCH', body: JSON.stringify({ name, library_type: lib }) }),
+  deleteGroup: (id: string) => request<any>(`/files/groups/${id}`, { method: 'DELETE' }),
+  reorderGroups: (lib: string, orderedIds: string[]) => request<any>('/files/groups/order', { method: 'PUT', body: JSON.stringify({ library_type: lib, ordered_ids: orderedIds }) }),
+  moveFile: (id: string, groupId: string) => request<any>(`/files/${id}/group`, { method: 'PATCH', body: JSON.stringify({ group_id: groupId }) }),
+  moveFiles: (ids: string[], groupId: string) => request<any>('/files/move', { method: 'POST', body: JSON.stringify({ file_ids: ids, group_id: groupId }) }),
   /** 下载导出：不打开新标签页，直接以 blob 触发浏览器下载，文件名来自后端 Content-Disposition */
   downloadExport: async (path: string) => {
     const res = await fetch(BASE + path, { credentials: 'same-origin' })

@@ -1,0 +1,309 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import { api } from './api'
+import { Confirm, Field, Modal, Select, toast } from './components'
+
+export type LibraryMode = 'library' | 'work_library' | 'vault'
+
+const PREVIEWABLE = new Set([
+  'application/pdf', 'text/markdown', 'text/plain', 'text/html',
+  'application/xhtml+xml', 'image/svg+xml',
+])
+
+const isImage = (mime = '') => mime.startsWith('image/')
+const isPreviewable = (mime = '') => isImage(mime) || PREVIEWABLE.has(mime)
+const kindLabel = (mime = '') => {
+  if (isImage(mime)) return 'IMG'
+  if (mime.includes('pdf')) return 'PDF'
+  if (mime.includes('markdown')) return 'MD'
+  if (mime.includes('html')) return 'HTML'
+  return 'DOC'
+}
+
+function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void }) {
+  const [text, setText] = useState<string | null>(null)
+  const url = `/api/files/${file.id}/preview`
+
+  useEffect(() => {
+    if (file.mime === 'text/markdown' || file.mime === 'text/plain') {
+      fetch(url, { credentials: 'same-origin' }).then(r => r.text()).then(setText).catch(() => setText(''))
+    }
+  }, [file.id, file.mime, url])
+
+  let body: React.ReactNode
+  if (isImage(file.mime)) {
+    body = <img className="file-preview-img" src={url} alt={file.original_name} />
+  } else if (['application/pdf', 'text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)) {
+    body = <iframe className="file-preview-frame" src={url} title={file.original_name} />
+  } else if (text !== null) {
+    body = <pre className="file-preview-text">{text}</pre>
+  } else {
+    body = <div className="empty">该类型不支持在线预览，请下载后查看</div>
+  }
+
+  return (
+    <Modal title={file.original_name} onClose={onClose} className="file-preview-modal">
+      <div className="file-preview-body">{body}</div>
+      <div className="modal-foot">
+        <button className="btn" onClick={onClose}>关闭</button>
+        <a className="btn btn-primary" href={`/api/files/${file.id}/download`}>下载</a>
+      </div>
+    </Modal>
+  )
+}
+
+/** 资料库 / 工作资料库 / 私档共用：分组管理 + 文件上传 + 预览 + 移动。 */
+export function FileLibraryPanel({
+  mode, layout = 'grid', hint,
+}: {
+  mode: LibraryMode
+  layout?: 'grid' | 'table'
+  hint?: string
+}) {
+  const [files, setFiles] = useState<any[]>([])
+  const [groups, setGroups] = useState<any[]>([])
+  const [group, setGroup] = useState('')
+  const [ungrouped, setUngrouped] = useState(false)
+  const [newGroup, setNewGroup] = useState('')
+  const [rename, setRename] = useState<any>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [confirmGroup, setConfirmGroup] = useState<any>(null)
+  const [confirmFile, setConfirmFile] = useState<any>(null)
+  const [preview, setPreview] = useState<any>(null)
+  const [dragGroup, setDragGroup] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  const [dragFile, setDragFile] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const [moveIds, setMoveIds] = useState<string[] | null>(null)
+  const [moveTarget, setMoveTarget] = useState('__none__')
+
+  const load = useCallback(async () => {
+    const [f, g] = await Promise.all([api.listFiles(mode, group, ungrouped), api.listGroups(mode)])
+    setFiles(f)
+    setGroups(g)
+    setSelected([])
+  }, [mode, group, ungrouped])
+  useEffect(() => { void load() }, [load])
+
+  const uploadFiles = useCallback(async (list: FileList | File[]) => {
+    const target = ungrouped ? '' : group
+    for (const file of Array.from(list)) {
+      try { await api.upload(file, mode, target) } catch (e: any) { toast(`${file.name} 上传失败：${e.message}`) }
+    }
+    toast('上传完成')
+    await load()
+  }, [mode, group, ungrouped, load])
+
+  useEffect(() => {
+    if (mode === 'vault') return
+    const onPaste = (e: ClipboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      const pasted = Array.from(e.clipboardData?.items || [])
+        .filter(i => i.type.startsWith('image/'))
+        .map(i => i.getAsFile())
+        .filter(Boolean) as File[]
+      if (!pasted.length) return
+      e.preventDefault()
+      void uploadFiles(pasted)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [mode, uploadFiles])
+
+  const addGroup = async () => {
+    const name = newGroup.trim()
+    if (!name) return
+    try { await api.createGroup(name, mode); setNewGroup(''); await load(); toast('分组已创建') }
+    catch (e: any) { toast(e.message, 'error') }
+  }
+
+  const saveRename = async () => {
+    if (!rename || !renameValue.trim()) return
+    try {
+      await api.renameGroup(rename.id, renameValue.trim(), mode)
+      setRename(null); await load(); toast('分组已改名')
+    } catch (e: any) { toast(e.message, 'error') }
+  }
+
+  const dropGroup = async (targetId: string) => {
+    if (!dragGroup || dragGroup === targetId) return
+    const ids = groups.map(g => g.id)
+    const from = ids.indexOf(dragGroup)
+    const to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    try { await api.reorderGroups(mode, ids); await load(); toast('分组顺序已更新') }
+    catch (e: any) { toast(e.message, 'error') }
+    finally { setDragGroup(null); setDragOver(null) }
+  }
+
+  const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
+
+  const doMove = async () => {
+    if (!moveIds?.length) return
+    const target = moveTarget === '__none__' ? '' : moveTarget
+    try {
+      if (moveIds.length === 1) await api.moveFile(moveIds[0], target)
+      else await api.moveFiles(moveIds, target)
+      setMoveIds(null); await load(); toast('已更新分组')
+    } catch (e: any) { toast(e.message, 'error') }
+  }
+
+  const openMove = (ids: string[]) => {
+    setMoveIds(ids)
+    setMoveTarget(group && !ungrouped ? group : '__none__')
+  }
+
+  const groupOptions = [
+    { value: '__none__', label: '未分组' },
+    ...groups.map(g => ({ value: g.id, label: g.name })),
+  ]
+
+  const allCount = groups.reduce((n, g) => n + (g.file_count || 0), 0)
+
+  return (
+    <div className="layout">
+      <div className="main-col">
+        <div className="toolbar">
+          <input className="input" placeholder="新分组名" value={newGroup}
+            onChange={e => setNewGroup(e.target.value)} onKeyDown={e => e.key === 'Enter' && void addGroup()} style={{ width: 160 }} />
+          <button className="btn" onClick={() => void addGroup()}>建分组</button>
+          <label className="btn btn-primary" style={{ marginLeft: 'auto' }}>
+            上传文件
+            <input type="file" multiple hidden onChange={e => e.target.files && void uploadFiles(e.target.files)} />
+          </label>
+        </div>
+
+        <div className="tree-layout">
+          <div className="tree-panel">
+            <div className="tree-title">分组目录</div>
+            <button className={`tree-item ${!group && !ungrouped ? 'is-active' : ''}`}
+              onClick={() => { setGroup(''); setUngrouped(false) }}>
+              <span className="tw">▸</span>全部分组<span className="cnt">{allCount}</span>
+            </button>
+            <button className={`tree-item ${ungrouped ? 'is-active' : ''}`}
+              onClick={() => { setGroup(''); setUngrouped(true) }}>
+              <span className="tw">▸</span>未分组
+            </button>
+            {groups.map(g => (
+              <div key={g.id} role="button" tabIndex={0}
+                className={`tree-item file-group-row ${group === g.id && !ungrouped ? 'is-active' : ''} ${dragOver === g.id ? 'is-dragover' : ''}`}
+                draggable
+                onDragStart={() => setDragGroup(g.id)}
+                onDragOver={e => { e.preventDefault(); setDragOver(g.id) }}
+                onDragLeave={() => setDragOver(null)}
+                onDrop={e => { e.preventDefault(); void dropGroup(g.id) }}
+                onDragEnd={() => { setDragGroup(null); setDragOver(null) }}
+                onClick={() => { setGroup(g.id); setUngrouped(false) }}
+                onKeyDown={e => { if (e.key === 'Enter') { setGroup(g.id); setUngrouped(false) } }}>
+                <span className="tw">⠿</span>
+                <span style={{ flex: 1 }}>{g.name}</span>
+                <span className="cnt">{g.file_count || 0}</span>
+                <button type="button" className="icon-btn" title="重命名" aria-label="重命名分组"
+                  onClick={e => { e.stopPropagation(); setRename(g); setRenameValue(g.name) }}>✎</button>
+                <button type="button" className="icon-btn" title="删除分组" aria-label="删除分组"
+                  onClick={e => { e.stopPropagation(); setConfirmGroup(g) }}>✕</button>
+              </div>
+            ))}
+            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组，顶部可新建</div>}
+          </div>
+
+          <div>
+            <div className={`card upload-drop ${dragFile ? 'is-dragging' : ''}`}
+              onDragOver={e => { e.preventDefault(); setDragFile(true) }}
+              onDragLeave={() => setDragFile(false)}
+              onDrop={e => { e.preventDefault(); setDragFile(false); if (e.dataTransfer.files.length) void uploadFiles(e.dataTransfer.files) }}>
+              <div className="paste-hint" style={{ textAlign: 'center' }}>
+                拖拽文件、点击「上传文件」{mode === 'vault' ? '' : '，或直接粘贴截图'} · 当前目标：{ungrouped ? '未分组' : (groups.find(g => g.id === group)?.name || '全部分组（未分组）')}
+              </div>
+            </div>
+
+            {selected.length > 0 && <div className="batch-bar">
+              <span>已选 {selected.length} 项</span>
+              <button className="btn btn-sm btn-primary" onClick={() => openMove(selected)}>批量改组</button>
+              <button className="btn btn-sm" onClick={() => setSelected([])}>取消选择</button>
+            </div>}
+
+            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : layout === 'grid' ? (
+              <div className="scroll-list"><div className="thumb-grid">
+                {files.map(f => (
+                  <div key={f.id} className="thumb">
+                    <input type="checkbox" className="file-check" aria-label={`选择 ${f.original_name}`}
+                      checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
+                    <div className="file-thumb-click" onClick={() => isPreviewable(f.mime) && setPreview(f)}>
+                      {isImage(f.mime)
+                        ? <img src={`/api/files/${f.id}/preview`} alt={f.original_name} />
+                        : <div className="thumb-file">{kindLabel(f.mime)}</div>}
+                    </div>
+                    <div className="thumb-meta">
+                      <div title={f.original_name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.original_name}</div>
+                      <div className="thumb-actions">
+                        {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
+                        <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
+                        <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
+                        <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删</button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div></div>
+            ) : (
+              <div className="table-scroll scroll-list"><table className="table">
+                <thead><tr><th>#</th><th>名称</th><th>类型</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+                <tbody>{files.map((f, i) => (
+                  <tr key={f.id}>
+                    <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
+                    <td>
+                      <input type="checkbox" className="file-check-inline" aria-label={`选择 ${f.original_name}`}
+                        checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
+                      {f.original_name}
+                    </td>
+                    <td className="mono">{f.mime}</td>
+                    <td className="mono">{(f.size / 1024).toFixed(0)} KB</td>
+                    <td className="mono">{f.uploaded_at?.slice(0, 10)}</td>
+                    <td><div className="actions">
+                      {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
+                      <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
+                      <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
+                      <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
+                    </div></td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="side"><div className="paste-hint">{hint || '分组可拖动排序；文件支持预览、改组与批量移动。'}</div></div>
+
+      {rename && <Modal title="重命名分组" onClose={() => setRename(null)}>
+        <Field label="分组名"><input className="input" value={renameValue} onChange={e => setRenameValue(e.target.value)} /></Field>
+        <div className="modal-foot">
+          <button className="btn" onClick={() => setRename(null)}>取消</button>
+          <button className="btn btn-primary" onClick={() => void saveRename()}>保存</button>
+        </div>
+      </Modal>}
+
+      {confirmGroup && <Confirm text={`删除分组「${confirmGroup.name}」？组内文件会移到未分组，不会删除。`}
+        onCancel={() => setConfirmGroup(null)}
+        onConfirm={async () => {
+          try { await api.deleteGroup(confirmGroup.id); setConfirmGroup(null); await load(); toast('分组已删除') }
+          catch (e: any) { toast(e.message, 'error') }
+        }} />}
+
+      {confirmFile && <Confirm text={`删除文件「${confirmFile.original_name}」？`}
+        onCancel={() => setConfirmFile(null)}
+        onConfirm={async () => { await api.deleteFile(confirmFile.id); setConfirmFile(null); await load(); toast('已删除') }} />}
+
+      {moveIds && <Modal title={moveIds.length === 1 ? '修改分组' : `批量移动 ${moveIds.length} 项`} onClose={() => setMoveIds(null)}>
+        <Field label="目标分组"><Select value={moveTarget} options={groupOptions} onChange={setMoveTarget} /></Field>
+        <div className="modal-foot">
+          <button className="btn" onClick={() => setMoveIds(null)}>取消</button>
+          <button className="btn btn-primary" onClick={() => void doMove()}>确定</button>
+        </div>
+      </Modal>}
+
+      {preview && <FilePreviewModal file={preview} onClose={() => setPreview(null)} />}
+    </div>
+  )
+}

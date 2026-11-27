@@ -803,6 +803,32 @@ h1, h2, h3 { margin: 0; }
 .tree-item.is-active .tw { color: var(--color-accent-ink); }
 .tree-item .cnt { margin-left: auto; font-family: var(--font-data); opacity: .6; font-size: 11px; }
 
+/* ---- 资料库 / 私档：分组管理与文件预览 ---- */
+.upload-drop { border-style: dashed !important; border-color: var(--color-border-strong) !important; margin-bottom: 12px; }
+.upload-drop.is-dragging { border-style: solid !important; border-color: var(--color-accent) !important; background: var(--color-accent-soft); }
+.file-group-row { cursor: grab; }
+.file-group-row:active { cursor: grabbing; }
+.file-group-row.is-dragover { outline: 1px dashed var(--color-accent); outline-offset: -1px; }
+.file-group-row .icon-btn { width: 20px; height: 20px; min-width: 20px; min-height: 20px; border: 0; }
+.file-group-row .icon-btn svg { width: 12px; height: 12px; }
+.file-check { position: absolute; top: 6px; left: 6px; z-index: 2; }
+.file-check-inline { margin-right: 8px; }
+.file-thumb-click { cursor: zoom-in; }
+.thumb-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.batch-bar {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 10px;
+  background: var(--color-accent-soft); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+.file-preview-modal { width: min(900px, 94vw); }
+.file-preview-body {
+  min-height: 240px; max-height: 66vh; overflow: auto; padding: 12px;
+  background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.file-preview-img { display: block; max-width: 100%; margin: auto; }
+.file-preview-frame { width: 100%; height: 58vh; border: 0; }
+.file-preview-text { white-space: pre-wrap; word-break: break-word; font-family: var(--font-data); font-size: var(--fs--1); line-height: 1.6; }
+
 /* ---- 脑图只读预览 ---- */
 .mm-preview { width: 100%; height: 62vh; border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); overflow: auto; background: var(--color-bg); padding: 16px; }
 .mm-preview-modal { width: min(760px, 100%) !important; }
