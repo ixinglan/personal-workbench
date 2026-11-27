@@ -243,7 +243,7 @@ function WeeklyReports() {
             <button className="btn btn-primary" onClick={newReport}>＋ 写周报</button>
           </div>
           {reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「写周报」开始</div> : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {reports.map(r => (
                 <div key={r.id} className="card" style={{ padding: 12 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

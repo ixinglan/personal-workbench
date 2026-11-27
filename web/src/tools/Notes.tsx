@@ -58,7 +58,7 @@ function Excerpts() {
           <button className={`chip ${scope === 'work' ? 'active' : ''}`} onClick={() => setScope(s => s === 'work' ? 'all' : 'work')}>工作</button>
           <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 摘录</button>
         </div>
-        {filtered.length === 0 ? <div className="empty">尚无摘录 · 复制粘贴的内容可在这里暂存为草稿</div> : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {filtered.length === 0 ? <div className="empty">尚无摘录 · 复制粘贴的内容可在这里暂存为草稿</div> : <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {filtered.map(it => {
             const isArranged = it.done_flag === '1'
             return (
@@ -171,7 +171,7 @@ function FileLibrary({ mode }: { mode: 'library' | 'work_library' }) {
               style={{ borderStyle: drag ? 'solid' : 'dashed', borderColor: drag ? 'var(--cinnabar)' : 'var(--line)', marginBottom: 12 }}>
               <div className="paste-hint" style={{ textAlign: 'center' }}>拖拽文件、点击「上传文件」，或直接粘贴截图（⌘/Ctrl + V）· 支持 PDF / 图片 / MD / HTML 预览</div>
             </div>
-            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : <div className="thumb-grid">
+            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : <div className="scroll-list"><div className="thumb-grid">
               {files.map(f => <div key={f.id} className="thumb">
                 {isImage(f.mime) ? <img src={`/api/files/${f.id}/preview`} /> : <div className="thumb-file">{f.mime?.includes('pdf') ? 'PDF' : f.mime?.includes('markdown') ? 'MD' : 'DOC'}</div>}
                 <div className="thumb-meta">
@@ -184,7 +184,7 @@ function FileLibrary({ mode }: { mode: 'library' | 'work_library' }) {
                   </div>
                 </div>
               </div>)}
-            </div>}
+            </div></div>}
           </div>
         </div>
       </div>

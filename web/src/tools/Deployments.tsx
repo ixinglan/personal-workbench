@@ -79,7 +79,7 @@ export function Deployments() {
             <input className="input" placeholder="搜索部署记录" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
             <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 新建记录</button>
           </div>
-          {filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <table className="table">
+          {filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list"><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>{filtered.map((it, i) => <tr key={it.id}>
               <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
@@ -92,7 +92,7 @@ export function Deployments() {
                 <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
               </div></td>
             </tr>)}</tbody>
-          </table>}
+          </table></div>}
         </> : <>
           <div className="toolbar">
             <button className="btn" onClick={() => setSelected(null)}>← 返回列表</button>
@@ -113,7 +113,7 @@ export function Deployments() {
             <strong>部署步骤</strong>
             <button className="btn btn-sm btn-primary" style={{ marginLeft: 'auto' }} onClick={() => setStepEdit({ ...EMPTY_STEP, seq: steps.length + 1 })}>＋ 添加步骤</button>
           </div>
-          {steps.length === 0 ? <div className="empty">还没有步骤 · 添加后可逐步记录命令与结果</div> : <div className="steps">
+          {steps.length === 0 ? <div className="empty">还没有步骤 · 添加后可逐步记录命令与结果</div> : <div className="steps scroll-list">
             {steps.map(s => <div key={s.id} className="step">
               <div className="step-num">{s.seq}</div>
               <div className="card" style={{ padding: 12 }}>

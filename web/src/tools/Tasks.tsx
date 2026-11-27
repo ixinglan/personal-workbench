@@ -64,7 +64,7 @@ export function Tasks() {
         <div className="chips" style={{ marginBottom: 12 }}>
           {STATUSES.map(s => <span key={s} className={`chip ${filterStatus === s ? 'active' : ''}`} onClick={() => setFilterStatus(f => f === s ? '' : s)}>{s} {byStatus(s).length}</span>)}
         </div>
-        {filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
+        {filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
           {filtered.map(it => {
             const p = progressOf(it)
             const isDone = it.status === '已完成'

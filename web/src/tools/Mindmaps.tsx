@@ -570,7 +570,7 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" onClick={newMap}>＋ 新建脑图</button>
         </div>
-        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 Markdown</div> : <div className="thumb-grid">
+        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 Markdown</div> : <div className="thumb-grid scroll-list">
           {filtered.map(m => <div key={m.id} className="card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>

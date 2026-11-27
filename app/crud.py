@@ -181,6 +181,33 @@ def _columns(name: str):
     return list(SCHEMAS[name]["columns"].keys())
 
 
+# 通用列表的业务日期字段：有值的排前面并按日期倒序；其余按更新/创建时间倒序。
+_TABLE_DATE = {
+    "servers": "expiry_date",
+    "tasks": "due_date",
+    "deployments": "executed_at",
+}
+
+
+def _order_by(table: str) -> str:
+    if table == "tools":
+        return "ord ASC"
+    if table == "deployment_steps":
+        return "seq ASC"
+    cols = _columns(table)
+    parts = []
+    date_col = _TABLE_DATE.get(table)
+    if date_col and date_col in cols:
+        parts.append(f"({date_col} IS NULL OR {date_col}='') ASC")
+        parts.append(f"{date_col} DESC")
+    if "updated_at" in cols:
+        parts.append("COALESCE(updated_at, '') DESC")
+    if "created_at" in cols:
+        parts.append("COALESCE(created_at, '') DESC")
+    parts.append("rowid DESC")
+    return ", ".join(parts)
+
+
 def _read_body(table: str, payload: dict, partial=False):
     allowed = _columns(table)
     clean = {k: v for k, v in payload.items() if k in allowed and k != "id"}
@@ -217,7 +244,7 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
         size = min(max(1, int(params.pop("size", "200"))), 500)
     except (TypeError, ValueError):
         raise HTTPException(400, "page/size 必须为正整数")
-    order = "ord" if table == "tools" else ("seq" if table == "deployment_steps" else "rowid")
+    order = _order_by(table)
     conn = connect()
     try:
         where, values = [], []

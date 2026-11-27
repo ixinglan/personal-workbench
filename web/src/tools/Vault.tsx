@@ -67,7 +67,7 @@ export function Vault() {
               style={{ borderStyle: drag ? 'solid' : 'dashed', borderColor: drag ? 'var(--cinnabar)' : 'var(--line)', marginBottom: 12 }}>
               <div className="paste-hint" style={{ textAlign: 'center' }}>拖拽文件或点击「上传」入库 · 上传到当前选中的分组</div>
             </div>
-            {files.length === 0 ? <div className="empty">该分组为空</div> : <table className="table">
+            {files.length === 0 ? <div className="empty">该分组为空</div> : <div className="table-scroll scroll-list"><table className="table">
               <thead><tr><th>#</th><th>名称</th><th>类型</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
               <tbody>{files.map((f, i) => <tr key={f.id}>
                 <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
@@ -81,7 +81,7 @@ export function Vault() {
                   <button className="btn btn-sm btn-danger" onClick={() => setConfirm(f)}>删除</button>
                 </div></td>
               </tr>)}</tbody>
-            </table>}
+            </table></div>}
           </div>
         </div>
       </div>

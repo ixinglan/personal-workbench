@@ -55,7 +55,7 @@ export function Ideas() {
           <input className="input" placeholder="搜索灵感" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className={`chip ${showDone ? 'active' : ''}`} onClick={() => setShowDone(v => !v)}>显示已完成</button>
         </div>
-        {filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {filtered.map(it => <div key={it.id} className="card" style={{ padding: 12 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
               <div style={{ flex: 1, minWidth: 0 }} className={it.done_flag === '1' ? 'is-done' : ''}>

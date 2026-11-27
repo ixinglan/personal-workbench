@@ -78,7 +78,7 @@ export function Servers() {
           </div>
         )}
         {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新增」开始登记</div> : (
-          <div className="table-scroll">
+          <div className="table-scroll scroll-list">
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
               <tbody>{shown.map((it, idx) => {

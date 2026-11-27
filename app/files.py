@@ -85,7 +85,7 @@ def list_files(library_type: str, group_id: str = "", _=Depends(require_auth)):
         if group_id:
             sql += " AND group_id=?"
             vals.append(group_id)
-        sql += " ORDER BY rowid DESC"
+        sql += " ORDER BY uploaded_at DESC, rowid DESC"
         rows = conn.execute(sql, vals).fetchall()
         return [dict(r) for r in rows]
     finally:
