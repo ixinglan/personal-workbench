@@ -15,8 +15,10 @@ export function Ideas() {
   const [q, setQ] = useState('')
   const [showDone, setShowDone] = useState(false)
   const [activeTag, setActiveTag] = useState('')
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「还没有灵感」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('ideas', { size: 500 }).then(r => setItems(r.items))
+  const load = () => api.list('ideas', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [])
 
@@ -85,7 +87,7 @@ export function Ideas() {
             ))}
           </div>
         )}
-        {filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
+        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
           <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {filtered.map(it => <div key={it.id} className="card" style={{ padding: 12 }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>

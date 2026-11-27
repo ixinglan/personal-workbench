@@ -25,8 +25,10 @@ export function Tasks() {
   const [confirm, setConfirm] = useState<any>(null)
   const [filterStatus, setFilterStatus] = useState('')
   const [q, setQ] = useState('')
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「该视图暂无任务」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('tasks', { size: 500 }).then(r => setItems(r.items))
+  const load = () => api.list('tasks', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   /** 进度 100 ↔ 已完成 双向联动；changed 指明是改进度还是改状态，避免互相覆盖。 */
@@ -87,7 +89,7 @@ export function Tasks() {
             className={`chip ${filterStatus === s ? 'active' : ''}`} aria-pressed={filterStatus === s}
             onClick={() => setFilterStatus(f => f === s ? '' : s)}>{s} {byStatus(s).length}</button>)}
         </div>
-        {filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
+        {!loaded ? null : filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
           {filtered.map(it => {
             const p = progressOf(it)
             const isDone = it.status === '已完成'

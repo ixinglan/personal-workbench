@@ -33,8 +33,10 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const [confirm, setConfirm] = useState<any>(null)
   const [q, setQ] = useState('')
   const [scope, setScope] = useState('all')
+  // 首次数据返回前不渲染空状态，避免切子标签时闪一下「尚无摘录」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('notes', { size: 500 }).then(r => setItems(r.items))
+  const load = () => api.list('notes', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   const save = async () => {
@@ -73,7 +75,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           <button className={`chip ${scope === 'work' ? 'active' : ''}`} onClick={() => setScope(s => s === 'work' ? 'all' : 'work')}>工作</button>
           <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
         </div>
-        {filtered.length === 0
+        {!loaded ? null : filtered.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
           : <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {filtered.map(it => (

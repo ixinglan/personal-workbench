@@ -37,11 +37,13 @@ function DailyReports() {
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDel, setConfirmDel] = useState<any>(null)
   const [busy, setBusy] = useState(false)
+  // 首次数据返回前不渲染「还没有记录」，避免切页瞬间闪一下空状态
+  const [loaded, setLoaded] = useState(false)
 
   // 当前选中月份
   const [ym, setYm] = useState(() => todayStr().slice(0, 7))
 
-  const load = () => api.dailyReports().then(setReports)
+  const load = () => api.dailyReports().then(setReports).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   const reportByDate = useMemo(() => {
@@ -136,13 +138,13 @@ function DailyReports() {
                 {cur && <button className="btn btn-sm btn-danger" onClick={() => setConfirmDel(cur)}>删除</button>}
               </div>
             </div>
-            {cur ? <div className="report-day-body"><RichText value={cur.content || '（无内容）'} /></div>
+            {!loaded ? null : cur ? <div className="report-day-body"><RichText value={cur.content || '（无内容）'} /></div>
               : <div className="paste-hint" style={{ marginTop: 14 }}>这一天还没有记录，点「填写」开始。</div>}
           </div>
 
           <div className="card">
             <div className="metric-label" style={{ marginBottom: 8 }}>近一周记录</div>
-            {recent.every(r => !r.report) ? <div className="paste-hint">近一周暂无记录</div> : (
+            {!loaded ? null : recent.every(r => !r.report) ? <div className="paste-hint">近一周暂无记录</div> : (
               <div>
                 {recent.map(r => (
                   <div key={r.date} className="report-row" onClick={() => { setSelected(r.date); setYm(r.date.slice(0, 7)) }} style={{ cursor: 'pointer' }}>
@@ -207,8 +209,9 @@ function WeeklyReports() {
   const [start, setStart] = useState('')
   const [confirmDel, setConfirmDel] = useState<any>(null)
   const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.weeklyReports().then(setReports)
+  const load = () => api.weeklyReports().then(setReports).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   const newReport = () => {
@@ -253,7 +256,7 @@ function WeeklyReports() {
             <span className="paste-hint" style={{ flex: 1 }}>按周记录，列表按时间倒序。</span>
             <button className="btn btn-primary" aria-label="新建周报" title="新建周报" onClick={newReport}>＋ 新建</button>
           </div>
-          {reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「新建」开始</div> : (
+          {!loaded ? null : reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「新建」开始</div> : (
             <div className="scroll-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {reports.map(r => (
                 <div key={r.id} className="card" style={{ padding: 12 }}>

@@ -29,8 +29,10 @@ export function Servers() {
   const [edit, setEdit] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无服务器记录」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('servers', { size: 500 }).then(r => setItems(r.items))
+  const load = () => api.list('servers', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   const save = async () => {
@@ -77,7 +79,7 @@ export function Servers() {
             ))}
           </div>
         )}
-        {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
+        {!loaded ? null : shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
           <div className="table-scroll scroll-list">
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>

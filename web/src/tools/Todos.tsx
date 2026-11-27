@@ -24,8 +24,10 @@ export function Todos() {
   const [tab, setTab] = useState<'open' | 'recent' | 'history'>('open')
   const [q, setQ] = useState('')
   const [detail, setDetail] = useState<any>(null)
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「没有待处理事项」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.todosView(scope).then(setView)
+  const load = () => api.todosView(scope).then(setView).finally(() => setLoaded(true))
   useEffect(() => { load() }, [scope])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [scope])
 
@@ -55,6 +57,7 @@ export function Todos() {
   ] as const, [open.length, recent.length, history.length])
 
   const renderList = () => {
+    if (!loaded) return null
     if (tab === 'open') {
       if (open.length === 0) return <div className="paste-hint">没有待处理事项</div>
       return <div className="scroll-list">{open.map(it => {

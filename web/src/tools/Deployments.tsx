@@ -52,8 +52,10 @@ export function Deployments() {
   const [confirm, setConfirm] = useState<any>(null)
   const [q, setQ] = useState('')
   const [activeTag, setActiveTag] = useState('')
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无部署记录」
+  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('deployments', { size: 500 }).then(r => setItems(r.items))
+  const load = () => api.list('deployments', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
   const loadSteps = (id: string) => api.list('deployment_steps', { deployment_id: id, size: 500 }).then(r => setSteps(r.items.sort((a: any, b: any) => a.seq - b.seq)))
   useEffect(() => { if (selected) loadSteps(selected.id) }, [selected])
@@ -118,7 +120,7 @@ export function Deployments() {
               ))}
             </div>
           )}
-          {filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list"><table className="table">
+          {!loaded ? null : filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list"><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>标签</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>{filtered.map((it, i) => <tr key={it.id}>
               <td className="rownum">{String(i + 1).padStart(2, '0')}</td>

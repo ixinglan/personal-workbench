@@ -10,16 +10,20 @@ interface Layer { id: number; close: () => void; el: HTMLElement | null }
 const layers: Layer[] = []
 let layerSeq = 0
 const emitLayerChange = () => window.dispatchEvent(new Event('wb-layer-change'))
+/** 有浮层时锁住页面滚动：滚轮落在遮罩上不再带着背后的页面走 */
+const syncScrollLock = () => document.body.classList.toggle('wb-layer-open', layers.length > 0)
 
 function pushLayer(close: () => void, el: HTMLElement | null) {
   const layer: Layer = { id: ++layerSeq, close, el }
   layers.push(layer)
+  syncScrollLock()
   emitLayerChange()
   return layer.id
 }
 function popLayer(id: number) {
   const i = layers.findIndex(l => l.id === id)
   if (i >= 0) layers.splice(i, 1)
+  syncScrollLock()
   emitLayerChange()
 }
 function isTopLayer(id: number) { return layers.length > 0 && layers[layers.length - 1].id === id }
@@ -47,18 +51,129 @@ export function useLayer(onClose: () => void, ref: React.RefObject<HTMLElement |
     const sync = () => setTop(isTopLayer(lid))
     sync()
     window.addEventListener('wb-layer-change', sync)
-    return () => { popLayer(lid); window.removeEventListener('wb-layer-change', sync) }
+    // 卸载清理阶段 ref 已被 React 清空：出场残影需要的东西全部在挂载时记下
+    const root = ref.current?.closest<HTMLElement>('.modal-mask, .rich-lightbox') ?? null
+    const ticket = armGhost(ref, root, 360, true)
+    return () => {
+      popLayer(lid); window.removeEventListener('wb-layer-change', sync)
+      ticket?.stop()
+      ghostOnExit(ticket)
+    }
   }, [])
   return { id, isTop: top }
 }
 
+/* ------------------------------------------------------------------
+   出场残影：关闭弹窗 / 下拉 / 灯箱时的淡出。
+   React 卸载是同步的，各页都是 `{open && <Modal/>}` 条件渲染，父组件
+   无法为动画延后关闭。这里在卸载清理阶段把浮层根节点克隆成一份
+   不可交互的残影挂在 body 下，播完出场动画即移除——只负责「看见关闭」，
+   不改任何状态、事件与关闭时序。
+
+   注意：清理阶段节点已脱离文档，ref 为空、尺寸为 0、滚动位置为 0、
+   动画已取消，什么都验证不了。所有判断与取样必须在挂载时完成。
+   ------------------------------------------------------------------ */
+interface GhostTicket {
+  key: object; gen: symbol; src: HTMLElement
+  /** 遮罩类浮层确实铺满视口（祖先带 transform 时 fixed 会相对祖先定位，克隆位置会变） */
+  coverOk: boolean
+  /** 入场动画播完的时刻：没播完就关闭，残影会跳到完整态，不留 */
+  readyAt: number
+  /** 挂载期间监听到的内部滚动位置；卸载后原节点读不到 */
+  scrolls: Map<Element, [number, number]>
+  stop: () => void
+}
+const ghostGen = new WeakMap<object, symbol>()
+
+function coversViewport(el: HTMLElement) {
+  const r = el.getBoundingClientRect()
+  return Math.abs(r.left) <= 1 && Math.abs(r.top) <= 1
+    && Math.abs(r.width - window.innerWidth) <= 1 && Math.abs(r.height - window.innerHeight) <= 1
+}
+function trackScroll(el: HTMLElement) {
+  const scrolls = new Map<Element, [number, number]>()
+  const onScroll = (e: Event) => {
+    const t = e.target as Element
+    scrolls.set(t, [t.scrollTop, t.scrollLeft])
+  }
+  el.addEventListener('scroll', onScroll, true)
+  return { scrolls, stop: () => el.removeEventListener('scroll', onScroll, true) }
+}
+
+/** 挂载时登记一代。StrictMode 开发态会「挂载→清理→再挂载」连跑，
+ *  模拟卸载的那次清理会被下一代顶掉，只有真卸载才留残影。 */
+function armGhost(key: object, src: HTMLElement | null, enterMs: number, isCover: boolean): GhostTicket | null {
+  if (!src) return null
+  const gen = Symbol()
+  ghostGen.set(key, gen)
+  const tracked = trackScroll(src)
+  return {
+    key, gen, src, ...tracked,
+    coverOk: !isCover || coversViewport(src),
+    readyAt: performance.now() + enterMs,
+  }
+}
+function ghostOnExit(t: GhostTicket | null) {
+  if (!t) return
+  queueMicrotask(() => { if (ghostGen.get(t.key) === t.gen) spawnGhost(t) })
+}
+
+function spawnGhost({ src, coverOk, readyAt, scrolls }: GhostTicket) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!coverOk || performance.now() < readyAt) return
+  // 克隆 iframe / 媒体会触发重新加载或变成空白，这类浮层不留残影
+  if (src.querySelector('iframe, video, audio, canvas')) return
+
+  const ghost = src.cloneNode(true) as HTMLElement
+  const from = [src, ...src.querySelectorAll('*')] as HTMLElement[]
+  const to = [ghost, ...ghost.querySelectorAll('*')] as HTMLElement[]
+  from.forEach((el, i) => {
+    const c = to[i]
+    // id 留在残影里会和真节点重复
+    if (c.id) c.removeAttribute('id')
+    if (el instanceof HTMLInputElement) {
+      if (el.type !== 'file') (c as HTMLInputElement).value = el.value
+      if (el.type === 'checkbox' || el.type === 'radio') (c as HTMLInputElement).checked = el.checked
+    } else if (el instanceof HTMLTextAreaElement) {
+      (c as HTMLTextAreaElement).value = el.value
+    }
+  })
+  ghost.classList.add('wb-ghost', 'is-leaving')
+  ghost.setAttribute('aria-hidden', 'true')
+  ;(ghost as HTMLElement & { inert?: boolean }).inert = true
+  // 下拉残影压在新打开的下拉之下：170ms 内关了又开时，新菜单不被旧残影盖住
+  if (ghost.classList.contains('popover-menu')) ghost.style.zIndex = '64'
+  document.body.appendChild(ghost)
+  // 滚动位置不是属性，cloneNode 带不过来；按挂载期间记录的位置在插入后同步
+  scrolls.forEach(([top, left], el) => {
+    const i = from.indexOf(el as HTMLElement)
+    if (i >= 0) { to[i].scrollTop = top; to[i].scrollLeft = left }
+  })
+
+  let done = false
+  const finish = () => { if (done) return; done = true; ghost.remove() }
+  ghost.addEventListener('animationend', finish)
+  window.setTimeout(finish, 600)
+}
+
+let toastStack: HTMLElement | null = null
+
+/** 全局提示：多条纵向堆叠（不再叠在同一位置），到点先淡出再移除 */
 export function toast(msg: string, kind: 'ok' | 'error' = 'ok') {
+  if (!toastStack || !toastStack.isConnected) {
+    toastStack = document.createElement('div')
+    toastStack.className = 'toast-stack'
+    document.body.appendChild(toastStack)
+  }
+  const stack = toastStack
   const el = document.createElement('div')
   el.className = 'toast' + (kind === 'error' ? ' is-error' : '')
   el.setAttribute('role', kind === 'error' ? 'alert' : 'status')
   el.textContent = msg
-  document.body.appendChild(el)
-  setTimeout(() => el.remove(), 2400)
+  stack.appendChild(el)
+  const exit = () => { if (!stack.firstElementChild) stack.remove() }
+  window.setTimeout(() => el.classList.add('is-leaving'), 2150)
+  window.setTimeout(() => { el.remove(); exit() }, 2400)
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'
@@ -155,6 +270,8 @@ export function Popover({
   useEffect(() => {
     const closer = () => closeRef.current()
     popoverClosers.push(closer)
+    // 卸载清理阶段 ref 已被清空，出场残影要克隆的菜单节点先记下
+    const ticket = armGhost(anchorRef, menuRef.current, 200, false)
     const onDoc = (e: MouseEvent) => {
       const path = e.composedPath()
       if (!path.includes(anchorRef.current as Node) && !path.includes(menuRef.current as Node)) closer()
@@ -167,6 +284,8 @@ export function Popover({
       if (i >= 0) popoverClosers.splice(i, 1)
       document.removeEventListener('mousedown', onDoc, true)
       document.removeEventListener('keydown', onKey, true)
+      ticket?.stop()
+      ghostOnExit(ticket)
     }
   }, [anchorRef])
 
@@ -378,13 +497,34 @@ export function Confirm({
 }
 
 export function Subtabs({ items, value, onChange }: { items: { key: string; label: string }[]; value: string; onChange: (k: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // 滑动指示条的位置：选中项一变就在绘制前更新，旧位置 → 新位置由 CSS 过渡
+  const [caret, setCaret] = useState<{ x: number } | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const place = () => {
+      const a = el.querySelector<HTMLElement>('.subtab.active')
+      if (!a) { setCaret(null); return }
+      // offsetLeft / offsetWidth 是布局值，不受容器入场位移动画影响
+      const x = a.offsetLeft + a.offsetWidth / 2 - 1
+      setCaret(prev => prev && prev.x === x ? prev : { x })
+    }
+    place()
+    const ro = new ResizeObserver(place)
+    ro.observe(el)
+    document.fonts?.ready.then(place).catch(() => {})
+    return () => ro.disconnect()
+  }, [value, items])
+
   return (
-    <div className="subtabs" role="tablist">
+    <div ref={ref} className={`subtabs${caret ? ' has-caret' : ''}`} role="tablist">
       {items.map(it => (
         <button key={it.key} role="tab" aria-selected={value === it.key}
           aria-controls={`panel-${it.key}`} className={`subtab ${value === it.key ? 'active' : ''}`}
           onClick={() => onChange(it.key)}>{it.label}</button>
       ))}
+      {caret && <i className="subtab-caret" aria-hidden="true" style={{ transform: `translateX(${caret.x}px)` }} />}
     </div>
   )
 }
@@ -425,7 +565,8 @@ export function Select({
   useEffect(() => {
     if (!open) return
     const t = window.setTimeout(() => {
-      const menu = document.querySelector<HTMLElement>('.popover-menu.sel-menu')
+      // 关了又开时，正在淡出的残影可能排在真菜单前面，要排除
+      const menu = document.querySelector<HTMLElement>('.popover-menu.sel-menu:not(.wb-ghost)')
       const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('.sel-item') || [])
       ;(items.find(b => b.dataset.value === value) || items[0])?.focus()
     }, 0)

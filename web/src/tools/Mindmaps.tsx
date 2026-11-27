@@ -314,6 +314,8 @@ export function Mindmaps() {
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null)
   const [focused, setFocused] = useState(false)   // v4 专注窗口（放大但非全屏）
   const [showHelp, setShowHelp] = useState(false) // v4 快捷键帮助
+  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「还没有脑图」
+  const [loaded, setLoaded] = useState(false)
 
   const mountRef = useRef<HTMLDivElement>(null)
   const mindRef = useRef<MindElixir | null>(null)
@@ -328,7 +330,7 @@ export function Mindmaps() {
   currentRef.current = current
   titleRef.current = titleEdit
 
-  const load = () => api.list('mindmaps', { size: 500 }).then(r => setMaps(r.items))
+  const load = () => api.list('mindmaps', { size: 500 }).then(r => setMaps(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
   // 从脑图详情返回列表时刷新，使 updated_at 与标题保持最新
   useEffect(() => { if (!current) load() }, [current])
@@ -642,7 +644,7 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建脑图" title="新建脑图" onClick={newMap}>＋ 新建</button>
         </div>
-        {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list">
+        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list">
           {filtered.map(m => <div key={m.id} className="card mm-card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>

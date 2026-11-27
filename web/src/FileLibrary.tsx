@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Confirm, Field, Modal, Select, toast } from './components'
 
@@ -130,18 +130,28 @@ export function FileLibraryPanel({
   const [moveIds, setMoveIds] = useState<string[] | null>(null)
   const [moveTarget, setMoveTarget] = useState('__none__')
   const [totalCount, setTotalCount] = useState(0)
+  // 哪个资料库的首屏数据已返回：返回前不渲染空状态，避免切页瞬间闪一下「该分组暂无文件」。
+  // 子标签切换复用同一实例，所以按资料库类型记，而不是记一个布尔值
+  const [loadedFor, setLoadedFor] = useState('')
+  const reqRef = useRef(0)
 
   const load = useCallback(async () => {
     // 第三个请求取全库文件总数（含未分组），「全部分组」计数才与列表一致
-    const [f, g, all] = await Promise.all([
-      api.listFiles(mode, group, ungrouped),
-      api.listGroups(mode),
-      api.listFiles(mode),
-    ])
-    setFiles(f)
-    setGroups(g)
-    setTotalCount(all.length)
-    setSelected([])
+    const req = ++reqRef.current
+    try {
+      const [f, g, all] = await Promise.all([
+        api.listFiles(mode, group, ungrouped),
+        api.listGroups(mode),
+        api.listFiles(mode),
+      ])
+      setFiles(f)
+      setGroups(g)
+      setTotalCount(all.length)
+      setSelected([])
+    } finally {
+      // 期间又切换了分组 / 资料库时，这次结果已过期，不作数
+      if (req === reqRef.current) setLoadedFor(mode)
+    }
   }, [mode, group, ungrouped])
   useEffect(() => { void load() }, [load])
 
@@ -289,7 +299,7 @@ export function FileLibraryPanel({
               <button className="btn btn-sm" onClick={() => setSelected([])}>取消选择</button>
             </div>}
 
-            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
+            {loadedFor !== mode ? null : files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
               <div className="scroll-list"><div className="thumb-grid">
                 {files.map(f => (
                   <div key={f.id} className="thumb">

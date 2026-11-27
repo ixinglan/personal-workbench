@@ -50,7 +50,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     <div className="login-wrap">
       <div className="brand-mark" aria-hidden="true">▮▮</div>
       <h1>个人工作台</h1>
-      <div className="field-error" role="alert">! 无法连接本地服务（{connError}）。请确认服务已启动</div>
+      <div className="field-error" role="alert">无法连接本地服务（{connError}）。请确认服务已启动</div>
       <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
     </div>
   )
@@ -60,9 +60,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const needsSetup = !!status.needs_setup
   const tooShort = needsSetup && password.length > 0 && password.length < 6
   const emptyPwd = !needsSetup && touched && password.length === 0
+  // 感叹号前缀由 .field-error::before 统一提供，文案里不再手写
   const fieldText = error
-    || (tooShort ? `! 口令至少 6 位，当前 ${password.length} 位` : '')
-    || (emptyPwd ? '! 请输入口令' : '')
+    || (tooShort ? `口令至少 6 位，当前 ${password.length} 位` : '')
+    || (emptyPwd ? '请输入口令' : '')
   const blocked = busy || !password || tooShort
 
   const submit = async () => {
@@ -76,7 +77,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       await reload()
     } catch (e: any) {
       const detail = fetchFail(e)
-      setError(detail === '连接失败，请检查服务是否运行' ? `! ${detail}` : '! 口令不正确，请重试，已输入内容保留')
+      setError(detail === '连接失败，请检查服务是否运行' ? detail : '口令不正确，请重试，已输入内容保留')
       setFails(n => n + 1)
       // 字段级错误不用 toast；不清空输入、保持焦点
       requestAnimationFrame(() => inputRef.current?.focus())
@@ -94,8 +95,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
         onBlur={() => setTouched(true)}
         onKeyDown={e => e.key === 'Enter' && submit()} />
       <div id="auth-error" className="field-error" role="alert" hidden={!fieldText}>{fieldText}</div>
-      {tooShort && <div className="field-error" role="alert">! 口令至少 6 位，当前 {password.length} 位</div>}
-      {fails >= 3 && <div className="field-error" role="alert">! 连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
+      {fails >= 3 && <div className="field-error" role="alert">连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
       {error && <div className="login-actions">
         <button className="btn btn-sm" type="button" onClick={submit}>重试</button>
         <button className="btn btn-sm" type="button" onClick={() => { setPassword(''); setError(''); inputRef.current?.focus() }}>清除输入</button>
@@ -140,10 +140,15 @@ function Shell() {
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
+  const prevActive = useRef(active)
   useEffect(() => {
     localStorage.setItem('wb.active', active)
     // 离开脑图页时自动退出专注窗口，避免 fixed 浮层残留在其它工具页上
     window.dispatchEvent(new Event('wb-mm-exit-focus'))
+    // 切页回到顶部：否则会停在上一页的滚动位置，新页面的标题被顶出视口。
+    // 首次挂载不算切页，保留刷新后的浏览器滚动恢复；用即时跳转，新内容直接从顶部铺开
+    if (prevActive.current !== active) window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    prevActive.current = active
   }, [active])
 
   const visible = tools.filter(t => t.visible).sort((a, b) => a.ord - b.ord)
