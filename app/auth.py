@@ -1,6 +1,7 @@
 """口令鉴权：首次设置口令、登录、会话 cookie（会话落 SQLite，重启不失效）。"""
 import hashlib
 import hmac
+import os
 import secrets
 import threading
 import time
@@ -131,6 +132,32 @@ def _session_valid(token: str | None) -> bool:
         conn.close()
 
 
+def _host_of(raw: str) -> str:
+    """从 `http://host:port` 或 `host:port` 取出主机名（忽略端口、小写化）。"""
+    try:
+        text = raw.strip()
+        parsed = urlsplit(text if "://" in text else "//" + text)
+        return (parsed.hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _request_hosts(request: Request) -> set[str]:
+    names = set()
+    for header in ("host", "x-forwarded-host"):
+        for part in (request.headers.get(header) or "").split(","):
+            host = _host_of(part)
+            if host:
+                names.add(host)
+    return names
+
+
+# 反向代理未透传 X-Forwarded-Host 时，可用逗号分隔的主机名显式放行
+_TRUSTED_ORIGINS = {
+    _host_of(h) for h in os.environ.get("WORKBENCH_TRUSTED_ORIGINS", "").split(",") if h.strip()
+}
+
+
 def require_auth(request: Request):
     if not _session_valid(request.cookies.get(SESSION_COOKIE)):
         raise HTTPException(401, "未登录")
@@ -138,12 +165,21 @@ def require_auth(request: Request):
     # 写请求再校验来源，作为 CSRF 的第二道防线。
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
-        hosts = set()
-        for h in (request.headers.get("host"), request.headers.get("x-forwarded-host")):
-            if h:
-                hosts.update(x.strip() for x in h.split(","))
-        if origin and hosts and urlsplit(origin).netloc not in hosts:
-            raise HTTPException(403, "跨站请求被拒绝")
+        if origin and origin.lower() != "null":
+            allowed = _request_hosts(request)
+            origin_host = _host_of(origin)
+            loopback = {"localhost", "127.0.0.1", "::1"}
+            # 本地开发常见：Vite(5173) → 后端(8000) 端口不同，且 localhost/127.0.0.1 会被混用。
+            # 只比较主机名（同站即放行端口差异），跨站域名依然拒绝。
+            same_site = bool(origin_host) and (
+                origin_host in allowed
+                or origin_host in _TRUSTED_ORIGINS
+                or (origin_host in loopback and bool(allowed & loopback))
+            )
+            if not same_site:
+                raise HTTPException(403, "跨站请求被拒绝")
+        elif origin == "null":
+            raise HTTPException(403, "无法验证请求来源")
         if request.headers.get("sec-fetch-site") == "cross-site":
             raise HTTPException(403, "跨站请求被拒绝")
     return True

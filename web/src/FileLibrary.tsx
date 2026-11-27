@@ -61,6 +61,39 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
   )
 }
 
+/** 卡片 / 列表视图切换：带图标的分段控件，偏好按资料库类型分别记忆。 */
+function ViewSwitch({ value, onChange }: {
+  value: 'grid' | 'table'
+  onChange: (v: 'grid' | 'table') => void
+}) {
+  const opts: { key: 'grid' | 'table'; label: string; icon: React.ReactNode }[] = [
+    {
+      key: 'grid', label: '卡片',
+      icon: <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
+        <rect x="1" y="1" width="6" height="6" rx="1" /><rect x="9" y="1" width="6" height="6" rx="1" />
+        <rect x="1" y="9" width="6" height="6" rx="1" /><rect x="9" y="9" width="6" height="6" rx="1" />
+      </svg>,
+    },
+    {
+      key: 'table', label: '列表',
+      icon: <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor">
+        <rect x="1" y="2.5" width="14" height="2" rx="1" /><rect x="1" y="7" width="14" height="2" rx="1" />
+        <rect x="1" y="11.5" width="14" height="2" rx="1" />
+      </svg>,
+    },
+  ]
+  return (
+    <div className="view-switch" role="group" aria-label="文件展示方式">
+      {opts.map(o => (
+        <button type="button" key={o.key} className={value === o.key ? 'is-active' : ''}
+          aria-pressed={value === o.key} title={`${o.label}视图`} onClick={() => onChange(o.key)}>
+          {o.icon}{o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** 资料库 / 工作资料库 / 私档共用：分组管理 + 文件上传 + 预览 + 移动。 */
 export function FileLibraryPanel({
   mode, layout = 'grid', hint,
@@ -69,6 +102,17 @@ export function FileLibraryPanel({
   layout?: 'grid' | 'table'
   hint?: string
 }) {
+  const [view, setView] = useState<'grid' | 'table'>(layout)
+  useEffect(() => {
+    // 资料库 / 工作资料库 / 私档各自记住上次选择，切换子标签不会串味
+    const saved = localStorage.getItem(`wb.fileView.${mode}`)
+    setView(saved === 'grid' || saved === 'table' ? saved : layout)
+  }, [mode, layout])
+  const switchView = (v: 'grid' | 'table') => {
+    setView(v)
+    localStorage.setItem(`wb.fileView.${mode}`, v)
+  }
+
   const [files, setFiles] = useState<any[]>([])
   const [groups, setGroups] = useState<any[]>([])
   const [group, setGroup] = useState('')
@@ -192,6 +236,7 @@ export function FileLibraryPanel({
             上传文件
             <input type="file" multiple hidden onChange={e => e.target.files && void uploadFiles(e.target.files)} />
           </label>
+          <ViewSwitch value={view} onChange={switchView} />
         </div>
 
         <div className="tree-layout">
@@ -244,7 +289,7 @@ export function FileLibraryPanel({
               <button className="btn btn-sm" onClick={() => setSelected([])}>取消选择</button>
             </div>}
 
-            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : layout === 'grid' ? (
+            {files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
               <div className="scroll-list"><div className="thumb-grid">
                 {files.map(f => (
                   <div key={f.id} className="thumb">
@@ -269,8 +314,8 @@ export function FileLibraryPanel({
                 ))}
               </div></div>
             ) : (
-              <div className="table-scroll scroll-list"><table className="table">
-                <thead><tr><th>#</th><th>名称</th><th>类型</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+              <div className="table-scroll scroll-list"><table className="table files-table">
+                <thead><tr><th>#</th><th>名称</th><th>类型</th><th>分组</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
                 <tbody>{files.map((f, i) => (
                   <tr key={f.id}>
                     <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
@@ -280,6 +325,7 @@ export function FileLibraryPanel({
                       {f.original_name}
                     </td>
                     <td className="mono">{f.mime}</td>
+                    <td>{f.group_id ? (groups.find(g => g.id === f.group_id)?.name || '—') : '未分组'}</td>
                     <td className="mono">{(f.size / 1024).toFixed(0)} KB</td>
                     <td className="mono">{f.uploaded_at?.slice(0, 10)}</td>
                     <td><div className="actions">
