@@ -71,7 +71,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           <input className="input" placeholder="搜索摘录" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className={`chip ${scope === 'personal' ? 'active' : ''}`} onClick={() => setScope(s => s === 'personal' ? 'all' : 'personal')}>个人</button>
           <button className={`chip ${scope === 'work' ? 'active' : ''}`} onClick={() => setScope(s => s === 'work' ? 'all' : 'work')}>工作</button>
-          <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 摘录</button>
+          <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
         </div>
         {filtered.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>

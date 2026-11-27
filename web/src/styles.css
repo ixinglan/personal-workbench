@@ -368,6 +368,28 @@ h1, h2, h3 { margin: 0; }
 }
 @keyframes wb-scan { from { left: 0; } to { left: 100%; } }
 
+/* ---------- 主题切换：图标 morph + 从触发点扩散的一层新主题色 ---------- */
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.theme-toggle-ico { position: relative; flex: none; width: 14px; height: 14px; }
+.theme-toggle-ico svg {
+  position: absolute; inset: 0; width: 14px; height: 14px;
+  transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-micro) var(--ease-out);
+}
+.theme-toggle .ico-sun { transform: rotate(0) scale(1); opacity: 1; }
+.theme-toggle .ico-moon { transform: rotate(-90deg) scale(.4); opacity: 0; }
+:root[data-theme="dark"] .theme-toggle .ico-sun { transform: rotate(90deg) scale(.4); opacity: 0; }
+:root[data-theme="dark"] .theme-toggle .ico-moon { transform: rotate(0) scale(1); opacity: 1; }
+/* 独立全屏层：不拦截事件、不参与快照、动画结束即卸载；背景取切换后的 --color-bg */
+.theme-reveal {
+  position: fixed; inset: 0; z-index: var(--z-toast);
+  pointer-events: none; background: var(--color-bg);
+  animation: wb-theme-reveal var(--dur-scene) var(--ease-out) both;
+}
+@keyframes wb-theme-reveal {
+  from { clip-path: circle(0 at var(--reveal-x) var(--reveal-y)); opacity: .5; }
+  to { clip-path: circle(var(--reveal-r) at var(--reveal-x) var(--reveal-y)); opacity: 0; }
+}
+
 .input, .select, .textarea {
   background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm); padding: 10px 12px; outline: none; width: 100%; min-height: 40px;
@@ -520,6 +542,14 @@ h1, h2, h3 { margin: 0; }
   font-size: var(--fs-folio); color: transparent;
   -webkit-text-stroke: 1px var(--color-border-strong); margin-bottom: 8px;
 }
+/* 确认弹窗：危险语义标记，不改变原有弹窗结构与间距 */
+.confirm-text { display: flex; align-items: flex-start; gap: 10px; margin-bottom: var(--space-3); }
+.confirm-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 22px; height: 22px; border-radius: var(--radius-pill);
+  background: var(--color-danger-soft); color: var(--color-danger);
+  font: 600 13px/1 var(--font-data);
+}
 
 /* ---------- modal / palette / toast / login ---------- */
 .modal-mask {
@@ -637,6 +667,9 @@ h1, h2, h3 { margin: 0; }
 @media (max-width: 640px), (pointer: coarse) {
   .btn-sm, .actions > *, .tab, .subtab, .chip[role="button"], .drawer-head,
   .modal-foot .btn { min-width: 44px; min-height: 44px; }
+  /* 小图标按钮与视图切换补足命中区；日历格保守增高，避免 7 列面板在窄屏溢出 */
+  .icon-btn, .file-group-row .icon-btn, .view-switch button { min-width: 44px; min-height: 44px; }
+  .datefield-day { min-height: 40px; }
 }
 @media (max-width: 600px) {
   .app { padding: 0 16px var(--space-6); }
@@ -816,7 +849,7 @@ h1, h2, h3 { margin: 0; }
 .due-badge::before { content: "⚠ "; }
 
 /* ---- 待办行 ---- */
-.todo-row { padding: 10px 0; border-bottom: 1px solid var(--color-line, var(--color-border)); border-left: 3px solid transparent; padding-left: 10px; transition: background-color var(--dur-micro); }
+.todo-row { padding: 10px 0; border-bottom: 1px solid var(--color-border); border-left: 3px solid transparent; padding-left: 10px; transition: background-color var(--dur-micro); }
 .todo-row:last-child { border-bottom: 0; }
 .todo-row-main { display: flex; gap: 10px; align-items: center; }
 .todo-title { flex: 1; min-width: 0; }

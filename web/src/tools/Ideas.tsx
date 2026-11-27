@@ -69,7 +69,7 @@ export function Ideas() {
         <div className="toolbar">
           <input className="input" placeholder="搜索灵感 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className={`chip ${showDone ? 'active' : ''}`} onClick={() => setShowDone(v => !v)}>显示已成文</button>
-          <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 新增</button>
+          <button className="btn btn-primary" aria-label="新建灵感" title="新建灵感" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
         </div>
         {tags.length > 0 && (
           <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">

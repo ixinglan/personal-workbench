@@ -112,7 +112,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 function Shell() {
   const [tools, setTools] = useState<Tool[]>([])
   const [active, setActive] = useState<string>(() => localStorage.getItem('wb.active') || '01')
-  const [theme, setTheme] = useState<string>(() => localStorage.getItem('wb.theme') || 'light')
+  // 首屏主题由 index.html 的内联脚本决定（合并了手动选择 / 系统偏好），此处只读结果，避免两套逻辑漂移
+  const [theme, setTheme] = useState<string>(() => document.documentElement.getAttribute('data-theme') || 'light')
+  const [reveal, setReveal] = useState<{ x: number; y: number; r: number; key: number } | null>(null)
+  const revealSeq = useRef(0)
   const [palette, setPalette] = useState(false)
   const [manage, setManage] = useState(false)
   const [editTool, setEditTool] = useState<Tool | null>(null)
@@ -121,7 +124,22 @@ function Shell() {
 
   const load = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items)).catch(e => toast(e.message, 'error'))
   useEffect(() => { load() }, [])
-  useEffect(() => { document.documentElement.setAttribute('data-theme', theme); localStorage.setItem('wb.theme', theme) }, [theme])
+  // 绘制前完成属性设置：光晕层取的是切换后的 --color-bg，同时避免主题切换出现中间帧
+  useLayoutEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (meta) meta.content = theme === 'dark' ? '#0F1210' : '#E7E9E0'
+  }, [theme])
+  // 只有用户从未手动选择过主题时才跟随系统实时变化；持久化放在点击处理里，避免首屏把系统偏好写死
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent) => {
+      try { if (localStorage.getItem('wb.theme')) return } catch { /* 无存储权限时继续跟随系统 */ }
+      setTheme(e.matches ? 'dark' : 'light')
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
   useEffect(() => {
     localStorage.setItem('wb.active', active)
     // 离开脑图页时自动退出专注窗口，避免 fixed 浮层残留在其它工具页上
@@ -217,6 +235,19 @@ function Shell() {
     return () => window.removeEventListener('keydown', handler, true)
   }, [tools, active])
 
+  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const next = theme === 'light' ? 'dark' : 'light'
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+    setTheme(next)
+    try { localStorage.setItem('wb.theme', next) } catch { /* 无存储权限时仅本次会话生效 */ }
+    // 纯视觉增强：reduced-motion 用户直接切换，不生成光晕层
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setReveal({ x, y, r, key: ++revealSeq.current })
+    }
+  }
+
   const saveTool = async () => {
     if (!editTool) return
     try {
@@ -247,7 +278,19 @@ function Shell() {
         <span className="brand-ver">LIVING PROOF</span>
         <div className="brand-actions">
           <button className="btn btn-sm" onClick={() => setPalette(true)}>⌘K 捕获</button>
-          <button className="btn btn-sm" onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}>
+          <button className="btn btn-sm theme-toggle" onClick={toggleTheme}
+            aria-label="暗色模式" aria-pressed={theme === 'dark'} title="切换亮色 / 暗色主题">
+            <span className="theme-toggle-ico" aria-hidden="true">
+              <svg className="ico-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                strokeWidth={1.4} strokeLinecap="round" focusable="false">
+                <circle cx="8" cy="8" r="3.1" />
+                <path d="M8 1.2v1.5M8 13.3v1.5M1.2 8h1.5M13.3 8h1.5M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1" />
+              </svg>
+              <svg className="ico-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                strokeWidth={1.4} strokeLinejoin="round" focusable="false">
+                <path d="M13.1 10.4A5.7 5.7 0 0 1 5.6 2.9a5.8 5.8 0 1 0 7.5 7.5Z" />
+              </svg>
+            </span>
             {theme === 'light' ? '暗色' : '亮色'}
           </button>
           <button className="btn btn-sm" onClick={() => setManage(true)}>管理</button>
@@ -301,6 +344,9 @@ function Shell() {
         <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" onClick={saveTool}>保存</button></div>
       </Modal>}
       {confirmLogout && <Confirm text="确认退出登录？" confirmText="确认退出" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
+      {reveal && <div key={reveal.key} className="theme-reveal" aria-hidden="true"
+        style={{ '--reveal-x': `${reveal.x}px`, '--reveal-y': `${reveal.y}px`, '--reveal-r': `${reveal.r}px` } as React.CSSProperties}
+        onAnimationEnd={() => setReveal(null)} />}
     </div>
   )
 }

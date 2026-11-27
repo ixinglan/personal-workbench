@@ -366,7 +366,7 @@ export function Confirm({
   }
   return (
     <Modal title="确认操作" onClose={onCancel}>
-      <div style={{ marginBottom: 16 }}>{text}</div>
+      <div className="confirm-text"><span className="confirm-mark" aria-hidden="true">!</span><span>{text}</span></div>
       <div className="modal-foot">
         <button className="btn" onClick={onCancel}>取消</button>
         <button className="btn btn-danger" disabled={busy} onClick={() => void run()}>
@@ -592,7 +592,7 @@ export function CopyBtn({ text, label = '' }: { text: string; label?: string }) 
     try {
       await navigator.clipboard.writeText(text || '')
       setOk(true); setTimeout(() => setOk(false), 1200)
-    } catch { /* 剪贴板不可用时静默 */ }
+    } catch { toast('复制失败，请检查浏览器剪贴板权限', 'error') }
   }
   const title = label ? (ok ? `已复制${label}` : `复制${label}`) : (ok ? '已复制' : '复制')
   return <button type="button" className={`icon-btn copybtn ${ok ? 'is-ok' : ''}`} onClick={doCopy}

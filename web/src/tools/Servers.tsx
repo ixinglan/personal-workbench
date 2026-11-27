@@ -61,7 +61,7 @@ export function Servers() {
       <div className="main-col">
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-          <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 新增</button>
+          <button className="btn btn-primary" aria-label="新建服务器记录" title="新建服务器记录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
         </div>
         {tags.length > 0 && (
           <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
@@ -77,7 +77,7 @@ export function Servers() {
             ))}
           </div>
         )}
-        {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新增」开始登记</div> : (
+        {shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
           <div className="table-scroll scroll-list">
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>

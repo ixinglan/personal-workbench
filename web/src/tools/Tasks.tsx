@@ -80,7 +80,7 @@ export function Tasks() {
         <div className="toolbar">
           <input className="input" placeholder="搜索任务" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <Select value={filterStatus} options={[{ value: '', label: '全部状态' }, ...STATUS_OPTS]} onChange={setFilterStatus} placeholder="全部状态" allowClear />
-          <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY, scope })}>＋ 新增</button>
+          <button className="btn btn-primary" aria-label="新建任务" title="新建任务" onClick={() => setEdit({ ...EMPTY, scope })}>＋ 新建</button>
         </div>
         <div className="chips" style={{ marginBottom: 12 }}>
           {STATUSES.map(s => <button type="button" key={s}

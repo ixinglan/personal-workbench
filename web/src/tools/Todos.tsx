@@ -101,7 +101,7 @@ export function Todos() {
         <Subtabs items={[{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]} value={scope} onChange={setScope} />
         <div className="toolbar">
           <input className="input" placeholder="搜索待办" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-          <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY, scope })}>＋ 新增</button>
+          <button className="btn btn-primary" aria-label="新建待办" title="新建待办" onClick={() => setEdit({ ...EMPTY, scope })}>＋ 新建</button>
         </div>
 
         <div className="seg-tabs" style={{ marginBottom: 12 }}>

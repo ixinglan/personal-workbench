@@ -102,7 +102,7 @@ export function Deployments() {
         {!selected ? <>
           <div className="toolbar">
             <input className="input" placeholder="搜索部署记录 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-            <button className="btn btn-primary" onClick={() => setEdit({ ...EMPTY })}>＋ 新建记录</button>
+            <button className="btn btn-primary" aria-label="新建部署记录" title="新建部署记录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
           </div>
           {tags.length > 0 && (
             <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">

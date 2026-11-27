@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#E7E9E0" />
+    <script>
+      /* 首屏主题：React 挂载前定好 data-theme，避免暗色用户刷新时「先亮后暗」闪烁。
+         未手动选择过则跟随系统；localStorage 在隐私模式下抛错时也要能读系统偏好。 */
+      (function () {
+        var saved = null
+        try { saved = localStorage.getItem('wb.theme') } catch (e) {}
+        var dark = saved ? saved === 'dark'
+          : !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.setAttribute('content', dark ? '#0F1210' : '#E7E9E0')
+      })()
+    </script>
     <meta name="description" content="个人工具工作台 · 活字校样 / Living Proof：把服务器登记、待办、灵感、随记、任务、部署记录与思维导图收拢进一份每天重排的个人刊物。" />
     <title>个人工作台 · Living Proof</title>
   </head>

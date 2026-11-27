@@ -640,7 +640,7 @@ export function Mindmaps() {
       {!current ? <>
         <div className="toolbar">
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-          <button className="btn btn-primary" onClick={newMap}>＋ 新建脑图</button>
+          <button className="btn btn-primary" aria-label="新建脑图" title="新建脑图" onClick={newMap}>＋ 新建</button>
         </div>
         {filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list">
           {filtered.map(m => <div key={m.id} className="card mm-card">
