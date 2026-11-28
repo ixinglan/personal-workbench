@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, useSaving } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', step_kind: '文档', command: '', expected: '', actual: '', note: '' }
@@ -50,12 +50,20 @@ export function Deployments() {
   const [edit, setEdit] = useState<any>(null)
   const [stepEdit, setStepEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
-  const [q, setQ] = useState('')
-  const [activeTag, setActiveTag] = useState('')
+  const [q, setQ] = usePersistedState('wb.ui.v1.deployments.q', '', persistedValue.text())
+  const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.deployments.activeTag', '', persistedValue.text(100))
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无部署记录」
   const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('deployments', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
+  const load = () => api.list('deployments', { size: 500 }).then(r => {
+    setItems(r.items)
+    setActiveTag(t => {
+      if (!t) return t
+      const all = new Set<string>()
+      r.items.forEach((it: any) => parseTags(it.tags).forEach(x => all.add(x)))
+      return all.has(t) ? t : ''
+    })
+  }).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
   const loadSteps = (id: string) => api.list('deployment_steps', { deployment_id: id, size: 500 }).then(r => setSteps(r.items.sort((a: any, b: any) => a.seq - b.seq)))
   useEffect(() => { if (selected) loadSteps(selected.id) }, [selected])

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving, usePersistedState, persistedValue } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
@@ -13,13 +13,22 @@ export function Ideas() {
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [detail, setDetail] = useState<any>(null)
-  const [q, setQ] = useState('')
-  const [showDone, setShowDone] = useState(false)
-  const [activeTag, setActiveTag] = useState('')
+  const [q, setQ] = usePersistedState('wb.ui.v1.ideas.q', '', persistedValue.text())
+  const [showDone, setShowDone] = usePersistedState('wb.ui.v1.ideas.showDone', false, persistedValue.bool)
+  const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.ideas.activeTag', '', persistedValue.text(100))
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「还没有灵感」
   const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('ideas', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
+  const load = () => api.list('ideas', { size: 500 }).then(r => {
+    setItems(r.items)
+    // 恢复的标签可能已被删除或改名：数据回来后校验一次，失效则回到「全部」
+    setActiveTag(t => {
+      if (!t) return t
+      const all = new Set<string>()
+      r.items.forEach((it: any) => parseTags(it.tags).forEach(x => all.add(x)))
+      return all.has(t) ? t : ''
+    })
+  }).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
   useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [])
 

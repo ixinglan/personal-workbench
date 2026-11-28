@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, useSaving, usePersistedState, persistedValue } from '../components'
 
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
@@ -18,13 +18,13 @@ function ProgressInput({ value, onCommit }: { value: any; onCommit: (v: string) 
 }
 
 export function Tasks() {
-  const [scope, setScope] = useState('personal')
+  const [scope, setScope] = usePersistedState('wb.ui.v1.tasks.scope', 'personal', persistedValue.oneOf('personal', 'work'))
   const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<any>(null)
   const [detail, setDetail] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
-  const [filterStatus, setFilterStatus] = useState('')
-  const [q, setQ] = useState('')
+  const [filterStatus, setFilterStatus] = usePersistedState('wb.ui.v1.tasks.filterStatus', '', persistedValue.oneOf('', ...STATUSES))
+  const [q, setQ] = usePersistedState('wb.ui.v1.tasks.q', '', persistedValue.text())
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「该视图暂无任务」
   const [loaded, setLoaded] = useState(false)
 

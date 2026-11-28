@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
 
@@ -62,6 +62,67 @@ export function useSaving() {
     finally { lock.current = false; setSaving(false) }
   }
   return { saving, run }
+}
+
+/* ------------------------------------------------------------------
+   UI 选择态持久化：刷新整页后恢复子标签 / 分段 / 筛选 / 搜索等用户选择。
+   - 惰性初值：首帧就是恢复值，避免先按默认值发一次请求再切换的竞态；
+   - 只在「存过」或「用户改过」时写入，避免把运行时默认值（如今天）固化；
+   - 存储不可用 / 脏 JSON / 非法值一律静默回退默认值，页面照常可用。
+   key 在组件生命周期内需保持稳定；按维度隔离时给组件加 React key 重建实例。
+   ------------------------------------------------------------------ */
+/** localStorage 在隐私模式 / 无存储权限下会抛错，统一收口，避免首屏白屏。 */
+export const safeStorage = {
+  get(key: string): string | null {
+    try { return localStorage.getItem(key) } catch { return null }
+  },
+  set(key: string, value: string) {
+    try { localStorage.setItem(key, value) } catch { /* 仅本次会话生效 */ }
+  },
+}
+
+export const persistedValue = {
+  oneOf: (...allowed: unknown[]) => (v: unknown) => allowed.includes(v),
+  bool: (v: unknown) => typeof v === 'boolean',
+  text: (max = 2000) => (v: unknown) => typeof v === 'string' && v.length <= max,
+}
+
+export function usePersistedState<T>(
+  key: string,
+  initial: T,
+  validate: (v: unknown) => boolean = () => true,
+): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const bootRef = useRef<{ value: T; saved: boolean } | null>(null)
+  if (bootRef.current === null) {
+    let value = initial
+    let saved = false
+    const raw = safeStorage.get(key)
+    if (raw !== null) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (validate(parsed)) { value = parsed as T; saved = true }
+      } catch { /* 脏 JSON：静默用默认值 */ }
+    }
+    bootRef.current = { value, saved }
+  }
+  const boot = bootRef.current
+  const [value, setValue] = useState<T>(boot.value)
+  const dirty = useRef(false)
+  const validateRef = useRef(validate)
+  validateRef.current = validate
+
+  useEffect(() => {
+    if (!boot.saved && !dirty.current) return
+    // 写入前同样校验，保证「存进去的必定能读回来」，不残留非法值
+    if (!validateRef.current(value)) return
+    safeStorage.set(key, JSON.stringify(value))
+  }, [key, value, boot])
+
+  const set = useCallback<React.Dispatch<React.SetStateAction<T>>>(action => {
+    dirty.current = true
+    setValue(action)
+  }, [])
+  return [value, set]
 }
 
 /** 供结构非 Modal 的浮层（如 CapturePalette）注册到同一个栈 */

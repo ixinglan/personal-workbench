@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
@@ -16,13 +16,13 @@ function isDueSoon(due: string): boolean {
 }
 
 export function Todos() {
-  const [scope, setScope] = useState('personal')
+  const [scope, setScope] = usePersistedState('wb.ui.v1.todos.scope', 'personal', persistedValue.oneOf('personal', 'work'))
   const [view, setView] = useState<any>({ open: [], recent: [], history: [] })
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [confirmComplete, setConfirmComplete] = useState<any>(null)
-  const [tab, setTab] = useState<'open' | 'recent' | 'history'>('open')
-  const [q, setQ] = useState('')
+  const [tab, setTab] = usePersistedState<'open' | 'recent' | 'history'>('wb.ui.v1.todos.tab', 'open', persistedValue.oneOf('open', 'recent', 'history'))
+  const [q, setQ] = usePersistedState('wb.ui.v1.todos.q', '', persistedValue.text())
   const [detail, setDetail] = useState<any>(null)
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「没有待处理事项」
   const [loaded, setLoaded] = useState(false)

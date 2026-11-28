@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, contentSummary, DetailModal, MoreMenu, toast, Subtabs } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, contentSummary, DetailModal, MoreMenu, toast, Subtabs, usePersistedState, persistedValue } from '../components'
 
 const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -21,7 +21,7 @@ function mondayOf(dateStr: string): string {
 }
 
 export function Reports() {
-  const [tab, setTab] = useState<'daily' | 'weekly'>('daily')
+  const [tab, setTab] = usePersistedState<'daily' | 'weekly'>('wb.ui.v1.reports.tab', 'daily', persistedValue.oneOf('daily', 'weekly'))
   return (
     <>
       <Subtabs items={[{ key: 'daily', label: '日报' }, { key: 'weekly', label: '周报' }]} value={tab} onChange={v => setTab(v as any)} />

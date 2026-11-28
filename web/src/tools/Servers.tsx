@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea, useSaving } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -24,15 +24,23 @@ function EyeIcon({ revealed }: { revealed: boolean }) {
 
 export function Servers() {
   const [items, setItems] = useState<Item[]>([])
-  const [q, setQ] = useState('')
-  const [activeTag, setActiveTag] = useState('')
+  const [q, setQ] = usePersistedState('wb.ui.v1.servers.q', '', persistedValue.text())
+  const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.servers.activeTag', '', persistedValue.text(100))
   const [edit, setEdit] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无服务器记录」
   const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('servers', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
+  const load = () => api.list('servers', { size: 500 }).then(r => {
+    setItems(r.items)
+    setActiveTag(t => {
+      if (!t) return t
+      const all = new Set<string>()
+      r.items.forEach((it: Item) => parseTags(it.tags).forEach(x => all.add(x)))
+      return all.has(t) ? t : ''
+    })
+  }).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
   const { saving, run } = useSaving()

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
-import { Confirm, Field, Modal, Select, toast, useSaving } from './components'
+import { Confirm, Field, Modal, Select, toast, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
@@ -105,18 +105,19 @@ export function FileLibraryPanel({
   const [view, setView] = useState<'grid' | 'table'>(layout)
   useEffect(() => {
     // 资料库 / 工作资料库 / 私档各自记住上次选择，切换子标签不会串味
-    const saved = localStorage.getItem(`wb.fileView.${mode}`)
+    const saved = safeStorage.get(`wb.fileView.${mode}`)
     setView(saved === 'grid' || saved === 'table' ? saved : layout)
   }, [mode, layout])
   const switchView = (v: 'grid' | 'table') => {
     setView(v)
-    localStorage.setItem(`wb.fileView.${mode}`, v)
+    safeStorage.set(`wb.fileView.${mode}`, v)
   }
 
   const [files, setFiles] = useState<any[]>([])
   const [groups, setGroups] = useState<any[]>([])
-  const [group, setGroup] = useState('')
-  const [ungrouped, setUngrouped] = useState(false)
+  // 按资料库类型隔离：调用方用 mode 作为 React key 重建实例，保证这里的 key 稳定
+  const [group, setGroup] = usePersistedState(`wb.ui.v1.file.${mode}.group`, '', persistedValue.text(100))
+  const [ungrouped, setUngrouped] = usePersistedState(`wb.ui.v1.file.${mode}.ungrouped`, false, persistedValue.bool)
   const [newGroup, setNewGroup] = useState('')
   const [rename, setRename] = useState<any>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -148,11 +149,13 @@ export function FileLibraryPanel({
       setGroups(g)
       setTotalCount(all.length)
       setSelected([])
+      // 恢复的分组可能已被删除；选中「未分组」时分组也应为空
+      if (group && (ungrouped || !g.some((x: any) => x.id === group))) setGroup('')
     } finally {
       // 期间又切换了分组 / 资料库时，这次结果已过期，不作数
       if (req === reqRef.current) setLoadedFor(mode)
     }
-  }, [mode, group, ungrouped])
+  }, [mode, group, ungrouped, setGroup])
   useEffect(() => { void load() }, [load])
 
   const uploadFiles = useCallback(async (list: FileList | File[]) => {

@@ -3,7 +3,7 @@ import MindElixir from 'mind-elixir'
 import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
 import nodeMenu from '@mind-elixir/node-menu'
 import { api } from '../api'
-import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer, Popover } from '../components'
+import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer, Popover, usePersistedState, persistedValue, safeStorage } from '../components'
 import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
 import '../mindmap.css'
 
@@ -302,8 +302,8 @@ export function Mindmaps() {
   const [maps, setMaps] = useState<any[]>([])
   const [current, setCurrent] = useState<any>(null)
   const [titleEdit, setTitleEdit] = useState('')
-  const [q, setQ] = useState('')
-  const [mode, setMode] = useState<string>(() => localStorage.getItem('wb.mm.mode') || (window.innerWidth <= 600 ? 'outline' : 'canvas'))
+  const [q, setQ] = usePersistedState('wb.ui.v1.mindmaps.q', '', persistedValue.text())
+  const [mode, setMode] = useState<string>(() => safeStorage.get('wb.mm.mode') || (window.innerWidth <= 600 ? 'outline' : 'canvas'))
   const [outline, setOutline] = useState<Node>(sample())
   const [selected, setSelected] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('idle')
@@ -585,7 +585,7 @@ export function Mindmaps() {
       void flush()
     }
     setMode(next)
-    localStorage.setItem('wb.mm.mode', next)
+    safeStorage.set('wb.mm.mode', next)
     if (next === 'canvas' && m) window.setTimeout(() => { try { m.toCenter() } catch { /* noop */ } }, 60)
   }
 

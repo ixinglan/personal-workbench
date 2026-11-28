@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { flushSync } from 'react-dom'
 import { api } from './api'
 import type { Tool } from './types'
-import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer, useSaving } from './components'
+import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer, useSaving, safeStorage } from './components'
 import { Dashboard } from './tools/Dashboard'
 import { Servers } from './tools/Servers'
 import { Todos } from './tools/Todos'
@@ -119,7 +119,7 @@ function applyThemeAttr(t: string) {
 
 function Shell() {
   const [tools, setTools] = useState<Tool[]>([])
-  const [active, setActive] = useState<string>(() => localStorage.getItem('wb.active') || '01')
+  const [active, setActive] = useState<string>(() => safeStorage.get('wb.active') || '01')
   // 首屏主题由 index.html 的内联脚本决定（合并了手动选择 / 系统偏好），此处只读结果，避免两套逻辑漂移
   const [theme, setTheme] = useState<string>(() => document.documentElement.getAttribute('data-theme') || 'light')
   const [reveal, setReveal] = useState<{ x: number; y: number; r: number; key: number } | null>(null)
@@ -139,7 +139,7 @@ function Shell() {
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = (e: MediaQueryListEvent) => {
-      try { if (localStorage.getItem('wb.theme')) return } catch { /* 无存储权限时继续跟随系统 */ }
+      if (safeStorage.get('wb.theme')) return
       setTheme(e.matches ? 'dark' : 'light')
     }
     mq.addEventListener('change', onChange)
@@ -147,7 +147,7 @@ function Shell() {
   }, [])
   const prevActive = useRef(active)
   useEffect(() => {
-    localStorage.setItem('wb.active', active)
+    safeStorage.set('wb.active', active)
     // 离开脑图页时自动退出专注窗口，避免 fixed 浮层残留在其它工具页上
     window.dispatchEvent(new Event('wb-mm-exit-focus'))
     // 切页回到顶部：否则会停在上一页的滚动位置，新页面的标题被顶出视口。
@@ -253,7 +253,7 @@ function Shell() {
 
   const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     const next = theme === 'light' ? 'dark' : 'light'
-    try { localStorage.setItem('wb.theme', next) } catch { /* 无存储权限时仅本次会话生效 */ }
+    safeStorage.set('wb.theme', next)
     const rect = e.currentTarget.getBoundingClientRect()
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
     const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))

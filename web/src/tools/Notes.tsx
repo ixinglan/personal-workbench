@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -11,7 +11,7 @@ const TAG_OPTS = [
 
 /** 随记与资料：未整理 / 已整理 / 资料库 / 工作资料库 四子标签 */
 export function Notes() {
-  const [tab, setTab] = useState('excerpt')
+  const [tab, setTab] = usePersistedState('wb.ui.v1.notes.tab', 'excerpt', persistedValue.oneOf('excerpt', 'arranged', 'library', 'work'))
   return (
     <>
       <Subtabs items={[
@@ -22,7 +22,7 @@ export function Notes() {
       ]} value={tab} onChange={setTab} />
       {(tab === 'excerpt' || tab === 'arranged')
         ? <Excerpts tab={tab as 'excerpt' | 'arranged'} />
-        : <FileLibraryPanel mode={tab === 'work' ? 'work_library' : 'library'} />}
+        : <FileLibraryPanel key={tab === 'work' ? 'work_library' : 'library'} mode={tab === 'work' ? 'work_library' : 'library'} />}
     </>
   )
 }
@@ -32,8 +32,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [detail, setDetail] = useState<any>(null)
-  const [q, setQ] = useState('')
-  const [scope, setScope] = useState('all')
+  const [q, setQ] = usePersistedState('wb.ui.v1.notes.excerpts.q', '', persistedValue.text())
+  const [scope, setScope] = usePersistedState('wb.ui.v1.notes.excerpts.scope', 'all', persistedValue.oneOf('all', 'personal', 'work'))
   // 首次数据返回前不渲染空状态，避免切子标签时闪一下「尚无摘录」
   const [loaded, setLoaded] = useState(false)
 
