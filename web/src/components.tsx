@@ -799,7 +799,8 @@ export function Select({
 
 function parseDate(s?: string) {
   if (!s) return null
-  const [y, m, d] = s.split('-').map(Number)
+  // 值可能是 YYYY-MM-DDTHH:mm，日历只取日期部分
+  const [y, m, d] = s.slice(0, 10).split('-').map(Number)
   return y && m && d ? new Date(y, m - 1, d) : null
 }
 
@@ -822,26 +823,35 @@ function CloseSmallIcon() {
   </svg>
 }
 
-/** 日期选择：自绘日历弹层，宽度与输入框完全一致；支持清空与回到今天。 */
+/**
+ * 日期选择：自绘日历弹层，宽度与输入框完全一致；支持清空、回到今天。
+ * withTime 时值为 YYYY-MM-DDTHH:mm，日历底部多一个时间输入；不传时行为与原纯日期一致。
+ */
 export function DateField({
-  value, onChange, placeholder = '选择日期', className = '',
+  value, onChange, placeholder = '选择日期', className = '', withTime = false,
 }: {
   value: string
   onChange: (v: string) => void
   placeholder?: string
   className?: string
+  withTime?: boolean
 }) {
+  const datePart = (value || '').slice(0, 10)
+  const timePart = withTime
+    ? (/^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.exec(value || '')?.[1] || new Date().toTimeString().slice(0, 5))
+    : ''
+  const compose = (day: string) => withTime ? `${day}T${timePart}` : day
   const [open, setOpen] = useState(false)
   const [view, setView] = useState(() => {
-    const d = parseDate(value)
+    const d = parseDate(datePart)
     return d ? new Date(d.getFullYear(), d.getMonth(), 1) : new Date()
   })
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const d = parseDate(value)
+    const d = parseDate(datePart)
     if (d) setView(new Date(d.getFullYear(), d.getMonth(), 1))
-  }, [value])
+  }, [datePart])
 
   const y = view.getFullYear()
   const m = view.getMonth()
@@ -853,12 +863,14 @@ export function DateField({
   ]
   while (cells.length % 7) cells.push(null)
   const today = formatDate(new Date())
-  const pick = (d: number) => { onChange(formatDate(new Date(y, m, d))); setOpen(false) }
+  const pick = (d: number) => { onChange(compose(formatDate(new Date(y, m, d)))); setOpen(false) }
   const shift = (delta: number) => setView(new Date(y, m + delta, 1))
 
   return (
     <div ref={ref} className={`datefield ${value ? 'has-value' : ''} ${open ? 'is-open' : ''} ${className}`}>
-      <input className="datefield-input" value={value} placeholder={placeholder} aria-label={placeholder}
+      <input className="datefield-input"
+        value={withTime && value ? value.replace('T', ' ') : value}
+        placeholder={placeholder} aria-label={placeholder}
         readOnly onClick={() => setOpen(v => !v)} />
       <button type="button" className="icon-btn datefield-icon" title="选择日期" aria-label="选择日期"
         onClick={() => setOpen(v => !v)}><CalendarIcon /></button>
@@ -877,13 +889,16 @@ export function DateField({
               if (!d) return <span key={i} className="datefield-day is-empty" />
               const iso = formatDate(new Date(y, m, d))
               return <button type="button" key={i}
-                className={`datefield-day ${iso === today ? 'is-today' : ''} ${iso === value ? 'is-selected' : ''}`}
+                className={`datefield-day ${iso === today ? 'is-today' : ''} ${iso === datePart ? 'is-selected' : ''}`}
                 onClick={() => pick(d)}>{d}</button>
             })}
           </div>
           <div className="datefield-foot">
             <button type="button" onClick={() => { onChange(''); setOpen(false) }}>清除</button>
-            <button type="button" onClick={() => { onChange(today); setOpen(false) }}>今天</button>
+            {withTime && <input type="time" className="datefield-time" value={timePart}
+              title="执行时间" aria-label="执行时间"
+              onChange={e => onChange(`${datePart || today}T${e.target.value || timePart}`)} />}
+            <button type="button" onClick={() => { onChange(compose(today)); setOpen(false) }}>今天</button>
           </div>
         </Popover>
       )}

@@ -14,6 +14,12 @@ const STEP_KIND_OPTS = [
   { value: 'YAML', label: 'YAML' }, { value: 'Dockerfile', label: 'Dockerfile' }, { value: '其他', label: '其他' },
 ]
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
+/** 统一执行时间格式：历史纯日期补齐时分，空值保持空（后端用创建时间兜底）。 */
+const normalizeExecutedAt = (v: any) => {
+  const raw = String(v || '').trim()
+  if (!raw) return ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00` : raw
+}
 
 /** 导出下拉：合并 MD/PDF，点击后不打开新标签页 */
 function ExportMenu({ id, title, size = 'sm' }: { id: string; title: string; size?: 'sm' | 'md' }) {
@@ -180,8 +186,9 @@ export function Deployments() {
   const saveDep = () => run(async () => {
     if (!edit.title?.trim()) { toast('标题不能为空'); return }
     try {
-      if (edit.id) { const r = await api.update('deployments', edit.id, edit); setSelected(r) }
-      else { const r = await api.create('deployments', edit); setSelected(r) }
+      const payload = { ...edit, executed_at: normalizeExecutedAt(edit.executed_at) }
+      if (edit.id) { const r = await api.update('deployments', edit.id, payload); setSelected(r) }
+      else { const r = await api.create('deployments', payload); setSelected(r) }
       setEdit(null); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
@@ -261,7 +268,7 @@ export function Deployments() {
             <button className="btn" onClick={() => setSelected(null)}>← 返回列表</button>
             <span style={{ fontWeight: 600 }}>{selected.title}</span>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-              <button className="btn" onClick={() => setPreview(selected)}>预览</button>
+              <button className="btn btn-sm" onClick={() => setPreview(selected)}>预览</button>
               <ExportMenu id={selected.id} title={selected.title} />
             </div>
           </div>
@@ -311,7 +318,7 @@ export function Deployments() {
           <Field label="关联服务器"><input className="input" value={edit.server_id} onChange={e => setEdit({ ...edit, server_id: e.target.value })} placeholder="IP 或名称" /></Field>
           <Field label="部署对象"><input className="input" value={edit.target} onChange={e => setEdit({ ...edit, target: e.target.value })} /></Field>
           <Field label="版本"><input className="input" value={edit.version} onChange={e => setEdit({ ...edit, version: e.target.value })} /></Field>
-          <Field label="执行时间"><input className="input" type="datetime-local" value={edit.executed_at} onChange={e => setEdit({ ...edit, executed_at: e.target.value })} /></Field>
+          <Field label="执行时间"><DateField withTime value={edit.executed_at || ''} onChange={v => setEdit({ ...edit, executed_at: v })} placeholder="选择日期与时间" /></Field>
           <Field label="执行人"><input className="input" value={edit.executor} onChange={e => setEdit({ ...edit, executor: e.target.value })} /></Field>
           <Field label="结果"><Select value={edit.result} options={RESULT_OPTS} onChange={v => setEdit({ ...edit, result: v })} /></Field>
           <Field label="标签"><input className="input" value={edit.tags} onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>

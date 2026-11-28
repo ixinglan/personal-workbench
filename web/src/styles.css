@@ -879,6 +879,15 @@ body.wb-layer-open { overflow: hidden; }
   border-top: 1px solid var(--color-border); padding-top: 8px;
 }
 .datefield-foot button { border: 0; background: transparent; color: var(--color-accent); cursor: pointer; font-size: 12px; }
+/* withTime 模式的时间输入：沿用日历面板的表面色，原生控件随主题切换配色 */
+.datefield-time {
+  width: 108px; min-height: 26px; padding: 2px 6px;
+  background: var(--color-surface); color: var(--color-text);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  font: inherit; font-size: 12px;
+}
+.datefield-time:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+:root[data-theme='dark'] .datefield-time { color-scheme: dark; }
 
 /* ---- 小图标按钮：复制 / 密码显示 ---- */
 .icon-btn {
