@@ -3,7 +3,7 @@ import os
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -198,22 +198,46 @@ def overview(_=Depends(require_auth)):
 def todos_view(scope: str, _=Depends(require_auth)):
     """按 7 日窗口划分 recent / history，均为视图过滤，不物理删除。"""
     cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    today = date.today().isoformat()
     conn = connect()
     try:
-        rows = conn.execute("SELECT * FROM todos WHERE scope=?", (scope,)).fetchall()
+        # rowid 只用于同秒创建时的稳定兜底，不返回给前端
+        rows = conn.execute("SELECT *, rowid AS _rid FROM todos WHERE scope=?", (scope,)).fetchall()
         items = rows_to_dicts(rows)
 
-        def ordered(rows):
-            """有截止日的排前面并按截止日倒序；其余按更新/创建时间倒序。"""
-            with_due = sorted(
-                (r for r in rows if r.get("due_date")),
-                key=lambda r: r["due_date"], reverse=True,
+        def due_of(r):
+            # 历史数据可能带时分，统一按日期比较
+            return str(r.get("due_date") or "")[:10]
+
+        def created_desc(rows):
+            return sorted(
+                rows,
+                key=lambda r: (str(r.get("created_at") or ""), r.get("_rid") or 0),
+                reverse=True,
             )
-            without_due = sorted(
-                (r for r in rows if not r.get("due_date")),
-                key=lambda r: r.get("updated_at") or r.get("created_at") or "", reverse=True,
+
+        def open_order(rows):
+            """未完成：逾期(日期正序) → 今天 → 未来(日期正序) → 无截止日。"""
+            def bucket(r):
+                due = due_of(r)
+                if not due:
+                    return 3
+                return 0 if due < today else (1 if due == today else 2)
+            # 稳定排序两次：先按创建时间倒序，再按分桶 + 截止日正序，
+            # 同一天内部自然保持创建时间倒序，编辑不再影响位置。
+            return sorted(created_desc(rows), key=lambda r: (bucket(r), due_of(r)))
+
+        def done_order(rows):
+            """已完成：完成时间倒序，同秒按创建时间倒序。"""
+            return sorted(
+                rows,
+                key=lambda r: (str(r.get("completed_at") or ""),
+                               str(r.get("created_at") or ""), r.get("_rid") or 0),
+                reverse=True,
             )
-            return with_due + without_due
+
+        def public(rows):
+            return [{k: v for k, v in r.items() if k != "_rid"} for r in rows]
 
         recent, history, open_items = [], [], []
         for it in items:
@@ -223,7 +247,11 @@ def todos_view(scope: str, _=Depends(require_auth)):
                 recent.append(it)
             else:
                 history.append(it)
-        return {"open": ordered(open_items), "recent": ordered(recent), "history": ordered(history)}
+        return {
+            "open": public(open_order(open_items)),
+            "recent": public(done_order(recent)),
+            "history": public(done_order(history)),
+        }
     finally:
         conn.close()
 

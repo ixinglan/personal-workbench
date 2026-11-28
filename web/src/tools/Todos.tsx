@@ -5,14 +5,16 @@ import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
 
-function isDueSoon(due: string): boolean {
-  if (!due) return false
+/** 截止日与今天相差的天数：<0 超期、0 今天、>0 未来；空/非法日期返回 null。 */
+function dayDiff(due: string): number | null {
+  const day = String(due || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
   const now = new Date()
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const dueDate = new Date(due + 'T00:00:00')
-  const diff = (dueDate.getTime() - start.getTime()) / 86400000
-  // 逾期（diff < 0）同样需要提醒，比临期更不该被忽略
-  return diff <= 1
+  const ms = new Date(day + 'T00:00:00').getTime()
+  if (Number.isNaN(ms)) return null
+  // 取整抵消夏令时造成的 23/25 小时偏差
+  return Math.round((ms - start.getTime()) / 86400000)
 }
 
 export function Todos() {
@@ -63,18 +65,22 @@ export function Todos() {
     const list = tab === 'open' ? open : tab === 'recent' ? recent : history
     if (list.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
     return <div className="scroll-list data-rows">{list.map(it => {
-      const soon = tab === 'open' && isDueSoon(it.due_date)
+      const diff = tab === 'open' ? dayDiff(it.due_date || '') : null
+      const overdue = diff !== null && diff < 0
+      const dueToday = diff === 0
       const desc = contentSummary(it.description)
       return (
-        <div key={it.id} className={`data-row ${soon ? 'due-soon' : ''} ${tab !== 'open' ? 'is-done' : ''}`}>
+        <div key={it.id} className={`data-row ${overdue ? 'is-overdue' : dueToday ? 'due-soon' : ''} ${tab !== 'open' ? 'is-done' : ''}`}>
           {tab === 'open' && <button className="btn btn-sm" onClick={() => setConfirmComplete(it)}>完成</button>}
           <div className="data-row-text" title={desc ? `${it.title} · ${desc}` : it.title}>
             <strong>{it.title}</strong>
             {desc && <><span className="data-row-sep">·</span><span className="data-row-sub">{desc}</span></>}
           </div>
           <div className="data-row-meta">
+            {/* 放在右侧 meta：不受标题省略号与窄屏隐藏日期影响，窄屏也能看到超期 */}
+            {overdue && <span className="overdue-badge">超期 {Math.abs(diff!)} 天</span>}
             {tab === 'open' && <span className="chip">{it.priority}</span>}
-            {tab === 'open' && it.due_date && <span className={`mono data-row-date ${soon ? 'due-badge' : ''}`}>{it.due_date}</span>}
+            {tab === 'open' && it.due_date && <span className={`mono data-row-date ${overdue ? 'overdue-date' : dueToday ? 'due-badge' : ''}`}>{String(it.due_date).slice(0, 10)}</span>}
             {tab !== 'open' && <span className="mono data-row-date">{it.completed_at?.slice(0, 10) || '—'}</span>}
           </div>
           <div className="data-row-actions">
@@ -112,7 +118,7 @@ export function Todos() {
       <div className="side">
         <SideCard label="进行中" value={view.open.length} hint={scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="近 7 日完成" value={view.recent.length} hint="紧凑行展示" />
-        <div className="paste-hint">完成时间超过 7 天自动沉入历史；历史不自动清理。临期（1 天内）事项会高亮提醒。行内只显示一行摘要，点「查看详情」看完整描述与附图；「⋯」里可编辑、恢复或删除。</div>
+        <div className="paste-hint">完成时间超过 7 天自动沉入历史；历史不自动清理。超期事项置顶标红并显示超期天数，今天到期高亮，其余按截止日正序；同一天按创建时间倒序。行内只显示一行摘要，点「查看详情」看完整描述与附图；「⋯」里可编辑、恢复或删除。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>
