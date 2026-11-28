@@ -73,8 +73,10 @@ export function Tasks() {
     } catch (e: any) { toast(e.message, 'error') }
   }
 
-  const filtered = items.filter(i => i.scope === scope && (!filterStatus || i.status === filterStatus) && (i.title || '').toLowerCase().includes(q.toLowerCase()))
-  const byStatus = (s: string) => filtered.filter(i => i.status === s)
+  // 统计口径固定为「当前归属下的全部任务」：筛选标签 / 侧栏计数不随选中的状态或搜索词变化
+  const scoped = items.filter(i => i.scope === scope)
+  const filtered = scoped.filter(i => (!filterStatus || i.status === filterStatus) && (i.title || '').toLowerCase().includes(q.toLowerCase()))
+  const byStatus = (s: string) => scoped.filter(i => i.status === s)
   const progressOf = (it: any) => Math.min(100, Number(it.progress) || 0)
 
   return (
@@ -125,7 +127,7 @@ export function Tasks() {
         </div>}
       </div>
       <div className="side">
-        <SideCard label="任务总数" value={filtered.length} hint={scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="任务总数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="进行中" value={byStatus('进行中').length + byStatus('运行中').length} hint="含运行中" />
         <SideCard label="已完成" value={byStatus('已完成').length} hint="进度 100 自动完成" />
       </div>
