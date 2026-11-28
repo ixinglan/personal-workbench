@@ -5,7 +5,7 @@ import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
-const EMPTY = { title: '', description: '', status: '进行中', scope: 'personal', directory: '', priority: '中', progress: '0', due_date: '', next_step: '', note: '', last_active: '' }
+const EMPTY = { title: '', description: '', status: '进行中', scope: 'personal', directory: '', priority: '中', progress: '0', due_date: '', next_step: '', note: '' }
 
 function ProgressInput({ value, onCommit }: { value: any; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(String(value ?? 0))
@@ -61,10 +61,8 @@ export function Tasks() {
   const quickUpdate = async (it: any, patch: Record<string, any>) => {
     const merged = { ...it, ...patch }
     const { progress, status } = normProgress(merged.progress, merged.status, patch.progress !== undefined ? 'progress' : 'status')
-    const final = {
-      status, progress, updated_at: undefined,
-      last_active: status === '已完成' ? new Date().toISOString().slice(0, 19) : it.last_active,
-    }
+    // 只提交实际改动的两列：服务端列不接受客户端覆写，也不再维护无展示价值的 last_active
+    const final = { status, progress }
     try {
       await api.update('tasks', it.id, final)
       await load()
@@ -119,7 +117,6 @@ export function Tasks() {
                   <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                   <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
                   <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
-                  <span className="paste-hint task-date">{it.last_active?.slice(0, 10)}</span>
                 </div>
               </div>
             )

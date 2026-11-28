@@ -928,7 +928,6 @@ body.wb-layer-open { overflow: hidden; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-border);
 }
-.task-card-foot .task-date { margin-left: auto; }
 
 /* ---- 待办：超期强提醒 / 今天到期高亮 ---- */
 .data-row.is-overdue {
