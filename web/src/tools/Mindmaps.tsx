@@ -332,7 +332,7 @@ export function Mindmaps() {
 
   const load = () => api.list('mindmaps', { size: 500 }).then(r => setMaps(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
-  // 从脑图详情返回列表时刷新，使 updated_at 与标题保持最新
+  // 从脑图详情返回列表时刷新标题；列表按创建时间排序，编辑不再触发重排
   useEffect(() => { if (!current) load() }, [current])
 
   const bump = useCallback(() => setRev(v => v + 1), [])

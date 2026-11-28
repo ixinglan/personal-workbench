@@ -281,13 +281,20 @@ def _validate_relations(conn, table: str, clean: dict):
             raise HTTPException(400, "所属部署记录不存在")
 
 
-# 通用列表的业务日期字段：有值的排前面并按日期倒序；其余按更新/创建时间倒序。
+# 通用列表的业务日期字段。updated_at 会被任何编辑/状态变更强制刷新（见
+# update_item），拿它排序等于「改一个字就置顶」，用户无法预期；它已被列为
+# 服务端只读列，语义上也不该决定展示顺序。因此统一以创建时间为次级排序，
+# updated_at 只保留在记录里供展示。
 _TABLE_DATE = {
     "todos": "due_date",
     "servers": "expiry_date",
     "tasks": "due_date",
     "deployments": "executed_at",
 }
+# 截止日 / 到期日是「紧迫度」：越临近越靠前；deployments 是记录型，最新在前
+_ASC_DATE_TABLES = {"todos", "tasks", "servers"}
+# 日报 / 周报走专用接口，通用列表维持原有口径，避免影响日报展示
+_LEGACY_ORDER_TABLES = {"work_reports", "week_reports"}
 
 
 def _order_by(table: str) -> str:
@@ -295,20 +302,22 @@ def _order_by(table: str) -> str:
         return "ord ASC"
     if table == "deployment_steps":
         return "seq ASC"
+    if table in _LEGACY_ORDER_TABLES:
+        return "COALESCE(updated_at, '') DESC, COALESCE(created_at, '') DESC, rowid DESC"
     cols = _columns(table)
     parts = []
-    # 部署记录常先建后补执行时间：空执行时间用创建时间兜底，避免最新记录沉到末尾
+    # 部署记录常先建后补执行时间：空执行时间用创建时间兜底；历史值可能带时分，
+    # 统一只取日期部分比较，同日再按创建时间倒序
     if table == "deployments" and "created_at" in cols:
-        parts.append("COALESCE(NULLIF(executed_at,''), created_at) DESC")
-        parts.append("COALESCE(updated_at, '') DESC")
+        parts.append("substr(COALESCE(NULLIF(executed_at,''), created_at, ''), 1, 10) DESC")
+        parts.append("COALESCE(created_at, '') DESC")
         parts.append("rowid DESC")
         return ", ".join(parts)
     date_col = _TABLE_DATE.get(table)
     if date_col and date_col in cols:
+        # 空业务日期沉底；有值的按日期（YYYY-MM-DD 字典序即时间序）排序
         parts.append(f"({date_col} IS NULL OR {date_col}='') ASC")
-        parts.append(f"{date_col} DESC")
-    if "updated_at" in cols:
-        parts.append("COALESCE(updated_at, '') DESC")
+        parts.append(f"substr({date_col}, 1, 10) {'ASC' if table in _ASC_DATE_TABLES else 'DESC'}")
     if "created_at" in cols:
         parts.append("COALESCE(created_at, '') DESC")
     parts.append("rowid DESC")
