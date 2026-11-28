@@ -16,6 +16,11 @@ const PREVIEWABLE = new Set([
 
 const isImage = (mime = '') => IMAGE_MIMES.has(mime)
 const isPreviewable = (mime = '') => isImage(mime) || PREVIEWABLE.has(mime)
+const isTextDocument = (mime = '') => mime === 'text/markdown' || mime === 'text/plain'
+// 浏览器上传 .md 时可能声明 text/plain：按扩展名补齐，避免同一份文档失去排版视图
+const isMarkdownDocument = (file: any) =>
+  file.mime === 'text/markdown' ||
+  (file.mime === 'text/plain' && /\.(md|markdown|mdown|mkd)$/i.test(file.original_name || ''))
 const kindLabel = (mime = '') => {
   if (isImage(mime)) return 'IMG'
   if (mime.includes('pdf')) return 'PDF'
@@ -24,17 +29,153 @@ const kindLabel = (mime = '') => {
   return 'DOC'
 }
 
+type MarkdownPreviewMode = 'source' | 'rendered'
+
+/** 排版视图才加载解析 / 清洗依赖；渲染结果注入主文档前做严格白名单清洗。 */
+const SAFE_DATA_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[a-z0-9+/=\s]+$/i
+const MARKDOWN_SANITIZE_CONFIG = {
+  USE_PROFILES: { html: true },
+  ADD_ATTR: ['target', 'rel', 'data-language', 'loading'],
+  ALLOW_DATA_ATTR: false,
+  FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'button', 'link', 'meta', 'base', 'template', 'noscript'],
+  FORBID_CONTENTS: ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'template', 'noscript'],
+  FORBID_ATTR: ['srcset', 'srcdoc', 'style', 'formaction'],
+  SANITIZE_DOM: true,
+}
+type MarkdownRenderer = (src: string) => string
+let markdownRendererPromise: Promise<MarkdownRenderer> | null = null
+
+function loadMarkdownRenderer(): Promise<MarkdownRenderer> {
+  if (markdownRendererPromise) return markdownRendererPromise
+  markdownRendererPromise = Promise.all([import('marked'), import('dompurify')])
+    .then(([{ Marked }, { default: createDOMPurify }]) => {
+      const markdownRenderer = new Marked({ gfm: true, breaks: false, silent: true })
+      const purify = createDOMPurify()
+      purify.addHook('afterSanitizeAttributes', node => {
+        if (!(node instanceof Element)) return
+        if (node.tagName === 'A') {
+          const href = (node.getAttribute('href') || '').trim()
+          if (/^(?:javascript|vbscript|data|blob):/i.test(href)) {
+            node.removeAttribute('href')
+            node.removeAttribute('target')
+          } else if (/^https?:\/\//i.test(href)) {
+            node.setAttribute('target', '_blank')
+            node.setAttribute('rel', 'noopener noreferrer')
+          } else {
+            node.removeAttribute('target')
+          }
+        }
+        if (node.tagName === 'IMG') {
+          const src = (node.getAttribute('src') || '').trim()
+          if (/^(?:data|blob):/i.test(src) && !SAFE_DATA_IMAGE_SRC.test(src)) node.removeAttribute('src')
+          else node.setAttribute('loading', 'lazy')
+        }
+        if (node.tagName === 'PRE') {
+          const code = node.querySelector('code[class*="language-"]')
+          const language = code?.className.match(/\blanguage-([^\s]+)/)?.[1]
+          if (language) node.setAttribute('data-language', language.slice(0, 24))
+        }
+      })
+      return (src: string) => purify.sanitize(
+        markdownRenderer.parse(src, { async: false }),
+        MARKDOWN_SANITIZE_CONFIG,
+      )
+    })
+    .catch(e => { markdownRendererPromise = null; throw e })
+  return markdownRendererPromise
+}
+
+export async function renderMarkdown(src: string) {
+  return (await loadMarkdownRenderer())(src)
+}
+
+/** 源码 / 排版分段控件：沿用资料库卡片与列表切换的视觉语言。 */
+function MarkdownModeSwitch({ value, onChange }: {
+  value: MarkdownPreviewMode
+  onChange: (v: MarkdownPreviewMode) => void
+}) {
+  const opts: { key: MarkdownPreviewMode; label: string; icon: React.ReactNode }[] = [
+    {
+      key: 'source', label: '源码',
+      icon: <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+        strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M5.8 3.8 2.2 8l3.6 4.2M10.2 3.8 13.8 8l-3.6 4.2" />
+      </svg>,
+    },
+    {
+      key: 'rendered', label: '排版',
+      icon: <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2.5" y="1.8" width="11" height="12.4" rx="1.4" />
+        <path d="M5 5h6M5 8h6M5 11h3.8" />
+      </svg>,
+    },
+  ]
+  return (
+    <div className="view-switch file-preview-switch" role="group" aria-label="Markdown 查看方式">
+      {opts.map(o => (
+        <button type="button" key={o.key} className={value === o.key ? 'is-active' : ''}
+          aria-pressed={value === o.key} title={`以${o.label}方式查看`} onClick={() => onChange(o.key)}>
+          {o.icon}{o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void }) {
+  const isTextFile = isTextDocument(file.mime)
+  const isMarkdown = isMarkdownDocument(file)
   const [text, setText] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(isTextFile)
+  const [renderedHtml, setRenderedHtml] = useState('')
+  const [rendering, setRendering] = useState(false)
+  const [renderError, setRenderError] = useState<string | null>(null)
+  // 记住用户偏好的查看方式；下次打开 MD 直接沿用，默认仍是原来的源码视图
+  const [mode, setMode] = usePersistedState<MarkdownPreviewMode>(
+    'wb.ui.v1.file.markdownPreviewMode', 'source', persistedValue.oneOf('source', 'rendered'),
+  )
+  const bodyRef = useRef<HTMLDivElement>(null)
   const url = `/api/files/${file.id}/preview`
 
   useEffect(() => {
-    if (file.mime === 'text/markdown' || file.mime === 'text/plain') {
-      fetch(url, { credentials: 'same-origin' })
-        .then(r => { if (!r.ok) throw new Error(`预览失败 ${r.status}`); return r.text() })
-        .then(setText).catch(() => setText('预览内容加载失败，请下载后查看'))
+    if (!isTextFile) return
+    const controller = new AbortController()
+    setText(null)
+    setError(null)
+    setLoading(true)
+    fetch(url, { credentials: 'same-origin', signal: controller.signal })
+      .then(r => { if (!r.ok) throw new Error(`预览失败 ${r.status}`); return r.text() })
+      .then(value => { if (!controller.signal.aborted) setText(value) })
+      .catch((e: any) => {
+        if (!controller.signal.aborted && e?.name !== 'AbortError') setError('预览内容加载失败，请下载后查看')
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [file.id, file.mime, isTextFile, url])
+
+  const showRendered = isMarkdown && mode === 'rendered'
+  // 只在需要排版时加载并运行渲染器；切换文件 / 视图时丢弃过期结果
+  useEffect(() => {
+    if (!showRendered || text === null) {
+      setRenderedHtml('')
+      setRenderError(null)
+      setRendering(false)
+      return
     }
-  }, [file.id, file.mime, url])
+    let active = true
+    setRenderedHtml('')
+    setRenderError(null)
+    setRendering(true)
+    void renderMarkdown(text)
+      .then(html => { if (active) setRenderedHtml(html) })
+      .catch(() => { if (active) setRenderError('排版预览生成失败，请切换到源码查看') })
+      .finally(() => { if (active) setRendering(false) })
+    return () => { active = false }
+  }, [showRendered, text])
+  // 切换视图后回到文档开头，避免沿用另一视图的滚动位置
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [file.id, mode])
 
   let body: React.ReactNode
   if (isImage(file.mime)) {
@@ -44,15 +185,33 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
     const active = ['text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)
     body = <iframe className="file-preview-frame" src={url} title={file.original_name}
       sandbox={active ? '' : undefined} />
+  } else if (loading) {
+    body = <div className="file-preview-status" role="status">正在加载预览…</div>
+  } else if (error) {
+    body = <div className="empty" role="alert">{error}</div>
+  } else if (rendering) {
+    body = <div className="file-preview-status" role="status">正在生成排版预览…</div>
+  } else if (renderError) {
+    body = <div className="empty" role="alert">{renderError}</div>
   } else if (text !== null) {
-    body = <pre className="file-preview-text">{text}</pre>
+    body = showRendered
+      ? <article className="markdown-preview" aria-label="Markdown 排版预览"
+          dangerouslySetInnerHTML={{ __html: renderedHtml }} />
+      : <pre className="file-preview-text">{text}</pre>
   } else {
     body = <div className="empty">该类型不支持在线预览，请下载后查看</div>
   }
 
   return (
     <Modal title={file.original_name} onClose={onClose} className="file-preview-modal">
-      <div className="file-preview-body">{body}</div>
+      {isMarkdown && <div className="file-preview-toolbar">
+        <span className="file-preview-toolbar-label">查看方式</span>
+        <MarkdownModeSwitch value={mode} onChange={setMode} />
+        <span className="paste-hint file-preview-hint">
+          {showRendered ? '按 Markdown 语法排版，原文件不变' : '显示上传文件的原始内容'}
+        </span>
+      </div>}
+      <div ref={bodyRef} className={`file-preview-body ${showRendered ? 'is-rendered' : ''}`}>{body}</div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>关闭</button>
         <a className="btn btn-primary" href={`/api/files/${file.id}/download`}>下载</a>
@@ -94,7 +253,77 @@ function ViewSwitch({ value, onChange }: {
   )
 }
 
-/** 资料库 / 工作资料库 / 私档共用：分组管理 + 文件上传 + 预览 + 移动。 */
+/** 与后端 _validate_rename_name 保持同规则：先本地即时校验，避免无谓请求。 */
+function fileNameError(name: string): string | null {
+  if (!name) return '文件名不能为空'
+  if (name.length > 200) return '文件名不能超过 200 个字符'
+  if (name === '.' || name === '..' || /[\x00-\x1f\x7f/\\]/.test(name)) {
+    return '文件名不能包含路径分隔符或控制字符'
+  }
+  return null
+}
+
+/**
+ * 行内重命名（卡片 / 列表共用）：默认选中主文件名、保留扩展名选区，
+ * Enter 或失焦保存、Esc 取消；保存失败留在编辑态，不丢已输入的内容。
+ */
+function FileRenameInput({ initial, onCommit, onCancel }: {
+  initial: string
+  onCommit: (name: string) => Promise<boolean>
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  const [saving, setSaving] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const composing = useRef(false)
+  const composeEndAt = useRef(0)
+  const settled = useRef(false)
+
+  useEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    // 只选中主名，扩展名默认不动；想改扩展名仍可全选后自行输入
+    const dot = initial.lastIndexOf('.')
+    input.setSelectionRange(0, dot > 0 ? dot : initial.length)
+  }, [initial])
+
+  const commit = () => {
+    if (settled.current || saving) return
+    const name = value.trim()
+    const err = fileNameError(name)
+    if (err) { toast(err, 'error'); inputRef.current?.focus(); return }
+    if (name === initial.trim()) { settled.current = true; onCancel(); return }
+    settled.current = true
+    setSaving(true)
+    void onCommit(name).catch(() => false).then(ok => {
+      // 失败时复位编辑态，用户改完可直接回车重试
+      if (!ok) { settled.current = false; setSaving(false); inputRef.current?.focus() }
+    })
+  }
+
+  return <input ref={inputRef} className={`input file-rename-input ${saving ? 'is-saving' : ''}`}
+    value={value} maxLength={200} readOnly={saving} aria-busy={saving}
+    aria-label="新的文件名称" title="Enter 保存 · Esc 取消"
+    onChange={e => setValue(e.target.value)}
+    onCompositionStart={() => { composing.current = true }}
+    onCompositionEnd={() => { composing.current = false; composeEndAt.current = Date.now() }}
+    onBlur={() => { if (!composing.current) commit() }}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing || composing.current) return
+      // 中文输入法用 Enter 收候选词：compositionend 后紧跟的这一次不算提交
+      if (e.key === 'Enter' && Date.now() - composeEndAt.current < 80) return
+      if (e.key === 'Enter') { e.preventDefault(); commit() }
+      else if (e.key === 'Escape') {
+        e.preventDefault()
+        if (settled.current) return
+        settled.current = true
+        onCancel()
+      }
+    }} />
+}
+
+/** 资料库 / 工作资料库 / 私档共用：分组管理 + 文件上传 + 预览 + 重命名 + 移动。 */
 export function FileLibraryPanel({
   mode, layout = 'grid', hint,
 }: {
@@ -121,6 +350,8 @@ export function FileLibraryPanel({
   const [newGroup, setNewGroup] = useState('')
   const [rename, setRename] = useState<any>(null)
   const [renameValue, setRenameValue] = useState('')
+  // 正在行内改名的文件 id；同一时刻只允许一个输入框，避免列表里出现多个编辑态
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [confirmGroup, setConfirmGroup] = useState<any>(null)
   const [confirmFile, setConfirmFile] = useState<any>(null)
   const [preview, setPreview] = useState<any>(null)
@@ -128,6 +359,8 @@ export function FileLibraryPanel({
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [dragFile, setDragFile] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
+  const [confirmBatch, setConfirmBatch] = useState<{ id: string; name: string }[] | null>(null)
+  const allCheckbox = useRef<HTMLInputElement>(null)
   const [moveIds, setMoveIds] = useState<string[] | null>(null)
   const [moveTarget, setMoveTarget] = useState('__none__')
   const [totalCount, setTotalCount] = useState(0)
@@ -201,6 +434,22 @@ export function FileLibraryPanel({
     } catch (e: any) { toast(e.message, 'error') }
   })
 
+  /** 改名只更新本地这一条：不整表刷新，列表滚动位置、勾选态与分组筛选都不被打断。 */
+  const commitRename = async (f: any, name: string): Promise<boolean> => {
+    try {
+      const res = await api.renameFile(f.id, name, mode)
+      const next = res?.name || name
+      setFiles(prev => prev.map(x => x.id === f.id ? { ...x, original_name: next } : x))
+      setPreview((p: any) => p?.id === f.id ? { ...p, original_name: next } : p)
+      setRenaming(r => r === f.id ? null : r)
+      toast('文件已重命名')
+      return true
+    } catch (e: any) {
+      toast(e?.message || '重命名失败，请重试', 'error')
+      return false
+    }
+  }
+
   const dropGroup = async (targetId: string) => {
     if (!dragGroup || dragGroup === targetId) return
     const ids = groups.map(g => g.id)
@@ -214,6 +463,39 @@ export function FileLibraryPanel({
   }
 
   const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
+
+  // 全选只作用于当前视图实际列出的文件（当前分组 / 未分组 / 全部），范围对用户可见
+  const visibleIds = files.map(f => f.id)
+  const allSelected = visibleIds.length > 0 && visibleIds.every(id => selected.includes(id))
+  const someSelected = selected.length > 0 && !allSelected
+  useEffect(() => {
+    if (allCheckbox.current) allCheckbox.current.indeterminate = someSelected
+  }, [someSelected, files.length])
+  const toggleSelectAll = () => setSelected(allSelected ? [] : visibleIds)
+
+  const openBatchDelete = () => {
+    const ids = new Set(selected)
+    const targets = files.filter(f => ids.has(f.id)).map(f => ({ id: f.id, name: f.original_name || f.id }))
+    if (targets.length) setConfirmBatch(targets)
+  }
+
+  /** 串行删除：SQLite 单写锁，并发删除会互相抢锁；单个失败不影响其它项，最后逐项汇总。 */
+  const doBatchDelete = () => run(async () => {
+    const targets = confirmBatch || []
+    let ok = 0
+    const failed: { name: string; reason: string }[] = []
+    for (const f of targets) {
+      try { await api.deleteFile(f.id); ok++ }
+      catch (e: any) { failed.push({ name: f.name, reason: e?.message || '删除失败' }) }
+    }
+    setConfirmBatch(null)
+    try { await load() }
+    catch (e: any) { toast(`删除完成，但列表刷新失败：${e?.message || '未知错误'}`, 'error') }
+    if (failed.length) {
+      const preview = failed.slice(0, 2).map(x => `${x.name}（${x.reason}）`).join('；')
+      toast(`已删除 ${ok} 个，${failed.length} 个未删除：${preview}${failed.length > 2 ? ' …' : ''}`, 'error')
+    } else if (ok) toast(`已删除 ${ok} 个文件`)
+  })
 
   const doMove = () => run(async () => {
     if (!moveIds?.length) return
@@ -238,6 +520,25 @@ export function FileLibraryPanel({
   ]
 
   const allCount = totalCount
+
+  /** 名称本身就是入口：常驻淡铅笔提示可改名，点击后原地编辑（卡片 / 列表共用）。 */
+  const renderName = (f: any, inline = false) => (
+    <div className={`file-name-row ${inline ? 'is-inline' : ''} ${renaming === f.id ? 'is-editing' : ''}`}>
+      {renaming === f.id
+        ? <FileRenameInput initial={f.original_name || ''} onCommit={name => commitRename(f, name)}
+            onCancel={() => setRenaming(r => r === f.id ? null : r)} />
+        : <button type="button" className="file-name" title={`${f.original_name} · 点击重命名`}
+            aria-label={`重命名 ${f.original_name}`} onClick={() => setRenaming(f.id)}>
+            <span className="file-name-text">{f.original_name}</span>
+            <svg className="file-name-pencil" viewBox="0 0 16 16" width="12" height="12"
+              fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+              strokeLinejoin="round" aria-hidden="true">
+              <path d="M10.6 2.9 13.1 5.4 5.9 12.6 3 13.3l.7-2.9 6.9-7.5Z" />
+              <path d="M9.5 4 12 6.5" />
+            </svg>
+          </button>}
+    </div>
+  )
 
   return (
     <div className="layout">
@@ -297,10 +598,18 @@ export function FileLibraryPanel({
               </div>
             </div>
 
-            {selected.length > 0 && <div className="batch-bar">
-              <span>已选 {selected.length} 项</span>
-              <button className="btn btn-sm btn-primary" onClick={() => openMove(selected)}>批量改组</button>
-              <button className="btn btn-sm" onClick={() => setSelected([])}>取消选择</button>
+            {loadedFor === mode && files.length > 0 && <div className={`file-select-bar ${selected.length > 0 ? 'is-active' : ''}`}>
+              <label className="file-select-all">
+                <input type="checkbox" ref={allCheckbox} checked={allSelected}
+                  onChange={toggleSelectAll} aria-label={`全选当前 ${files.length} 个文件`} />
+                全选当前 {files.length} 个文件
+              </label>
+              {selected.length > 0 && <>
+                <span className="file-select-count">已选 {selected.length} 项</span>
+                <button className="btn btn-sm btn-primary" onClick={() => openMove(selected)}>批量改组</button>
+                <button className="btn btn-sm btn-danger" onClick={openBatchDelete}>批量删除 {selected.length} 项</button>
+                <button className="btn btn-sm" onClick={() => setSelected([])}>取消选择</button>
+              </>}
             </div>}
 
             {loadedFor !== mode ? null : files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
@@ -316,7 +625,7 @@ export function FileLibraryPanel({
                         : <div className="thumb-file">{kindLabel(f.mime)}</div>}
                     </div>
                     <div className="thumb-meta">
-                      <div title={f.original_name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.original_name}</div>
+                      {renderName(f)}
                       <div className="thumb-actions">
                         {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                         <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
@@ -334,9 +643,11 @@ export function FileLibraryPanel({
                   <tr key={f.id}>
                     <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
                     <td>
-                      <input type="checkbox" className="file-check-inline" aria-label={`选择 ${f.original_name}`}
-                        checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
-                      {f.original_name}
+                      <div className="file-name-cell">
+                        <input type="checkbox" className="file-check-inline" aria-label={`选择 ${f.original_name}`}
+                          checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
+                        {renderName(f, true)}
+                      </div>
                     </td>
                     <td className="mono">{f.mime}</td>
                     <td>{f.group_id ? (groups.find(g => g.id === f.group_id)?.name || '—') : '未分组'}</td>
@@ -355,7 +666,7 @@ export function FileLibraryPanel({
           </div>
         </div>
       </div>
-      <div className="side"><div className="paste-hint">{hint || '分组可拖动排序；文件支持预览、改组与批量移动。'}</div></div>
+      <div className="side"><div className="paste-hint">{hint || '点击文件名即可原地重命名；分组可拖动排序，文件支持预览、全选后批量改组或批量删除，删除后不可恢复。'}</div></div>
 
       {rename && <Modal title="重命名分组" onClose={() => setRename(null)}>
         <Field label="分组名"><input className="input" value={renameValue} onChange={e => setRenameValue(e.target.value)} /></Field>
@@ -376,6 +687,31 @@ export function FileLibraryPanel({
         onCancel={() => setConfirmFile(null)}
         onConfirm={async () => { await api.deleteFile(confirmFile.id); setConfirmFile(null); await load(); toast('已删除') }} />}
 
+      {confirmBatch && <Modal title="批量删除文件" className="danger-modal"
+        onClose={() => { if (!saving) setConfirmBatch(null) }}>
+        <div className="danger-alert" role="alert">
+          <span className="confirm-mark" aria-hidden="true">!</span>
+          <div>
+            <strong>即将永久删除 {confirmBatch.length} 个文件</strong>
+            <p>文件会从资料库移除，服务器上的实际文件也会一并删除，此操作不可恢复。</p>
+          </div>
+        </div>
+        <div className="danger-list">
+          <div className="paste-hint">本次删除清单</div>
+          <ul>
+            {confirmBatch.slice(0, 8).map(f => <li key={f.id}>{f.name}</li>)}
+            {confirmBatch.length > 8 && <li>…其余 {confirmBatch.length - 8} 个</li>}
+          </ul>
+        </div>
+        <div className="paste-hint">仍被内容（摘录 / 灵感等）引用的图片会被跳过，不会删除；执行后会逐项汇总结果。</div>
+        <div className="modal-foot">
+          <button className="btn" disabled={saving} onClick={() => setConfirmBatch(null)}>取消</button>
+          <button className="btn btn-danger" disabled={saving} onClick={() => void doBatchDelete()}>
+            {saving ? '删除中…' : `永久删除 ${confirmBatch.length} 个文件`}
+          </button>
+        </div>
+      </Modal>}
+
       {moveIds && <Modal title={moveIds.length === 1 ? '修改分组' : `批量移动 ${moveIds.length} 项`} onClose={() => setMoveIds(null)}>
         <Field label="目标分组"><Select value={moveTarget} options={groupOptions} onChange={setMoveTarget} /></Field>
         <div className="modal-foot">
@@ -384,7 +720,7 @@ export function FileLibraryPanel({
         </div>
       </Modal>}
 
-      {preview && <FilePreviewModal file={preview} onClose={() => setPreview(null)} />}
+      {preview && <FilePreviewModal key={preview.id} file={preview} onClose={() => setPreview(null)} />}
     </div>
   )
 }

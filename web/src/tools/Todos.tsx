@@ -82,7 +82,7 @@ export function Todos() {
             <MoreMenu label={`「${it.title}」更多操作`} items={[
               { label: '编辑', onClick: () => setEdit({ ...it }) },
               ...(tab !== 'open' ? [{ label: '恢复为待办', onClick: () => { void doComplete(it) } }] : []),
-              ...(tab === 'history' ? [{ label: '删除', danger: true, onClick: () => setConfirm(it) }] : []),
+              { label: '删除', danger: true, onClick: () => setConfirm(it) },
             ]} />
           </div>
         </div>
@@ -138,7 +138,7 @@ export function Todos() {
         </>} />}
 
       {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}
-      {confirm && <Confirm text={`删除历史事项「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text={`删除待办「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
     </div>
   )
 }

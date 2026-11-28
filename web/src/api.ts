@@ -103,6 +103,10 @@ export const api = {
   listFiles: (lib: string, groupId = '', ungrouped = false) =>
     request<any[]>(`/files/list/${lib}${ungrouped ? '?ungrouped=1' : groupId ? '?group_id=' + encodeURIComponent(groupId) : ''}`),
   deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
+  renameFile: (id: string, name: string, lib: string) =>
+    request<{ ok: boolean; name: string }>(`/files/${id}/name`, {
+      method: 'PATCH', body: JSON.stringify({ name, library_type: lib }),
+    }),
   listGroups: (lib: string) => request<any[]>(`/files/groups/${lib}`),
   createGroup: (name: string, lib: string) => request<any>('/files/groups', { method: 'POST', body: JSON.stringify({ name, library_type: lib }) }),
   renameGroup: (id: string, name: string, lib: string) => request<any>(`/files/groups/${id}`, { method: 'PATCH', body: JSON.stringify({ name, library_type: lib }) }),

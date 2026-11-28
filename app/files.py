@@ -1,4 +1,4 @@
-"""文件服务：上传（含粘贴图片）、预览白名单、下载、分组。"""
+"""文件服务：上传（含粘贴图片）、预览白名单、下载、重命名、分组。"""
 import mimetypes
 import re
 import uuid
@@ -66,6 +66,27 @@ def _sanitize_filename(name: str | None) -> str:
     name = _CTRL_RE.sub("", name)
     name = name.replace("\\", "/").split("/")[-1].strip() or "unnamed"
     return name[:_FILENAME_MAX]
+
+
+_BAD_RENAME_RE = re.compile(r"[\x00-\x1f\x7f/\\]")
+
+
+def _validate_rename_name(raw) -> str:
+    """重命名的名称同时用于展示与下载响应头，必须拒绝控制字符 / 路径分隔符。
+
+    与上传不同，这里不静默截断或改写用户输入：非法内容直接 400，
+    避免界面上显示的名字与用户刚输入的不一致。
+    """
+    if not isinstance(raw, str):
+        raise HTTPException(400, "文件名格式不正确")
+    name = raw.strip()
+    if not name:
+        raise HTTPException(400, "文件名不能为空")
+    if len(name) > _FILENAME_MAX:
+        raise HTTPException(400, f"文件名不能超过 {_FILENAME_MAX} 个字符")
+    if name in (".", "..") or _BAD_RENAME_RE.search(name):
+        raise HTTPException(400, "文件名不能包含路径分隔符或控制字符")
+    return name
 
 
 def _dir_for(library_type: str):
@@ -329,6 +350,32 @@ def delete_group(group_id: str, _=Depends(require_auth)):
         conn.execute("DELETE FROM groups WHERE id=?", (group_id,))
         conn.commit()
         return {"ok": True, "moved": moved}
+    finally:
+        conn.close()
+
+
+@router.patch("/{file_id}/name")
+def rename_file(file_id: str, payload: dict, _=Depends(require_auth)):
+    """改资料库里的显示名（同时是下载文件名），磁盘存储名与内容始终不变。
+
+    files 表不开放通用 /api/data 写入，这里走专用接口并校验资料库归属，
+    避免前端在「资料库 / 工作资料库 / 私档」之间误改其它库的文件。
+    """
+    name = _validate_rename_name(payload.get("name"))
+    lib = payload.get("library_type")
+    if lib is not None and lib not in ("library", "work_library", "vault"):
+        raise HTTPException(400, "unknown library_type")
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT library_type FROM files WHERE id=?", (file_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "文件不存在")
+        if lib is not None and lib != row["library_type"]:
+            raise HTTPException(400, "不能跨资料库修改文件")
+        conn.execute("UPDATE files SET original_name=? WHERE id=?", (name, file_id))
+        conn.commit()
+        return {"ok": True, "name": name}
     finally:
         conn.close()
 
