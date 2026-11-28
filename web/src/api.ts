@@ -1,5 +1,11 @@
 import type { Item, Page } from './types'
 
+/** 部署预览的三种结果：MD 原文、真实 PDF、无 PDF 渲染能力时的 A4 版式 HTML。 */
+export type DeploymentPreview =
+  | { kind: 'md'; text: string }
+  | { kind: 'pdf'; blob: Blob }
+  | { kind: 'html'; html: string }
+
 const BASE = '/api'
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -142,6 +148,19 @@ export const api = {
     }
     await saveResponse(res)
     return 'downloaded'
+  },
+  /** 部署预览：只读拉取与导出同源的内容，不触发下载 / 打印；导出逻辑保持不变 */
+  previewDeployment: async (id: string, fmt: 'md' | 'pdf'): Promise<DeploymentPreview> => {
+    const res = await fetch(BASE + `/export/deployment/${id}/preview/${fmt}`, { credentials: 'same-origin' })
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `预览加载失败 ${res.status}`)
+    }
+    if (fmt === 'md') return { kind: 'md', text: await res.text() }
+    if (res.headers.get('X-Preview-Fallback') === 'html') return { kind: 'html', html: await res.text() }
+    return { kind: 'pdf', blob: await res.blob() }
   },
   exportMindmap: (id: string) => api.downloadExport(`/export/mindmap/${id}/md`),
   backups: () => request<any[]>('/system/backups'),

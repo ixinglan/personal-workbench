@@ -1,4 +1,4 @@
-"""导出：部署记录 / 脑图 的 MD 与 PDF。"""
+"""导出与预览：部署记录 / 脑图 的 MD 与 PDF。"""
 import html
 import logging
 import re
@@ -179,6 +179,62 @@ def export_deployment(did: str, fmt: str, _=Depends(require_auth)):
             pdf, media_type="application/pdf",
             headers={"Content-Disposition": disposition},
         )
+
+
+# ---- 部署预览：只复用上面的内容生成函数，输出 inline 响应；导出端点保持原样 ----
+_PREVIEW_HEADERS = {
+    "Content-Disposition": "inline",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+}
+# 无 PDF 渲染能力时，给导出 HTML 套一张 A4 纸，让「PDF 版式」在屏幕上看得出纸张效果
+_PAPER_CSS = (
+    "<style>"
+    "html,body{background:#E9E7E1}body{margin:0;padding:24px}"
+    ".wb-paper{box-sizing:border-box;width:794px;min-height:1123px;margin:0 auto;"
+    "padding:56px 60px;background:#fff;box-shadow:0 6px 24px rgba(31,30,27,.16)}"
+    "@media(max-width:860px){body{padding:12px}.wb-paper{width:100%;min-height:0;padding:28px 24px}}"
+    "</style>"
+)
+
+
+def _paper_preview_html(doc: str) -> str:
+    """把导出用的排版 HTML 包进纸张容器（deployment_html 结构固定，只做三处替换）。"""
+    return (
+        doc.replace("</head>", _PAPER_CSS + "</head>", 1)
+        .replace("<body>", '<body><div class="wb-paper">', 1)
+        .replace("</body>", "</div></body>", 1)
+    )
+
+
+@router.get("/deployment/{did}/preview/md")
+def preview_deployment_md(did: str, _=Depends(require_auth)):
+    """MD 预览：与导出 MD 完全同源的原文，前端自行排版 / 查看源码。"""
+    dep, steps, server_name = _load_deployment(did)
+    return Response(
+        deployment_md(dep, steps, server_name),
+        media_type="text/plain; charset=utf-8",
+        headers={**_PREVIEW_HEADERS},
+    )
+
+
+@router.get("/deployment/{did}/preview/pdf")
+def preview_deployment_pdf(did: str, _=Depends(require_auth)):
+    """PDF 预览：优先给真实 PDF；本地缺 pango/cairo 时回退成 A4 版式 HTML。"""
+    dep, steps, server_name = _load_deployment(did)
+    doc = deployment_html(dep, steps, server_name)
+    try:
+        from weasyprint import HTML
+        pdf = HTML(string=doc).write_pdf()
+    except Exception as e:
+        # 与导出降级同一份 HTML，预览侧只多一层纸张外观，不改动导出内容
+        logger.warning("部署 PDF 预览降级为 A4 版式：%s", e)
+        return Response(
+            _paper_preview_html(doc), media_type="text/html; charset=utf-8",
+            headers={**_PREVIEW_HEADERS, "X-Preview-Fallback": "html",
+                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"},
+        )
+    return Response(pdf, media_type="application/pdf", headers={**_PREVIEW_HEADERS})
 
 
 @router.get("/mindmap/{mid}/md")

@@ -1188,6 +1188,33 @@ body.wb-layer-open { overflow: hidden; }
   .markdown-preview h2 { font-size: var(--fs-1); }
 }
 
+/* ---- 部署预览：Markdown / PDF 两种形式，头尾固定、正文区滚动 ---- */
+.modal.deployment-preview-modal {
+  display: flex; flex-direction: column; overflow: hidden;
+  width: min(1000px, 94vw); max-height: min(90vh, 900px);
+}
+.deployment-preview-modal > h3 { flex: none; }
+.deployment-preview-modal .file-preview-toolbar { flex: none; }
+.deployment-preview-modal .file-preview-hint { margin: 0 0 0 auto; }
+.deployment-preview-body {
+  flex: 1 1 auto; min-height: 260px; overflow: auto; overscroll-behavior: contain;
+  padding: 14px 16px; background: var(--color-bg);
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.deployment-preview-body.is-rendered { padding: 24px clamp(16px, 4vw, 36px); background: var(--color-surface-2); }
+/* PDF / A4 版式由 iframe 自己滚动，外层不再套一层滚动条 */
+.deployment-preview-body.is-document { padding: 0; overflow: hidden; background: #fff; }
+.deployment-preview-frame { display: block; width: 100%; height: 100%; min-height: 56vh; border: 0; background: #fff; }
+.deployment-preview-error {
+  min-height: 180px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 12px;
+}
+.deployment-preview-modal .modal-foot { flex: none; position: static; margin-top: 12px; background: transparent; }
+@media (max-width: 600px) {
+  .modal.deployment-preview-modal { width: 100%; max-height: 94vh; }
+  .deployment-preview-frame { min-height: 60vh; }
+}
+
 /* ---- 脑图只读预览：与编辑器同布局的静态矢量图 ---- */
 .mm-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .mm-card { display: flex; flex-direction: column; min-height: 132px; }
