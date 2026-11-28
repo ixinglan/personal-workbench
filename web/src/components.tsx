@@ -906,6 +906,16 @@ export function DateField({
   )
 }
 
+/** 密码显隐图标：revealed 时叠加斜线；服务器与站点簿共用。 */
+export function EyeIcon({ revealed }: { revealed: boolean }) {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+    aria-hidden="true" focusable="false">
+    <path d="M2 8s2.6-4 6-4 6 4 6 4-2.6 4-6 4-6-4-6-4Z" strokeLinejoin="round" />
+    <circle cx="8" cy="8" r="1.7" />
+    {revealed && <path d="M3 13 13 3" strokeLinecap="round" />}
+  </svg>
+}
+
 function CopyIcon() {
   return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
     aria-hidden="true" focusable="false">

@@ -23,12 +23,19 @@ SCHEMAS = {
             ("08", "脑图", "思维导图", "MINDMAP", 8, 1, "canvas", 0),
             ("09", "私档", "私人档案", "PRIVATE VAULT", 9, 1, "vault", 0),
             ("10", "日报", "工作日报", "DAILY REPORT", 10, 1, "report", 0),
+            ("11", "站点簿", "常用站点与账号", "SITE BOOK", 11, 1, "sites", 1),
         ],
     },
     "servers": {"columns": {
         "id": "TEXT PRIMARY KEY", "ip": "TEXT NOT NULL", "port": "TEXT", "username": "TEXT",
         "password": "TEXT", "purpose": "TEXT", "note": "TEXT", "env": "TEXT",
         "expiry_date": "TEXT", "tags": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }, "encrypted": ["password"]},
+    # 站点簿：密码与服务器密码共用 Fernet 加密，链接由 crud 层做协议白名单校验
+    "sites": {"columns": {
+        "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "url": "TEXT NOT NULL",
+        "username": "TEXT", "password": "TEXT", "scope": "TEXT", "tags": "TEXT",
+        "note": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
     "todos": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",

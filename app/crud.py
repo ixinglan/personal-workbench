@@ -5,6 +5,7 @@ import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -24,6 +25,7 @@ _CONTENT_FIELDS = {
     "notes": ["content", "images"],
     "tasks": ["description", "note", "next_step"],
     "servers": ["note"],
+    "sites": ["note"],
     "deployments": ["note"],
     "deployment_steps": ["command", "expected", "actual", "note", "images"],
     "work_reports": ["content"],
@@ -158,6 +160,7 @@ def overview(_=Depends(require_auth)):
         # 脑图 / 服务器 / 私档 / 文件
         mm_total = one("SELECT COUNT(*) FROM mindmaps")
         server_total = one("SELECT COUNT(*) FROM servers")
+        site_total = one("SELECT COUNT(*) FROM sites")
         file_total = one("SELECT COUNT(*) FROM files")
         vault_total = one("SELECT COUNT(*) FROM files WHERE library_type='vault'")
 
@@ -187,6 +190,7 @@ def overview(_=Depends(require_auth)):
             "deployments": {"total": dep_total, "week": dep_week},
             "mindmaps": {"total": mm_total},
             "servers": {"total": server_total},
+            "sites": {"total": site_total},
             "files": {"total": file_total, "vault": vault_total},
             "trend": trend,
         }
@@ -326,6 +330,32 @@ def _order_by(table: str) -> str:
     return ", ".join(parts)
 
 
+_SITE_URL_MAX = 2000
+
+
+def _validate_site(clean: dict, partial: bool):
+    """站点簿写入校验：名称/链接必填，链接只允许 http/https，归属限个人/工作。
+
+    前端会把链接渲染成 <a target="_blank">，后端必须独立拦住 javascript: 等协议，
+    防止绕过界面直接调 API 存入危险链接。
+    """
+    if "name" in clean:
+        clean["name"] = str(clean.get("name") or "").strip()
+        if not clean["name"]:
+            raise HTTPException(400, "站点名称不能为空")
+    elif not partial:
+        raise HTTPException(400, "站点名称不能为空")
+    if not partial or "url" in clean:
+        url = str(clean.get("url") or "").strip()
+        parsed = urlparse(url)
+        if (not url or len(url) > _SITE_URL_MAX or parsed.scheme.lower() not in ("http", "https")
+                or not parsed.netloc or re.search(r"\s", url)):
+            raise HTTPException(400, "站点链接只支持 http/https 完整地址")
+        clean["url"] = url
+    if "scope" in clean and clean["scope"] not in ("personal", "work", "", None):
+        raise HTTPException(400, "站点归属只能是个人 / 工作")
+
+
 def _read_body(table: str, payload: dict, partial=False):
     allowed = _columns(table)
     clean = {k: v for k, v in payload.items() if k in allowed and k not in _SERVER_COLUMNS}
@@ -336,11 +366,19 @@ def _read_body(table: str, payload: dict, partial=False):
         # 用能否解密判断，而非前缀猜测；合法密文保持原样，明文一律加密
         if not is_encrypted(str(clean[key])):
             clean[key] = encrypt(str(clean[key]))
-    # 编辑时留空的加密字段视为"不修改"，从更新集中剔除
+    # 编辑时留空的加密字段默认视为"不修改"；显式带 clear_fields 才能清空，
+    # 既保留服务器密码的既有语义，也让站点密码可以被真正删除。
+    clear = payload.get("clear_fields")
+    clear_keys = clear if isinstance(clear, list) else []
     if partial:
         for key in enc:
             if key in clean and not clean[key]:
-                clean.pop(key)
+                if key in clear_keys:
+                    clean[key] = ""
+                else:
+                    clean.pop(key)
+    if table == "sites":
+        _validate_site(clean, partial)
     return clean
 
 

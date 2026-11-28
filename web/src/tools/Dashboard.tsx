@@ -12,6 +12,7 @@ interface Overview {
   deployments: { total: number; week: number }
   mindmaps: { total: number }
   servers: { total: number }
+  sites: { total: number }
   files: { total: number; vault: number }
   trend: Record<string, number>
 }
@@ -97,6 +98,7 @@ export function Dashboard() {
             <StatBlock label="部署" value={d?.deployments.total ?? '—'} sub={`近7日 ${d?.deployments.week ?? 0}`} />
             <StatBlock label="脑图" value={d?.mindmaps.total ?? '—'} sub="思维导图" />
             <StatBlock label="服务器" value={d?.servers.total ?? '—'} sub="已登记" />
+            <StatBlock label="站点簿" value={d?.sites?.total ?? '—'} sub="常用入口" />
             <StatBlock label="私档文件" value={d?.files.vault ?? '—'} sub={`资料库文件 ${(d?.files.total ?? 0) - (d?.files.vault ?? 0)}`} />
           </div>
         </div>

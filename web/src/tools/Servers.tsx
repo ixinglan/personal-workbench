@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, PasteTextarea, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -12,15 +12,6 @@ const ENV_OPTS = [
 ]
 
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
-
-function EyeIcon({ revealed }: { revealed: boolean }) {
-  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
-    aria-hidden="true" focusable="false">
-    <path d="M2 8s2.6-4 6-4 6 4 6 4-2.6 4-6 4-6-4-6-4Z" strokeLinejoin="round" />
-    <circle cx="8" cy="8" r="1.7" />
-    {revealed && <path d="M3 13 13 3" strokeLinecap="round" />}
-  </svg>
-}
 
 export function Servers() {
   const [items, setItems] = useState<Item[]>([])
