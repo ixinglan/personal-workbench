@@ -251,6 +251,8 @@ def todos_view(scope: str, _=Depends(require_auth)):
             "open": public(open_order(open_items)),
             "recent": public(done_order(recent)),
             "history": public(done_order(history)),
+            # 前端与后端用同一天基准判断超期/今天，避免两端时区不一致差一天
+            "today": today,
         }
     finally:
         conn.close()

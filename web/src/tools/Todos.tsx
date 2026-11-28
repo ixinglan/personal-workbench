@@ -5,21 +5,20 @@ import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
 
-/** 截止日与今天相差的天数：<0 超期、0 今天、>0 未来；空/非法日期返回 null。 */
-function dayDiff(due: string): number | null {
+/** 截止日与服务端「今天」相差的天数：<0 超期、0 今天、>0 未来；空/非法日期返回 null。 */
+function dayDiff(due: string, today: string): number | null {
   const day = String(due || '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
-  const now = new Date()
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const ms = new Date(day + 'T00:00:00').getTime()
-  if (Number.isNaN(ms)) return null
-  // 取整抵消夏令时造成的 23/25 小时偏差
-  return Math.round((ms - start.getTime()) / 86400000)
+  const base = String(today || '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{4}-\d{2}-\d{2}$/.test(base)) return null
+  const [y1, m1, d1] = day.split('-').map(Number)
+  const [y2, m2, d2] = base.split('-').map(Number)
+  // 用 UTC 纯日期相减：排序与提醒共用服务端基准，浏览器时区不同也不会差一天
+  return Math.round((Date.UTC(y1, m1 - 1, d1) - Date.UTC(y2, m2 - 1, d2)) / 86400000)
 }
 
 export function Todos() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.todos.scope', 'personal', persistedValue.oneOf('personal', 'work'))
-  const [view, setView] = useState<any>({ open: [], recent: [], history: [] })
+  const [view, setView] = useState<any>({ open: [], recent: [], history: [], today: '' })
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [confirmComplete, setConfirmComplete] = useState<any>(null)
@@ -65,7 +64,7 @@ export function Todos() {
     const list = tab === 'open' ? open : tab === 'recent' ? recent : history
     if (list.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
     return <div className="scroll-list data-rows">{list.map(it => {
-      const diff = tab === 'open' ? dayDiff(it.due_date || '') : null
+      const diff = tab === 'open' ? dayDiff(it.due_date || '', view.today || '') : null
       const overdue = diff !== null && diff < 0
       const dueToday = diff === 0
       const desc = contentSummary(it.description)
