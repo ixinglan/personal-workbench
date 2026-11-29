@@ -680,7 +680,8 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
     """列表侧栏 / 标签栏的轻量聚合：只扫描必要列，不返回正文或 data_json。
 
     主列表已按页取数，页面不能再靠全量 items 统计标签、状态、归属与最大序号。
-    tags 为当前维度筛选下的计数，all_tags 是全表候选，供表单快填。
+    tags 为当前维度筛选下的计数，all_tags 是全表候选，供表单快填；
+    notes 额外按归属分组返回 tags_by_scope，让个人 / 工作各自维护标签库。
     """
     table = _table(table)
     qp = dict(request.query_params)
@@ -703,14 +704,21 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
             return {t for t in re.split(r"[,，\s]+", raw or "") if t}
 
         tags, all_tags, scopes = {}, set(), {}
+        # notes 把归属写在 tags 里，标签库按归属分开维护；其它表不按 tags 区分归属
+        by_scope = {"personal": set(), "work": set()}
         if "tags" in cols:
             for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}{clause}", values):
                 for t in tokenize(r["t"]):
                     tags[t] = tags.get(t, 0) + 1
                     if t in ("personal", "work"):
                         scopes[t] = scopes.get(t, 0) + 1
+            # 复用全表扫描：按归属汇总自由标签，不受分类 / 搜索 / 选中标签影响
             for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}"):
-                all_tags |= tokenize(r["t"])
+                tokens = tokenize(r["t"])
+                all_tags |= tokens
+                if table == "notes":
+                    owner = "work" if "work" in tokens else "personal"
+                    by_scope[owner].update(t for t in tokens if t not in ("personal", "work"))
         if "scope" in cols:
             scopes = {
                 r["k"]: r["n"] for r in conn.execute(
@@ -749,6 +757,7 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
             "total_all": total_all,
             "tags": tags,
             "all_tags": sorted(all_tags),
+            "tags_by_scope": {k: sorted(v) for k, v in by_scope.items()},
             "scopes": scopes,
             "done": group_counts("done_flag"),
             "statuses": group_counts("status"),

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, Popover, SideCard, TagField, TagTabs, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
@@ -39,7 +39,16 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const [detail, setDetail] = useState<any>(null)
   const [q, setQ] = usePersistedState('wb.ui.v1.notes.excerpts.q', '', persistedValue.text())
   const [scope, setScope] = usePersistedState('wb.ui.v1.notes.excerpts.scope', 'all', persistedValue.oneOf('all', 'personal', 'work'))
-  const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.notes.excerpts.activeTag', '', persistedValue.text(100))
+  // 标签设置按归属隔离：选中项、标签库、拖动顺序都各存各的，切回来恢复该归属上次的筛选
+  const [activeTags, setActiveTags] = usePersistedState<Record<string, string>>(
+    'wb.ui.v1.notes.excerpts.activeTags', {},
+    v => v !== null && typeof v === 'object' && !Array.isArray(v)
+      && Object.values(v).every(x => typeof x === 'string' && x.length <= 100)
+  )
+  const activeTag = activeTags[scope] || ''
+  const setActiveTag = useCallback((tag: string) => {
+    setActiveTags(m => ({ ...m, [scope]: tag }))
+  }, [scope, setActiveTags])
   const [exportOpen, setExportOpen] = useState(false)
   const [exportBusy, setExportBusy] = useState('')
   const exportRef = useRef<HTMLDivElement>(null)
@@ -52,10 +61,20 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   }
   const { items, total, page, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList('notes',
     filters, `wb.ui.v1.notes.${tab}.${scope}`, [q, activeTag])
-  // 标签只在当前分类 + 归属下有效：切维度后残留的标签会自动回到「全部」，避免整页假空
+  // 当前归属自己的标签库：个人 / 工作互不串用，「全部」视图才合并两边
+  const scopeTabTags = useMemo(() => {
+    const by = meta.tags_by_scope || {}
+    const list = scope === 'all' ? [...(by.personal || []), ...(by.work || [])] : (by[scope] || [])
+    return Array.from(new Set(list)).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  }, [meta.tags_by_scope, scope])
+  // 当前归属 + 当前分类下的标签计数；标签栏按标签库展示，计数为 0 的仍可点可排序
+  const tagCounts = Object.fromEntries(
+    Object.entries(meta.tags).filter(([t]) => !SCOPE_KEYS.includes(t))
+  )
+  // 标签库是全表按归属汇总的，不含分类 / 搜索维度：切分类时不会误清选中项
   useEffect(() => {
-    if (metaReady && activeTag && !(activeTag in meta.tags)) setActiveTag('')
-  }, [metaReady, meta.tags, activeTag, setActiveTag])
+    if (metaReady && activeTag && !scopeTabTags.includes(activeTag)) setActiveTag('')
+  }, [metaReady, scopeTabTags, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
@@ -77,17 +96,14 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     reload(); toast(it.done_flag === '1' ? '已移回未整理' : '已标记整理完成')
   }
 
-  /** 新建时按当前归属与标签预填：选中「工作」就是工作，当前标签也自动带上 */
+  /** 新建时按当前归属预填：只在明确的归属视图下带上该视图选中的标签 */
   const openNew = () => setEdit({
     ...EMPTY,
-    tags: joinTags(scope === 'all' ? 'personal' : scope, activeTag),
+    tags: joinTags(scope === 'all' ? 'personal' : scope, scope === 'all' ? '' : activeTag),
   })
 
-  const tagCounts = Object.fromEntries(
-    Object.entries(meta.tags).filter(([t]) => !SCOPE_KEYS.includes(t))
-  )
-  // 快填列出全模块自由标签（跨子标签、跨归属）；筛选栏计数按当前维度
-  const allTags = meta.all_tags.filter(t => !SCOPE_KEYS.includes(t))
+  // 表单快填按「记录自身归属」取标签库，编辑工作摘录时不会列出个人专属标签
+  const editTagCandidates = (meta.tags_by_scope || {})[scopeOf(edit?.tags)] || []
   const pageRows = slice(items)
   // 未整理 / 已整理按当前归属全量计数，「当前显示」含搜索与标签筛选
   const unarranged = meta.done['0'] || 0
@@ -131,8 +147,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           </div>
           <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={openNew}>＋ 新建</button>
         </div>
-        <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
-          onSelect={setActiveTag} orderKey="wb.ui.v1.notes.excerpts.tagOrder" />
+        <TagTabs key={scope} tags={scopeTabTags} counts={tagCounts} total={meta.total} active={activeTag}
+          onSelect={setActiveTag} orderKey={`wb.ui.v1.notes.excerpts.${scope}.tagOrder`} />
         {!loaded ? null : items.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
           : <div className="scroll-list data-rows" key={page}>
@@ -184,7 +200,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
               onChange={v => setEdit({ ...edit, tags: joinTags(v, edit.tags) })} />
           </Field>
         </div>
-        <TagField value={freeTags(edit.tags).join(', ')} existing={allTags}
+        <TagField label={`标签 · ${scopeOf(edit.tags) === 'work' ? '工作' : '个人'}`}
+          value={freeTags(edit.tags).join(', ')} existing={editTagCandidates}
           placeholder="多个标签用逗号分隔，例如：产品, 灵感"
           onChange={v => setEdit({ ...edit, tags: joinTags(scopeOf(edit.tags), v) })} />
         <Field label="内容 / 摘录"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={6} /></Field>

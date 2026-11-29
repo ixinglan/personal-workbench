@@ -1140,7 +1140,7 @@ export function usePagination(total: number, key: string, resetKeys: unknown[] =
 }
 
 const EMPTY_META: ListMeta = {
-  total: 0, total_all: 0, tags: {}, all_tags: [], scopes: {},
+  total: 0, total_all: 0, tags: {}, all_tags: [], tags_by_scope: {}, scopes: {},
   done: {}, statuses: {}, envs: {}, max_sort_order: {}, sort_orders: {},
 }
 

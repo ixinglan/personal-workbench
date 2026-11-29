@@ -27,6 +27,8 @@ export interface ListMeta {
   total_all: number
   tags: Record<string, number>
   all_tags: string[]
+  /** 按归属分组的标签库：随记用 tags 承载归属，个人 / 工作各维护一套 */
+  tags_by_scope: Record<string, string[]>
   scopes: Record<string, number>
   done: Record<string, number>
   statuses: Record<string, number>
