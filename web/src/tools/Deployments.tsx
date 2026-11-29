@@ -298,7 +298,9 @@ export function Deployments() {
           </div>}
         </>}
       </div>
-      <div className="side"><SideCard label="记录数" value={items.length} hint="可预览、可导出指导文档" /><div className="paste-hint">步骤以时间线呈现，命令可一键复制；「预览」可在 Markdown 排版与 PDF 版式间切换，导出 MD / PDF 后可直接作为部署指导文档，文件名用部署名。</div></div>
+      <div className="side">
+        <SideCard label="记录数" value={items.length} hint="可预览、可导出指导文档" />
+      </div>
 
       {edit && <Modal title={edit.id ? '编辑部署记录' : '新建部署记录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>

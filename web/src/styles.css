@@ -266,6 +266,8 @@ h1, h2, h3 { margin: 0; }
 
 /* ---------- layout / cards / metrics ---------- */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: var(--space-4); align-items: start; }
+/* 侧栏内容移除后，主列表吃满整行（特异性高于各断点里的 .layout 规则） */
+.layout.layout-full { grid-template-columns: minmax(0, 1fr); }
 .main-col { min-width: 0; }
 .side { display: flex; flex-direction: column; gap: 12px; margin-top: var(--space-5); }
 .side > *:nth-child(even) { transform: translateY(12px); }

@@ -168,7 +168,6 @@ export function Tasks() {
         <SideCard label="任务总数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="进行中" value={byStatus('进行中').length + byStatus('运行中').length} hint="含运行中" />
         <SideCard label="已完成" value={byStatus('已完成').length} hint="进度 100 自动完成" />
-        <div className="paste-hint">卡片按排序序号正序排列；新建时填写序号，之后可按住卡片上的 ⠿ 拖动调整顺序。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑任务' : '新增任务'} onClose={() => setEdit(null)}>

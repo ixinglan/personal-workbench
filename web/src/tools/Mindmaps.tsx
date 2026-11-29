@@ -726,7 +726,6 @@ export function Mindmaps() {
     </div>
     <div className="side">
       <SideCard label="脑图数" value={maps.length} hint="画布 / 大纲双模式" />
-      <div className="paste-hint" role="note">数据存本项目 SQLite；列表可直接预览画布同形态脑图，支持 MD / PNG / SVG 导出；编辑自动保存（800ms 防抖）。按 F 放大为专注窗口。</div>
     </div>
 
     {/* 专注遮罩与 Esc 栈：点击遮罩或按 Esc 还原，Modal 仍在其上层 */}

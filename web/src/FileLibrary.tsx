@@ -325,11 +325,10 @@ function FileRenameInput({ initial, onCommit, onCancel }: {
 
 /** 资料库 / 工作资料库 / 私档共用：分组管理 + 文件上传 + 预览 + 重命名 + 移动。 */
 export function FileLibraryPanel({
-  mode, layout = 'grid', hint,
+  mode, layout = 'grid',
 }: {
   mode: LibraryMode
   layout?: 'grid' | 'table'
-  hint?: string
 }) {
   const [view, setView] = useState<'grid' | 'table'>(layout)
   useEffect(() => {
@@ -541,7 +540,7 @@ export function FileLibraryPanel({
   )
 
   return (
-    <div className="layout">
+    <div className="layout layout-full">
       <div className="main-col">
         <div className="toolbar">
           <input className="input" placeholder="新分组名" value={newGroup}
@@ -666,8 +665,6 @@ export function FileLibraryPanel({
           </div>
         </div>
       </div>
-      <div className="side"><div className="paste-hint">{hint || '点击文件名即可原地重命名；分组可拖动排序，文件支持预览、全选后批量改组或批量删除，删除后不可恢复。'}</div></div>
-
       {rename && <Modal title="重命名分组" onClose={() => setRename(null)}>
         <Field label="分组名"><input className="input" value={renameValue} onChange={e => setRenameValue(e.target.value)} /></Field>
         <div className="modal-foot">

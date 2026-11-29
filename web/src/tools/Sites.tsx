@@ -252,7 +252,6 @@ export function Sites() {
             {o.label} · {items.filter(it => (it.scope || 'personal') === o.key).length}
           </div>)}
         </div>
-        <div className="paste-hint">点击卡片空白处会在新标签页打开站点，本地 HTML 静态文件也可以作为入口；账号密码加密存储，默认掩码显示，点眼睛可查看、可复制。标签点一下即可筛选；卡片按排序序号正序排列，按住 ⠿ 可拖动调整。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑站点' : '新增站点'} onClose={() => setEdit(null)}>

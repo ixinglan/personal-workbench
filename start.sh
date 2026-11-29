@@ -22,7 +22,7 @@ case "$ACTION" in
     ;;
   restart)
     echo ">> 备份当前数据"
-    docker compose exec -T workbench .venv/bin/python -c "from app.backup import backup; backup()" 2>/dev/null || true
+    # docker compose exec -T workbench .venv/bin/python -c "from app.backup import backup; backup()" 2>/dev/null || true
     echo ">> 重打镜像并重启（不删数据卷）"
     docker compose build && docker compose up -d
     ;;

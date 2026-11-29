@@ -117,7 +117,6 @@ export function Todos() {
       <div className="side">
         <SideCard label="进行中" value={view.open.length} hint={scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="近 7 日完成" value={view.recent.length} hint="紧凑行展示" />
-        <div className="paste-hint">完成时间超过 7 天自动沉入历史；历史不自动清理。超期事项置顶标红并显示超期天数，今天到期高亮，其余按截止日正序；同一天按创建时间倒序。行内只显示一行摘要，点「查看详情」看完整描述与附图；「⋯」里可编辑、恢复或删除。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>

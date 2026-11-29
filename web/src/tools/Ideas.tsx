@@ -124,7 +124,6 @@ export function Ideas() {
         <SideCard label="灵感总数" value={items.length} hint="持续积累" />
         <SideCard label="已成文" value={items.filter(i => i.done_flag === '1').length} hint="已打标" />
         <SideCard label="标签数" value={allTags.length} hint="按标签快速筛选" />
-        <div className="paste-hint">截图可直接粘贴，图片会随灵感一起保存；点标签即可筛选，拖动标签可调整顺序。新建时可点「已有标签」快速填写，当前标签下新建会自动带上该标签。列表只显示一行摘要，点「查看详情」看全文与图片，「⋯」里可编辑或删除；已成文可随时标记。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>

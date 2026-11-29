@@ -115,10 +115,6 @@ function DailyReports() {
 
   return (
     <>
-      <div className="toolbar">
-        <span className="paste-hint">按天记录当天工作；右侧小日历可快速跳转日期。</span>
-      </div>
-
       <div className="daily-layout">
         <div className="daily-main">
           <div className="card report-main-card">
@@ -250,10 +246,9 @@ function WeeklyReports() {
 
   return (
     <>
-      <div className="layout">
+      <div className="layout layout-full">
         <div className="main-col">
           <div className="toolbar">
-            <span className="paste-hint" style={{ flex: 1 }}>按周记录，列表按时间倒序。</span>
             <button className="btn btn-primary" aria-label="新建周报" title="新建周报" onClick={newReport}>＋ 新建</button>
           </div>
           {!loaded ? null : reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「新建」开始</div> : (
@@ -278,9 +273,6 @@ function WeeklyReports() {
               })}
             </div>
           )}
-        </div>
-        <div className="side">
-          <div className="paste-hint">周报独立成文，倒序排列。数据保存在本地 SQLite。</div>
         </div>
       </div>
 

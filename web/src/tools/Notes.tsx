@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, SideCard, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -71,6 +71,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     const hitQ = (i.content || '').toLowerCase().includes(q.toLowerCase())
     return hitState && hitScope && hitQ
   })
+  // 统计口径与待办一致：全量计数不随搜索 / 归属筛选变化，「当前显示」单独列出
+  const unarranged = items.filter(i => (i.done_flag || '0') === '0').length
+  const arranged = items.filter(i => (i.done_flag || '0') === '1').length
 
   /** 导出当前筛选结果（或单条）：顺序与页面一致，PDF 降级时打开打印窗口 */
   const runExport = async (fmt: 'md' | 'pdf', rows: any[] = filtered) => {
@@ -142,7 +145,11 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
             })}
           </div>}
       </div>
-      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；未整理与已整理分 tab 管理，两个 tab 都支持个人 / 工作筛选。列表只显示一行摘要，点「查看详情」看全文、图片与来源，「⋯」里可编辑、单条导出或删除。工具栏「导出」把当前筛选结果整体导出为 MD / PDF；PDF 在缺少渲染组件时会打开打印窗口，选择「另存为 PDF」即可。</div></div>
+      <div className="side">
+        <SideCard label="未整理" value={unarranged} hint={scope === 'all' ? '全部' : scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="已整理" value={arranged} hint="已归档" />
+        <SideCard label="当前显示" value={filtered.length} hint="含搜索与筛选" />
+      </div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
         <div className="form-grid">

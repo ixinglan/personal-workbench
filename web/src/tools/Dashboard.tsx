@@ -233,7 +233,6 @@ export function Dashboard() {
           <div className="dash-status"><span>数据</span><strong>本地 SQLite</strong></div>
           <div className="dash-status"><span>访问</span><strong>口令保护</strong></div>
           <div className="dash-status"><span>版本</span><strong>v1.0</strong></div>
-          <div className="paste-hint">数据保存在本地挂载卷，重打镜像不丢失。</div>
         </div>
         <SideCard label="工具数" value={tools.length ? tools.filter(t => t.visible).length : '—'} hint="可在管理中显隐" />
         <div className="card dash-side-card">

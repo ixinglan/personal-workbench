@@ -598,7 +598,6 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
   }
   return (
     <Modal title="工具管理" onClose={onClose}>
-      <div className="paste-hint" style={{ marginBottom: 10 }}>右键 tab 可编辑名称与序号；此处控制显隐。</div>
       {tools.map(t => <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
         <span className="mono" style={{ color: 'var(--cinnabar)' }}>{t.id}</span>
         <span style={{ flex: 1 }}>{t.name} · {t.display_name}</span>
