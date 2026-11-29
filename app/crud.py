@@ -43,8 +43,23 @@ _PROTECTED_TABLES = {"files", "groups", "settings", "sessions"}
 _FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
 # 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
 _IMG_GRACE_HOURS = 24
-# 部署业务时间：空执行时间回退创建时间，overview / 列表共用同一口径
+# 部署业务时间：空执行时间回退创建时间，overview / 列表共用同一口径。
+# 统一截取到「日」或「分钟」再比较，避免 10/16/19 字符的历史值按字符串长短误判。
 _DEP_TIME = "COALESCE(NULLIF(executed_at,''), created_at, '')"
+_DEP_DAY = f"substr({_DEP_TIME}, 1, 10)"
+_DEP_MINUTE = f"substr({_DEP_TIME}, 1, 16)"
+_DEP_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?")
+
+
+def _normalize_executed_at(raw) -> str:
+    """落库统一为 YYYY-MM-DDTHH:mm：兼容历史纯日期、带秒、空格分隔的值。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    m = _DEP_TIME_RE.fullmatch(s)
+    if not m:
+        raise HTTPException(400, "执行时间格式不正确，请重新选择日期与时间")
+    return f"{m.group(1)}T{m.group(2) or '00:00'}"
 
 
 def _collect_img_ids(*texts):
@@ -135,6 +150,7 @@ def overview(_=Depends(require_auth)):
     conn = connect()
     try:
         cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+        cutoff_day = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
         today = datetime.now().strftime("%Y-%m-%d")
 
         def one(sql, *args):
@@ -156,7 +172,8 @@ def overview(_=Depends(require_auth)):
         note_done = one("SELECT COUNT(*) FROM notes WHERE done_flag='1'")
         # 部署
         dep_total = one("SELECT COUNT(*) FROM deployments")
-        dep_week = one(f"SELECT COUNT(*) FROM deployments WHERE {_DEP_TIME}>=?", cutoff)
+        # 部署按日期归档：与 cutoff_day 同口径比较，历史纯日期/带时分的值都不会被漏计
+        dep_week = one(f"SELECT COUNT(*) FROM deployments WHERE {_DEP_DAY}>=?", cutoff_day)
         # 脑图 / 服务器 / 私档 / 文件
         mm_total = one("SELECT COUNT(*) FROM mindmaps")
         server_total = one("SELECT COUNT(*) FROM servers")
@@ -167,7 +184,7 @@ def overview(_=Depends(require_auth)):
         # 最近部署
         last_dep = conn.execute(
             f"SELECT title, {_DEP_TIME} AS executed_at FROM deployments "
-            f"ORDER BY {_DEP_TIME} DESC, rowid DESC LIMIT 1"
+            f"ORDER BY {_DEP_MINUTE} DESC, rowid DESC LIMIT 1"
         ).fetchone()
 
         # 近 7 日各日完成待办数（迷你趋势）
@@ -312,10 +329,10 @@ def _order_by(table: str) -> str:
         return "COALESCE(updated_at, '') DESC, COALESCE(created_at, '') DESC, rowid DESC"
     cols = _columns(table)
     parts = []
-    # 部署记录常先建后补执行时间：空执行时间用创建时间兜底；历史值可能带时分，
-    # 统一只取日期部分比较，同日再按创建时间倒序
+    # 部署记录常先建后补执行时间：空执行时间用创建时间兜底；同日按执行时分排序，
+    # 同分钟再按创建时间倒序（值已统一到 YYYY-MM-DDTHH:mm）
     if table == "deployments" and "created_at" in cols:
-        parts.append("substr(COALESCE(NULLIF(executed_at,''), created_at, ''), 1, 10) DESC")
+        parts.append(f"{_DEP_MINUTE} DESC")
         parts.append("COALESCE(created_at, '') DESC")
         parts.append("rowid DESC")
         return ", ".join(parts)
@@ -333,12 +350,31 @@ def _order_by(table: str) -> str:
 _SITE_URL_MAX = 2000
 
 
-def _validate_site(clean: dict, partial: bool):
-    """站点簿写入校验：名称/链接必填，链接只允许 http/https，归属限个人/工作。
+def _valid_site_url(url: str) -> bool:
+    """与前端 WHATWG URL 解析保持同一套规则。
 
-    前端会把链接渲染成 <a target="_blank">，后端必须独立拦住 javascript: 等协议，
-    防止绕过界面直接调 API 存入危险链接。
+    urlparse 只做语法切分，不校验端口范围、IPv6 括号、userinfo；这些值后端一旦
+    收下，前端 new URL() 却会拒掉，卡片变成「链接不可用」且无法从编辑页保存。
     """
+    if not url or len(url) > _SITE_URL_MAX or "\\" in url or re.search(r"\s", url):
+        return False
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        return False
+    try:
+        # urlsplit 本身也会对非法 IPv6 字面量抛 ValueError，整段解析一并兜住
+        parsed = urlparse(url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return False
+        host = parsed.hostname
+        _ = parsed.port  # 端口越界 / 非数字会抛 ValueError
+        # 带账号信息的链接 host 显示与实际身份不符，前后端都不接受
+        return bool(host) and not parsed.username and not parsed.password
+    except ValueError:
+        return False
+
+
+def _validate_site(clean: dict, partial: bool):
+    """站点簿写入校验：名称/链接必填，链接只允许 http/https，归属限个人/工作。"""
     if "name" in clean:
         clean["name"] = str(clean.get("name") or "").strip()
         if not clean["name"]:
@@ -347,10 +383,8 @@ def _validate_site(clean: dict, partial: bool):
         raise HTTPException(400, "站点名称不能为空")
     if not partial or "url" in clean:
         url = str(clean.get("url") or "").strip()
-        parsed = urlparse(url)
-        if (not url or len(url) > _SITE_URL_MAX or parsed.scheme.lower() not in ("http", "https")
-                or not parsed.netloc or re.search(r"\s", url)):
-            raise HTTPException(400, "站点链接只支持 http/https 完整地址")
+        if not _valid_site_url(url):
+            raise HTTPException(400, f"站点链接需是完整的 http/https 地址（不超过 {_SITE_URL_MAX} 字符）")
         clean["url"] = url
     if "scope" in clean and clean["scope"] not in ("personal", "work", "", None):
         raise HTTPException(400, "站点归属只能是个人 / 工作")
@@ -377,6 +411,9 @@ def _read_body(table: str, payload: dict, partial=False):
                     clean[key] = ""
                 else:
                     clean.pop(key)
+    # 部署时间在服务端统一落库格式（前端控件与直接调 API 都走这里）
+    if table == "deployments" and "executed_at" in clean:
+        clean["executed_at"] = _normalize_executed_at(clean.get("executed_at"))
     if table == "sites":
         _validate_site(clean, partial)
     return clean

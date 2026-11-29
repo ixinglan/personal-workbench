@@ -7,14 +7,16 @@ const EMPTY = { name: '', url: '', username: '', password: '', scope: 'personal'
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
 const SCOPE_OPTS = [{ value: 'personal', label: '个人' }, { value: 'work', label: '工作' }]
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
+const SITE_URL_MAX = 2000
 
-/** 渲染成 <a> 之前再校验一次协议，防历史脏数据或直接改库写入 javascript: */
+/** 与后端 _valid_site_url 同规则：渲染成 <a> 之前再校验一次，防脏数据写入 javascript: */
 function safeUrl(raw: any): string {
   const url = String(raw || '').trim()
-  if (!/^https?:\/\/[^\s]+$/i.test(url)) return ''
+  if (!url || url.length > SITE_URL_MAX || url.includes('\\') || !/^https?:\/\/[^\s]+$/i.test(url)) return ''
   try {
     const p = new URL(url)
-    return p.protocol === 'http:' || p.protocol === 'https:' ? url : ''
+    // 浏览器 URL 解析会拒掉非法端口/IPv6，后端同步拒绝；userinfo 两边都不允许
+    return (p.protocol === 'http:' || p.protocol === 'https:') && !p.username && !p.password ? url : ''
   } catch { return '' }
 }
 
@@ -42,42 +44,54 @@ export function Sites() {
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
   const [clearPassword, setClearPassword] = useState(false)
+  // 弹窗打开时原记录是否存过密码：勾选「清除」会清空密码框，不能再用它判断是否显示该选项
+  const [editHadPassword, setEditHadPassword] = useState(false)
   // 首屏数据返回前不渲染空状态，避免切页瞬间闪一下「暂无站点」
   const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('sites', { size: 500 }).then(r => {
-    setItems(r.items)
-    // 最后一个带该标签的站点被删掉后，筛选条件自动回到「全部」
-    setActiveTag(t => {
-      if (!t) return t
-      const all = new Set<string>()
-      r.items.forEach((it: Item) => parseTags(it.tags).forEach(x => all.add(x)))
-      return all.has(t) ? t : ''
-    })
-  }).finally(() => setLoaded(true))
+  const load = () => api.list('sites', { size: 500 }).then(r => setItems(r.items))
+    .finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
+  // 标签只在当前归属下有效：切归属、删掉或改掉最后一个同名标签后自动回到「全部」，
+  // 避免筛选条件残留导致整页假空、标签栏还没有任何高亮项
+  useEffect(() => {
+    if (!loaded || !activeTag) return
+    const exists = items.some(it => (it.scope || 'personal') === scope && parseTags(it.tags).includes(activeTag))
+    if (!exists) setActiveTag('')
+  }, [loaded, items, scope, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
     if (!edit) return
     const name = String(edit.name || '').trim()
+    const rawUrl = String(edit.url || '').trim()
     const url = safeUrl(edit.url)
     if (!name) { toast('站点名称不能为空', 'error'); return }
-    if (!url) { toast('链接需以 http:// 或 https:// 开头', 'error'); return }
+    if (!url) {
+      toast(rawUrl.length > SITE_URL_MAX
+        ? `链接不能超过 ${SITE_URL_MAX} 个字符`
+        : '链接需是完整的 http:// 或 https:// 地址', 'error')
+      return
+    }
     const payload: any = { ...edit, name, url, scope: edit.scope || 'personal' }
-    if (edit.id && clearPassword) {
+    // 勾选清除时密码框已禁用并清空；再兜一层，避免状态不同步把刚输入的新密码清掉
+    if (edit.id && clearPassword && !String(edit.password || '').trim()) {
       payload.password = ''
       payload.clear_fields = ['password']
     }
     try {
       if (edit.id) await api.update('sites', edit.id, payload)
       else await api.create('sites', payload)
-      setEdit(null); setClearPassword(false); await load(); toast('已保存')
+      setEdit(null); setClearPassword(false); setEditHadPassword(false); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
-  const openNew = () => { setClearPassword(false); setEdit({ ...EMPTY, scope }) }
-  const openEdit = (it: Item) => { setClearPassword(false); setEdit({ ...it }) }
+  const openNew = () => {
+    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, scope })
+  }
+  const openEdit = (it: Item) => {
+    setClearPassword(false); setEditHadPassword(!!it.password); setEdit({ ...it })
+  }
 
   const scoped = items.filter(it => (it.scope || 'personal') === scope)
   const tagCounts = scoped.reduce((m: Record<string, number>, it) => {
@@ -96,7 +110,7 @@ export function Sites() {
   return (
     <div className="layout">
       <div className="main-col">
-        <Subtabs items={SCOPE_TABS} value={scope} onChange={setScope} />
+        <Subtabs items={SCOPE_TABS} value={scope} onChange={v => { setScope(v); setActiveTag('') }} />
         <div className="toolbar">
           <input className="input" placeholder="搜索名称 / 链接 / 账号 / 标签" value={q}
             onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
@@ -194,18 +208,29 @@ export function Sites() {
           <Field label="归属"><Select value={edit.scope || 'personal'} options={SCOPE_OPTS}
             onChange={v => setEdit({ ...edit, scope: v })} /></Field>
         </div>
-        <Field label="链接"><input className="input mono" value={edit.url || ''} placeholder="https://ixinglan.com"
-          onChange={e => setEdit({ ...edit, url: e.target.value })} /></Field>
+        <Field label="链接">
+          <input className="input mono" value={edit.url || ''} placeholder="https://ixinglan.com"
+            aria-invalid={!!edit.url && !safeUrl(edit.url) ? true : undefined}
+            onChange={e => setEdit({ ...edit, url: e.target.value })} />
+          {!!edit.url && !safeUrl(edit.url) &&
+            <div className="field-error">当前链接不可用，请重新输入完整的 http/https 地址</div>}
+        </Field>
         <div className="form-grid">
           <Field label="用户名"><input className="input" value={edit.username || ''} placeholder="可留空"
             onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
           <Field label="密码"><input className="input" type="password" value={edit.password || ''}
-            placeholder={edit.id ? '留空表示不改' : '可留空'}
+            disabled={clearPassword}
+            placeholder={clearPassword ? '已勾选清除，保存后不再保留密码' : (edit.id ? '留空表示不改' : '可留空')}
             onChange={e => setEdit({ ...edit, password: e.target.value })} /></Field>
         </div>
-        {edit.id && edit.password && <label className="site-clear-pwd">
-          <input type="checkbox" checked={clearPassword} onChange={e => setClearPassword(e.target.checked)} />
-          清除已存密码
+        {edit.id && editHadPassword && <label className="clear-secret">
+          <input type="checkbox" checked={clearPassword}
+            onChange={e => {
+              const checked = e.target.checked
+              setClearPassword(checked)
+              setEdit((cur: any) => ({ ...cur, password: checked ? '' : cur.password }))
+            }} />
+          清除已存密码（勾选后不再接受新密码）
         </label>}
         <Field label="标签"><input className="input" value={edit.tags || ''} placeholder="多个标签用逗号分隔，例如：博客, 常用"
           onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>

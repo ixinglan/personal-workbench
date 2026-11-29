@@ -14,11 +14,12 @@ const STEP_KIND_OPTS = [
   { value: 'YAML', label: 'YAML' }, { value: 'Dockerfile', label: 'Dockerfile' }, { value: '其他', label: '其他' },
 ]
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
-/** 统一执行时间格式：历史纯日期补齐时分，空值保持空（后端用创建时间兜底）。 */
+/** 与后端 _normalize_executed_at 同规则：统一成 YYYY-MM-DDTHH:mm，非法值交给后端提示。 */
 const normalizeExecutedAt = (v: any) => {
   const raw = String(v || '').trim()
   if (!raw) return ''
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00` : raw
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?$/.exec(raw)
+  return m ? `${m[1]}T${m[2] || '00:00'}` : raw
 }
 
 /** 导出下拉：合并 MD/PDF，点击后不打开新标签页 */

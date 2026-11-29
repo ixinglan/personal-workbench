@@ -1272,8 +1272,9 @@ body.wb-layer-open { overflow: hidden; }
 .site-card-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--color-border); }
 /* 操作与复制按钮必须在 stretched link 之上，否则点按钮会误打开站点 */
 .site-card-actions, .site-card .tag-chip, .site-card .copybtn, .site-card .reveal-btn { position: relative; z-index: 2; }
-.site-clear-pwd { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 12px; color: var(--color-muted); cursor: pointer; }
-.site-clear-pwd input { accent-color: var(--color-accent); cursor: pointer; }
+/* 站点簿 / 服务器共用：显式清除已存密码 */
+.clear-secret { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 12px; color: var(--color-muted); cursor: pointer; }
+.clear-secret input { accent-color: var(--color-accent); cursor: pointer; }
 @media (max-width: 600px) { .site-grid { grid-template-columns: 1fr; } }
 
 /* ---- 脑图只读预览：与编辑器同布局的静态矢量图 ---- */

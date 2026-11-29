@@ -20,6 +20,9 @@ export function Servers() {
   const [edit, setEdit] = useState<Item | null>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
+  const [clearPassword, setClearPassword] = useState(false)
+  // 弹窗打开时原记录是否存过密码，避免勾选清除、密码框清空后选项跟着消失
+  const [editHadPassword, setEditHadPassword] = useState(false)
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无服务器记录」
   const [loaded, setLoaded] = useState(false)
 
@@ -34,14 +37,27 @@ export function Servers() {
   }).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
 
+  const openNew = () => {
+    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY })
+  }
+  const openEdit = (it: Item) => {
+    setClearPassword(false); setEditHadPassword(!!it.password); setEdit({ ...it })
+  }
+
   const { saving, run } = useSaving()
   const save = () => run(async () => {
     if (!edit) return
     if (!edit.ip?.trim()) { toast('IP 不能为空'); return }
+    const data: any = { ...edit }
+    // 勾选清除时密码框已禁用并清空；再兜一层避免误清新输入的新密码
+    if (edit.id && clearPassword && !String(edit.password || '').trim()) {
+      data.password = ''
+      data.clear_fields = ['password']
+    }
     try {
-      if (edit.id) await api.update('servers', edit.id, edit)
-      else await api.create('servers', edit)
-      setEdit(null); await load(); toast('已保存')
+      if (edit.id) await api.update('servers', edit.id, data)
+      else await api.create('servers', data)
+      setEdit(null); setClearPassword(false); setEditHadPassword(false); await load(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
@@ -64,7 +80,7 @@ export function Servers() {
       <div className="main-col">
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-          <button className="btn btn-primary" aria-label="新建服务器记录" title="新建服务器记录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
+          <button className="btn btn-primary" aria-label="新建服务器记录" title="新建服务器记录" onClick={openNew}>＋ 新建</button>
         </div>
         {tags.length > 0 && (
           <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
@@ -118,7 +134,7 @@ export function Servers() {
                     <td>{it.purpose || '—'}</td>
                     <td>{it.env || '—'}</td>
                     <td><div className="actions">
-                      <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
+                      <button className="btn btn-sm" onClick={() => openEdit(it)}>编辑</button>
                       <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
                     </div></td>
                   </tr>
@@ -142,9 +158,21 @@ export function Servers() {
           <Field label="端口"><input className="input" value={edit.port || ''} onChange={e => setEdit({ ...edit, port: e.target.value })} /></Field>
           <Field label="用户名"><input className="input" value={edit.username || ''} onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
           <Field label="环境"><Select value={edit.env || ''} options={ENV_OPTS} onChange={v => setEdit({ ...edit, env: v })} placeholder="未分类" /></Field>
-          <Field label="密码"><input className="input" type="password" value={edit.password || ''} onChange={e => setEdit({ ...edit, password: e.target.value })} placeholder="留空表示不改" /></Field>
+          <Field label="密码"><input className="input" type="password" value={edit.password || ''}
+            disabled={clearPassword}
+            placeholder={clearPassword ? '已勾选清除，保存后不再保留密码' : (edit.id ? '留空表示不改' : '可留空')}
+            onChange={e => setEdit({ ...edit, password: e.target.value })} /></Field>
           <Field label="到期日"><DateField value={edit.expiry_date || ''} onChange={v => setEdit({ ...edit, expiry_date: v })} placeholder="选择日期" /></Field>
         </div>
+        {edit.id && editHadPassword && <label className="clear-secret">
+          <input type="checkbox" checked={clearPassword}
+            onChange={e => {
+              const checked = e.target.checked
+              setClearPassword(checked)
+              setEdit((cur: any) => ({ ...cur, password: checked ? '' : cur.password }))
+            }} />
+          清除已存密码（勾选后不再接受新密码）
+        </label>}
         <Field label="标签"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="多个标签用逗号分隔，例如：生产, 核心" /></Field>
         <Field label="用途"><input className="input" value={edit.purpose || ''} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
