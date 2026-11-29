@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, collectTags, parseTags, toast, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, collectTags, parseTags, toast, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { name: '', url: '', local_path: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
@@ -63,6 +63,7 @@ export function Sites() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.sites.scope', 'personal', persistedValue.oneOf('personal', 'work'))
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.sites.activeTag', '', persistedValue.text(100))
   const [q, setQ] = usePersistedState('wb.ui.v1.sites.q', '', persistedValue.text())
+  const [view, setView] = usePersistedState('wb.ui.v1.sites.view', 'card', persistedValue.oneOf('card', 'list'))
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
@@ -141,6 +142,8 @@ export function Sites() {
       .some(v => String(v || '').toLowerCase().includes(needle))
     return hitTag && hitQ
   })
+  const { page, offset, slice, pagerProps } = usePagination(shown.length, `wb.ui.v1.sites.${scope}`, [q, activeTag])
+  const pageRows = slice(shown)
 
   // 序号在归属内唯一：只提示建议值，输入冲突即时提示
   const maxOrder = scoped.reduce((n, it) => Math.max(n, Number(it.sort_order) || 0), 0)
@@ -176,15 +179,21 @@ export function Sites() {
           <input className="input" placeholder="搜索名称 / 链接 / 本地路径 / 账号 / 标签" value={q}
             onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建站点" title="新建站点" onClick={openNew}>＋ 新建</button>
+          <div className="seg-tabs" role="group" aria-label="展示方式">
+            <button type="button" className={`seg-tab ${view === 'card' ? 'active' : ''}`}
+              aria-pressed={view === 'card'} onClick={() => setView('card')}>卡片</button>
+            <button type="button" className={`seg-tab ${view === 'list' ? 'active' : ''}`}
+              aria-pressed={view === 'list'} onClick={() => setView('list')}>列表</button>
+          </div>
         </div>
         {/* key 随归属变化：每个归属的标签顺序各自持久化，切换时重新读取对应偏好 */}
         <TagTabs key={scope} tags={scopedTags} counts={tagCounts} total={scoped.length} active={activeTag}
           onSelect={setActiveTag} orderKey={`wb.ui.v1.sites.${scope}.tagOrder`} />
         {!loaded ? null : shown.length === 0 ? (
           <div className="empty">该归属下暂无站点 · 点右上角「新建」登记一个常用入口</div>
-        ) : (
-          <div className="scroll-list site-grid">
-            {shown.map(it => {
+        ) : view === 'card' ? (
+          <div className="scroll-list site-grid" key={page}>
+            {pageRows.map(it => {
               const href = siteHref(it)
               const localPath = String(it.local_path || '').trim()
               const isLocal = !!localPath
@@ -260,7 +269,46 @@ export function Sites() {
               )
             })}
           </div>
+        ) : (
+          <div className="table-scroll scroll-list" key={page}><table className="table sites-table">
+            <thead><tr><th className="rownum-head">#</th><th>名称</th><th>入口</th><th>标签</th><th>账号</th><th>操作</th></tr></thead>
+            <tbody>{pageRows.map((it, idx) => {
+              const href = siteHref(it)
+              const localPath = String(it.local_path || '').trim()
+              return (
+                <tr key={it.id}
+                  className={`sortable-row ${dragId === it.id! ? 'is-dragging' : ''} ${dragOver === it.id! ? 'is-dragover' : ''}`}
+                  onDragOver={e => { if (dragId && dragId !== it.id) { e.preventDefault(); setDragOver(it.id!) } }}
+                  onDragLeave={() => setDragOver(v => v === it.id! ? null : v)}
+                  onDrop={e => { e.preventDefault(); void dropCard(it.id!) }}>
+                  <td className="rownum">
+                    <span className="sort-handle" draggable title="按住拖动排序" aria-label="拖动排序"
+                      onDragStart={e => { e.stopPropagation(); setDragId(it.id!) }}
+                      onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
+                    {String(offset + idx + 1).padStart(2, '0')}
+                  </td>
+                  <td><strong>{it.name}</strong></td>
+                  <td className="site-list-entry mono">
+                    {href ? <a href={href} target="_blank" rel="noopener noreferrer" title={href}>{hostOf(href)}</a>
+                      : localPath ? <span className="is-local" title={localPath}>{siteSubtitle(it)}</span>
+                        : <span>未配置入口</span>}
+                  </td>
+                  <td>{parseTags(it.tags).map(t => <button type="button" key={t} className="tag-chip"
+                    onClick={() => setActiveTag(t)}>#{t}</button>)}</td>
+                  <td className="mono">{it.username || '—'}</td>
+                  <td><div className="actions">
+                    {href && <a className="btn btn-sm" href={href} target="_blank" rel="noopener noreferrer">打开</a>}
+                    {!href && localPath && <button type="button" className="btn btn-sm"
+                      onClick={() => void copyAddress(localPath)}>复制地址</button>}
+                    <button type="button" className="btn btn-sm" onClick={() => openEdit(it)}>编辑</button>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
+                  </div></td>
+                </tr>
+              )
+            })}</tbody>
+          </table></div>
         )}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="站点数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />

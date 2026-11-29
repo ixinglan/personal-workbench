@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
@@ -78,6 +78,8 @@ export function Tasks() {
   // 空归属与后端 SCOPE_EXPR 一致归到个人，拖动重排时才不会漏行
   const scoped = items.filter(i => (i.scope || 'personal') === scope)
   const filtered = scoped.filter(i => (!filterStatus || i.status === filterStatus) && (i.title || '').toLowerCase().includes(q.toLowerCase()))
+  const { page, slice, pagerProps } = usePagination(filtered.length, `wb.ui.v1.tasks.${scope}`, [q, filterStatus])
+  const pageRows = slice(filtered)
   const byStatus = (s: string) => scoped.filter(i => i.status === s)
   const progressOf = (it: any) => Math.min(100, Number(it.progress) || 0)
 
@@ -121,8 +123,8 @@ export function Tasks() {
             className={`chip ${filterStatus === s ? 'active' : ''}`} aria-pressed={filterStatus === s}
             onClick={() => setFilterStatus(f => f === s ? '' : s)}>{s} {byStatus(s).length}</button>)}
         </div>
-        {!loaded ? null : filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
-          {filtered.map(it => {
+        {!loaded ? null : filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" key={page} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
+          {pageRows.map(it => {
             const p = progressOf(it)
             const isDone = it.status === '已完成'
             return (
@@ -163,6 +165,7 @@ export function Tasks() {
             )
           })}
         </div>}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="任务总数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />

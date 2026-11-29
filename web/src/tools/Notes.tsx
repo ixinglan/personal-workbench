@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, SideCard, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, Popover, SideCard, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -71,6 +71,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     const hitQ = (i.content || '').toLowerCase().includes(q.toLowerCase())
     return hitState && hitScope && hitQ
   })
+  // 分页 key 带子标签与归属：切 tab 再切回仍停在原来的页码；导出仍用 filtered 全量
+  const { page, slice, pagerProps } = usePagination(filtered.length, `wb.ui.v1.notes.${tab}.${scope}`, [q])
+  const pageRows = slice(filtered)
   // 统计口径与待办一致：全量计数不随搜索 / 归属筛选变化，「当前显示」单独列出
   const unarranged = items.filter(i => (i.done_flag || '0') === '0').length
   const arranged = items.filter(i => (i.done_flag || '0') === '1').length
@@ -112,8 +115,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         </div>
         {!loaded ? null : filtered.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
-          : <div className="scroll-list data-rows">
-            {filtered.map(it => {
+          : <div className="scroll-list data-rows" key={page}>
+            {pageRows.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
               const scopes = parseTags(it.tags)
               return (
@@ -144,6 +147,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
               )
             })}
           </div>}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="未整理" value={unarranged} hint={scope === 'all' ? '全部' : scope === 'personal' ? '个人' : '工作'} />

@@ -1036,3 +1036,153 @@ export function CopyBtn({ text, label = '' }: { text: string; label?: string }) 
     {ok ? <CheckIcon /> : <CopyIcon />}
   </button>
 }
+
+/* ------------------------------------------------------------------
+   统一分页：页码按「页面 + 维度」持久化、每页条数全局共享。
+   - 刷新 / 切工具页再回来：页码从 localStorage 恢复；
+   - 筛选条件变化：自动回到第 1 页；
+   - 数据删减导致页码越界：自动回落到最后一页；
+   - 跳转超出总页数：钳到最后一页并提示。
+   ------------------------------------------------------------------ */
+export const PAGER_SIZES = [10, 20, 50, 100] as const
+const PAGER_SIZE_KEY = 'wb.ui.v1.pagination.pageSize'
+const PAGER_SIZE_EVENT = 'wb-page-size'
+
+function readPageSize(): number {
+  const n = Number(safeStorage.get(PAGER_SIZE_KEY))
+  return (PAGER_SIZES as readonly number[]).includes(n) ? n : 20
+}
+
+/** 每个页面 / 维度一个独立 key，避免常驻组件与当前页互相覆盖彼此的页码 */
+function readPage(key: string): number {
+  const n = Number(safeStorage.get(key))
+  return Number.isInteger(n) && n >= 1 && n <= 100000 ? n : 1
+}
+
+function writePageSize(n: number) {
+  safeStorage.set(PAGER_SIZE_KEY, String(n))
+  // keep-alive 的脑图组件不会卸载，用事件让所有已挂载的列表同步每页条数
+  window.dispatchEvent(new Event(PAGER_SIZE_EVENT))
+}
+
+export interface PagerProps {
+  page: number
+  pageCount: number
+  pageSize: number
+  total: number
+  onPage: (p: number) => void
+  onPageSize: (n: number) => void
+  className?: string
+}
+
+export function usePagination(total: number, key: string, resetKeys: unknown[] = []) {
+  const [storedPage, setStoredPage] = useState(() => readPage(key))
+  const [pageSize, setPageSizeState] = useState(readPageSize)
+
+  // 每页条数全局共享；keep-alive 的脑图不会卸载，用事件让所有已挂载列表同步
+  useEffect(() => {
+    const sync = () => setPageSizeState(readPageSize())
+    window.addEventListener(PAGER_SIZE_EVENT, sync)
+    return () => window.removeEventListener(PAGER_SIZE_EVENT, sync)
+  }, [])
+  // 维度（归属 / 子标签 / 分组）变化时读取该维度自己的页码
+  useEffect(() => { setStoredPage(readPage(key)) }, [key])
+
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const page = Math.min(storedPage, pageCount)
+  const writePage = useCallback((p: number) => {
+    const v = Math.min(Math.max(1, Math.floor(p)), Math.max(1, pageCount))
+    safeStorage.set(key, String(v))
+    setStoredPage(v)
+  }, [key, pageCount])
+
+  // 数据删减后把越界页码写回；total=0 多半只是首屏未加载完，不能覆盖恢复的页码
+  useEffect(() => {
+    if (total > 0 && storedPage > pageCount) writePage(pageCount)
+  }, [total, storedPage, pageCount, writePage])
+
+  // 搜索 / 标签 / 筛选变化时回第 1 页；首帧跳过，保留恢复的页码
+  const signature = JSON.stringify(resetKeys)
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    writePage(1)
+  }, [signature])
+
+  const setPage = useCallback((p: number) => writePage(Number.isFinite(p) ? p : 1), [writePage])
+  const setPageSize = useCallback((n: number) => {
+    // 保持当前页第一条不跳变，例如第 2 页（20 条/页）改成 50 条后回到第 1 页
+    const offset = (page - 1) * pageSize
+    const nextPage = Math.min(Math.floor(offset / n) + 1, Math.max(1, Math.ceil(total / n)))
+    writePageSize(n)
+    setPageSizeState(n)
+    safeStorage.set(key, String(nextPage))
+    setStoredPage(nextPage)
+  }, [key, page, pageSize, total])
+
+  const offset = (page - 1) * pageSize
+  const slice = useCallback(<T,>(rows: T[]): T[] => rows.slice(offset, offset + pageSize),
+    [offset, pageSize])
+  const pagerProps: PagerProps = { page, pageCount, pageSize, total, onPage: setPage, onPageSize: setPageSize }
+  return { page, pageCount, pageSize, offset, slice, setPage, setPageSize, pagerProps }
+}
+
+/** 列表分页条：总页数、页码窗口、每页条数、跳页（越界自动钳到最后一页）。 */
+export function Pager({ page, pageCount, pageSize, total, onPage, onPageSize, className = '' }: PagerProps) {
+  const [jump, setJump] = useState('')
+  if (total <= 0) return null
+
+  const span = 5
+  let start = Math.max(1, page - Math.floor(span / 2))
+  const end = Math.min(pageCount, start + span - 1)
+  start = Math.max(1, end - span + 1)
+  const nums: number[] = []
+  for (let p = start; p <= end; p++) nums.push(p)
+
+  const doJump = () => {
+    const raw = jump.trim()
+    if (!raw) return
+    const n = Number(raw)
+    if (!Number.isInteger(n) || n < 1) { toast('页码需是大于 0 的整数', 'error'); return }
+    if (n > pageCount) { toast(`最多 ${pageCount} 页，已跳到最后一页`, 'error'); onPage(pageCount) }
+    else onPage(n)
+    setJump('')
+  }
+
+  return (
+    <div className={`pager ${className}`} role="navigation" aria-label="分页">
+      <span className="pager-info">共 {total} 条 · 第 {page} / {pageCount} 页</span>
+      <div className="pager-controls">
+        <button type="button" className="pager-btn" disabled={page <= 1}
+          aria-label="上一页" onClick={() => onPage(page - 1)}>‹</button>
+        {start > 1 && <>
+          <button type="button" className="pager-btn" aria-label="第 1 页" onClick={() => onPage(1)}>1</button>
+          {start > 2 && <span className="pager-ellipsis" aria-hidden="true">…</span>}
+        </>}
+        {nums.map(p => <button key={p} type="button"
+          className={`pager-btn pager-num ${p === page ? 'is-active' : ''}`}
+          aria-current={p === page ? 'page' : undefined} aria-label={`第 ${p} 页`}
+          onClick={() => onPage(p)}>{p}</button>)}
+        {end < pageCount && <>
+          {end < pageCount - 1 && <span className="pager-ellipsis" aria-hidden="true">…</span>}
+          <button type="button" className="pager-btn" aria-label={`第 ${pageCount} 页`}
+            onClick={() => onPage(pageCount)}>{pageCount}</button>
+        </>}
+        <button type="button" className="pager-btn" disabled={page >= pageCount}
+          aria-label="下一页" onClick={() => onPage(page + 1)}>›</button>
+      </div>
+      <label className="pager-size">每页
+        <select className="input" value={pageSize} aria-label="每页条数"
+          onChange={e => onPageSize(Number(e.target.value))}>
+          {PAGER_SIZES.map(n => <option key={n} value={n}>{n} 条</option>)}
+        </select>
+      </label>
+      <div className="pager-jump">
+        <input className="input" inputMode="numeric" value={jump} placeholder="页码"
+          aria-label="跳转到页码" onChange={e => setJump(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') doJump() }} />
+        <button type="button" className="pager-btn" onClick={doJump}>跳转</button>
+      </div>
+    </div>
+  )
+}

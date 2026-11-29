@@ -3,7 +3,7 @@ import MindElixir from 'mind-elixir'
 import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
 import nodeMenu from '@mind-elixir/node-menu'
 import { api } from '../api'
-import { Modal, Field, Confirm, SideCard, Subtabs, toast, useLayer, Popover, usePersistedState, persistedValue, safeStorage } from '../components'
+import { Modal, Field, Confirm, Pager, SideCard, Subtabs, toast, useLayer, Popover, usePagination, usePersistedState, persistedValue, safeStorage } from '../components'
 import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
 import '../mindmap.css'
 
@@ -619,6 +619,9 @@ export function Mindmaps() {
   }
 
   const filtered = maps.filter(m => (m.title || '').toLowerCase().includes(q.toLowerCase()))
+  // 脑图组件常驻（keep-alive），分页状态随组件保留，切工具页再回来仍是原页码
+  const { page, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.mindmaps', [q])
+  const pageRows = slice(filtered)
   const saveLabel = saveState === 'saving' ? '保存中…'
     : saveState === 'error' ? '保存失败 · 重试'
     : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
@@ -644,8 +647,8 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建脑图" title="新建脑图" onClick={newMap}>＋ 新建</button>
         </div>
-        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list">
-          {filtered.map(m => <div key={m.id} className="card mm-card">
+        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list" key={page}>
+          {pageRows.map(m => <div key={m.id} className="card mm-card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
             <div className="row-actions">
@@ -656,6 +659,7 @@ export function Mindmaps() {
             </div>
           </div>)}
         </div>}
+        {loaded && <Pager {...pagerProps} />}
       </> : <>
         {/* 专注窗口：只切换 CSS 定位，DOM 节点不移动 → ME 实例不销毁、不丢视口/选中/undo */}
         <div className={`mm-stage-wrap ${focused ? 'is-focused' : ''}`}>

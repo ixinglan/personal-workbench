@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, TagField, TagTabs, collectTags, parseTags, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, TagField, TagTabs, collectTags, parseTags, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -71,6 +71,8 @@ export function Servers() {
       .some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
     return hitTag && hitQ
   })
+  const { page, offset, slice, pagerProps } = usePagination(shown.length, 'wb.ui.v1.servers', [q, activeTag])
+  const pageRows = slice(shown)
   const envs = items.reduce((m: any, i) => { const k = i.env || '未分类'; m[k] = (m[k] || 0) + 1; return m }, {})
 
   return (
@@ -83,14 +85,14 @@ export function Servers() {
         <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.servers.tagOrder" />
         {!loaded ? null : shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
-          <div className="table-scroll scroll-list">
+          <div className="table-scroll scroll-list" key={page}>
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
-              <tbody>{shown.map((it, idx) => {
+              <tbody>{pageRows.map((it, idx) => {
                 const isReveal = !!reveal[it.id!]
                 return (
                   <tr key={it.id}>
-                    <td className="rownum">{String(idx + 1).padStart(2, '0')}</td>
+                    <td className="rownum">{String(offset + idx + 1).padStart(2, '0')}</td>
                     <td><span className="copy-cell"><span className="mono">{it.ip}</span><CopyBtn text={it.ip} label="IP" /></span></td>
                     <td><span className="copy-cell"><span className="mono">{it.port || '—'}</span>{it.port && <CopyBtn text={it.port} label="端口" />}</span></td>
                     <td><span className="copy-cell"><span className="mono">{it.username || '—'}</span>{it.username && <CopyBtn text={it.username} label="用户名" />}</span></td>
@@ -129,6 +131,7 @@ export function Servers() {
             </table>
           </div>
         )}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="已登记" value={items.length} hint="台服务器" />

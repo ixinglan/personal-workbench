@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, TagField, TagTabs, collectTags, parseTags, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, PasteTextarea, TagField, TagTabs, collectTags, parseTags, contentSummary, DetailModal, MoreMenu, SideCard, toast, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
@@ -66,6 +66,8 @@ export function Ideas() {
     const hitQ = !q || [it.content, it.tags].some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
     return hitTag && hitDone && hitQ
   })
+  const { page, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.ideas', [q, activeTag, showDone])
+  const pageRows = slice(filtered)
 
   return (
     <div className="layout">
@@ -87,8 +89,8 @@ export function Ideas() {
         <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.ideas.tagOrder" />
         {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
-          <div className="scroll-list data-rows">
-            {filtered.map(it => {
+          <div className="scroll-list data-rows" key={page}>
+            {pageRows.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
               const done = it.done_flag === '1'
               const rowTags = parseTags(it.tags)
@@ -119,6 +121,7 @@ export function Ideas() {
             })}
           </div>
         )}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="灵感总数" value={items.length} hint="持续积累" />

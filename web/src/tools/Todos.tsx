@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo' }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
@@ -59,11 +59,15 @@ export function Todos() {
     { key: 'history', label: '历史', n: history.length },
   ] as const, [open.length, recent.length, history.length])
 
+  // 分页 key 带归属与子标签：切 tab 再切回仍停在该 tab 原来的页码
+  const listAll = tab === 'open' ? open : tab === 'recent' ? recent : history
+  const { page, slice, pagerProps } = usePagination(listAll.length, `wb.ui.v1.todos.${scope}.${tab}`, [q])
+  const pageRows = slice(listAll)
+
   const renderList = () => {
     if (!loaded) return null
-    const list = tab === 'open' ? open : tab === 'recent' ? recent : history
-    if (list.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
-    return <div className="scroll-list data-rows">{list.map(it => {
+    if (listAll.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
+    return <div className="scroll-list data-rows" key={page}>{pageRows.map(it => {
       const diff = tab === 'open' ? dayDiff(it.due_date || '', view.today || '') : null
       const overdue = diff !== null && diff < 0
       const dueToday = diff === 0
@@ -113,6 +117,7 @@ export function Todos() {
         </div>
 
         {renderList()}
+        {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
         <SideCard label="进行中" value={view.open.length} hint={scope === 'personal' ? '个人' : '工作'} />

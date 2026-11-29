@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { DeploymentPreview } from '../api'
 import { renderMarkdown } from '../FileLibrary'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, TagField, TagTabs, collectTags, parseTags, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, TagField, TagTabs, collectTags, parseTags, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', step_kind: '文档', command: '', expected: '', actual: '', note: '' }
@@ -221,6 +221,8 @@ export function Deployments() {
       .some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
     return hitTag && hitQ
   })
+  const { page, offset, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.deployments', [q, activeTag])
+  const pageRows = slice(filtered)
 
   return (
     <div className="layout">
@@ -233,10 +235,10 @@ export function Deployments() {
           </div>
           <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
             onSelect={setActiveTag} orderKey="wb.ui.v1.deployments.tagOrder" />
-          {!loaded ? null : filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list"><table className="table">
+          {!loaded ? null : filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list" key={page}><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>标签</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
-            <tbody>{filtered.map((it, i) => <tr key={it.id}>
-              <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
+            <tbody>{pageRows.map((it, i) => <tr key={it.id}>
+              <td className="rownum">{String(offset + i + 1).padStart(2, '0')}</td>
               <td><button className="btn btn-sm" style={{ border: 'none', padding: 0 }} onClick={() => setSelected(it)}>{it.title}</button></td>
               <td>{it.env_type || '—'}</td><td className="mono">{it.target} {it.version}</td>
               <td><span className="tag-cell">
@@ -252,6 +254,7 @@ export function Deployments() {
               </div></td>
             </tr>)}</tbody>
           </table></div>}
+          {loaded && <Pager {...pagerProps} />}
         </> : <>
           <div className="toolbar">
             <button className="btn" onClick={() => setSelected(null)}>← 返回列表</button>

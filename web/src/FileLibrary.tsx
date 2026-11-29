@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
-import { Confirm, Field, Modal, Select, toast, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
+import { Confirm, Field, Modal, Pager, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
@@ -367,6 +367,23 @@ export function FileLibraryPanel({
   // 子标签切换复用同一实例，所以按资料库类型记，而不是记一个布尔值
   const [loadedFor, setLoadedFor] = useState('')
   const reqRef = useRef(0)
+  const treeRef = useRef<HTMLDivElement>(null)
+  const { page, offset, slice, pagerProps } = usePagination(
+    files.length, `wb.ui.v1.file.${mode}`, [group, ungrouped])
+  const pageRows = slice(files)
+
+  // 分组多时树面板已限高独立滚动：让当前分组（含刷新恢复的）落在可见区，
+  // 只改 panel.scrollTop，避免 scrollIntoView 连带滚动整页；拖动排序期间不介入。
+  useEffect(() => {
+    const panel = treeRef.current
+    const active = panel?.querySelector<HTMLElement>('.tree-item.is-active')
+    if (!panel || !active || dragGroup) return
+    const top = active.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
+    const bottom = top + active.offsetHeight
+    if (top < panel.scrollTop) panel.scrollTop = Math.max(0, top - 8)
+    else if (bottom > panel.scrollTop + panel.clientHeight)
+      panel.scrollTop = bottom - panel.clientHeight + 8
+  }, [group, ungrouped, groups.length, loadedFor, dragGroup])
 
   const load = useCallback(async () => {
     // 第三个请求取全库文件总数（含未分组），「全部分组」计数才与列表一致
@@ -463,8 +480,8 @@ export function FileLibraryPanel({
 
   const toggleSelect = (id: string) => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
 
-  // 全选只作用于当前视图实际列出的文件（当前分组 / 未分组 / 全部），范围对用户可见
-  const visibleIds = files.map(f => f.id)
+  // 全选只作用于当前页列出的文件，范围与用户所见一致
+  const visibleIds = pageRows.map(f => f.id)
   const allSelected = visibleIds.length > 0 && visibleIds.every(id => selected.includes(id))
   const someSelected = selected.length > 0 && !allSelected
   useEffect(() => {
@@ -554,7 +571,7 @@ export function FileLibraryPanel({
         </div>
 
         <div className="tree-layout">
-          <div className="tree-panel">
+          <div className="tree-panel" ref={treeRef}>
             <div className="tree-title">分组目录</div>
             <button className={`tree-item ${!group && !ungrouped ? 'is-active' : ''}`}
               onClick={() => { setGroup(''); setUngrouped(false) }}>
@@ -600,8 +617,8 @@ export function FileLibraryPanel({
             {loadedFor === mode && files.length > 0 && <div className={`file-select-bar ${selected.length > 0 ? 'is-active' : ''}`}>
               <label className="file-select-all">
                 <input type="checkbox" ref={allCheckbox} checked={allSelected}
-                  onChange={toggleSelectAll} aria-label={`全选当前 ${files.length} 个文件`} />
-                全选当前 {files.length} 个文件
+                  onChange={toggleSelectAll} aria-label={`全选本页 ${pageRows.length} 个文件`} />
+                全选本页 {pageRows.length} 个文件
               </label>
               {selected.length > 0 && <>
                 <span className="file-select-count">已选 {selected.length} 项</span>
@@ -612,8 +629,8 @@ export function FileLibraryPanel({
             </div>}
 
             {loadedFor !== mode ? null : files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
-              <div className="scroll-list"><div className="thumb-grid">
-                {files.map(f => (
+              <div className="scroll-list" key={page}><div className="thumb-grid">
+                {pageRows.map(f => (
                   <div key={f.id} className="thumb">
                     <input type="checkbox" className="file-check" aria-label={`选择 ${f.original_name}`}
                       checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
@@ -636,11 +653,11 @@ export function FileLibraryPanel({
                 ))}
               </div></div>
             ) : (
-              <div className="table-scroll scroll-list"><table className="table files-table">
+              <div className="table-scroll scroll-list" key={page}><table className="table files-table">
                 <thead><tr><th>#</th><th>名称</th><th>类型</th><th>分组</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
-                <tbody>{files.map((f, i) => (
+                <tbody>{pageRows.map((f, i) => (
                   <tr key={f.id}>
-                    <td className="rownum">{String(i + 1).padStart(2, '0')}</td>
+                    <td className="rownum">{String(offset + i + 1).padStart(2, '0')}</td>
                     <td>
                       <div className="file-name-cell">
                         <input type="checkbox" className="file-check-inline" aria-label={`选择 ${f.original_name}`}
@@ -662,6 +679,7 @@ export function FileLibraryPanel({
                 ))}</tbody>
               </table></div>
             )}
+            {loadedFor === mode && <Pager {...pagerProps} />}
           </div>
         </div>
       </div>
