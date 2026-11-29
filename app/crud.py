@@ -435,19 +435,52 @@ def _valid_site_url(url: str) -> bool:
         return False
 
 
+_SITE_PATH_MAX = 1000
+
+
+def _validate_local_path(raw) -> str:
+    """本地 HTML 路径只校验格式，不要求文件当下存在（打开时再给友好提示）。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if len(s) > _SITE_PATH_MAX:
+        raise HTTPException(400, f"本地路径不能超过 {_SITE_PATH_MAX} 个字符")
+    if re.search(r"[\x00-\x1f\x7f]", s):
+        raise HTTPException(400, "本地路径不能包含控制字符")
+    if re.match(r"^[a-z][a-z0-9+.-]*://", s, re.IGNORECASE) and not s.lower().startswith("file://"):
+        raise HTTPException(400, "本地路径请填文件/目录的绝对路径，远程站点请填到「站点链接」")
+    if not s.startswith(("/", "~", "file://")):
+        raise HTTPException(400, "本地路径需以 /、~ 或 file:// 开头")
+    return s
+
+
 def _validate_site(clean: dict, partial: bool):
-    """站点簿写入校验：名称/链接必填，链接只允许 http/https，归属限个人/工作。"""
+    """站点簿写入：远程链接 / 本地 HTML 路径至少填一个，远程链接仍走协议白名单。"""
     if "name" in clean:
         clean["name"] = str(clean.get("name") or "").strip()
         if not clean["name"]:
             raise HTTPException(400, "站点名称不能为空")
     elif not partial:
         raise HTTPException(400, "站点名称不能为空")
-    if not partial or "url" in clean:
-        url = str(clean.get("url") or "").strip()
+    if "local_path" in clean:
+        clean["local_path"] = _validate_local_path(clean.get("local_path"))
+
+    url_touched = "url" in clean
+    url = str(clean.get("url") or "").strip()
+    if url_touched and url:
         if not _valid_site_url(url):
             raise HTTPException(400, f"站点链接需是完整的 http/https 地址（不超过 {_SITE_URL_MAX} 字符）")
         clean["url"] = url
+    elif url_touched:
+        # 允许改成本地站点；url 列是 NOT NULL，显式写空串满足约束
+        clean["url"] = ""
+    if not partial and "url" not in clean:
+        clean["url"] = ""
+    if not partial and not clean.get("url") and not clean.get("local_path"):
+        raise HTTPException(400, "请填写站点链接或本地 HTML 路径")
+    if partial and url_touched and "local_path" in clean \
+            and not clean.get("url") and not clean.get("local_path"):
+        raise HTTPException(400, "站点链接与本地 HTML 路径不能同时为空")
     if "scope" in clean and clean["scope"] not in ("personal", "work", "", None):
         raise HTTPException(400, "站点归属只能是个人 / 工作")
 

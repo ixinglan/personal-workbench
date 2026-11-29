@@ -3,11 +3,12 @@ import { api } from '../api'
 import type { Item } from '../types'
 import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, toast, useSaving, usePersistedState, persistedValue } from '../components'
 
-const EMPTY = { name: '', url: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
+const EMPTY = { name: '', url: '', local_path: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
 const SCOPE_OPTS = [{ value: 'personal', label: '个人' }, { value: 'work', label: '工作' }]
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
 const SITE_URL_MAX = 2000
+const SITE_PATH_MAX = 1000
 
 /** 与后端 _valid_site_url 同规则：渲染成 <a> 之前再校验一次，防脏数据写入 javascript: */
 function safeUrl(raw: any): string {
@@ -22,6 +23,21 @@ function safeUrl(raw: any): string {
 
 function hostOf(url: string): string {
   try { return new URL(url).host } catch { return url }
+}
+
+/** 本地 HTML 走后端只读代理（浏览器不允许从 http 页面打开 file://）；远程仍走协议白名单 */
+function siteHref(it: any): string {
+  if (String(it.local_path || '').trim()) return `/api/sites/${encodeURIComponent(it.id)}/local`
+  return safeUrl(it.url)
+}
+
+function siteSubtitle(it: any): string {
+  const local = String(it.local_path || '').trim()
+  if (local) {
+    const parts = local.replace(/^file:\/\//i, '').split('/').filter(Boolean)
+    return `本地 · ${parts[parts.length - 1] || local}`
+  }
+  return hostOf(safeUrl(it.url))
 }
 
 function initialOf(name: string): string {
@@ -67,16 +83,22 @@ export function Sites() {
     if (!edit) return
     const name = String(edit.name || '').trim()
     const rawUrl = String(edit.url || '').trim()
-    const url = safeUrl(edit.url)
+    const url = rawUrl ? safeUrl(edit.url) : ''
+    const localPath = String(edit.local_path || '').trim()
     if (!name) { toast('站点名称不能为空', 'error'); return }
-    if (!url) {
+    if (rawUrl && !url) {
       toast(rawUrl.length > SITE_URL_MAX
         ? `链接不能超过 ${SITE_URL_MAX} 个字符`
         : '链接需是完整的 http:// 或 https:// 地址', 'error')
       return
     }
+    if (!url && !localPath) { toast('请填写站点链接或本地 HTML 路径', 'error'); return }
+    if (localPath.length > SITE_PATH_MAX) { toast(`本地路径不能超过 ${SITE_PATH_MAX} 个字符`, 'error'); return }
+    if (localPath && !/^(\/|~|file:\/\/)/i.test(localPath)) {
+      toast('本地路径需以 /、~ 或 file:// 开头', 'error'); return
+    }
     if (orderError) { toast(orderError, 'error'); return }
-    const payload: any = { ...edit, name, url, scope: edit.scope || 'personal', sort_order: Number(edit.sort_order) }
+    const payload: any = { ...edit, name, url, local_path: localPath, scope: edit.scope || 'personal', sort_order: Number(edit.sort_order) }
     // 勾选清除时密码框已禁用并清空；再兜一层，避免状态不同步把刚输入的新密码清掉
     if (edit.id && clearPassword && !String(edit.password || '').trim()) {
       payload.password = ''
@@ -105,7 +127,7 @@ export function Sites() {
   const needle = q.toLowerCase()
   const shown = scoped.filter(it => {
     const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
-    const hitQ = !needle || [it.name, it.url, it.username, it.tags, it.note]
+    const hitQ = !needle || [it.name, it.url, it.local_path, it.username, it.tags, it.note]
       .some(v => String(v || '').toLowerCase().includes(needle))
     return hitTag && hitQ
   })
@@ -141,7 +163,7 @@ export function Sites() {
       <div className="main-col">
         <Subtabs items={SCOPE_TABS} value={scope} onChange={v => { setScope(v); setActiveTag('') }} />
         <div className="toolbar">
-          <input className="input" placeholder="搜索名称 / 链接 / 账号 / 标签" value={q}
+          <input className="input" placeholder="搜索名称 / 链接 / 本地路径 / 账号 / 标签" value={q}
             onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建站点" title="新建站点" onClick={openNew}>＋ 新建</button>
         </div>
@@ -164,7 +186,8 @@ export function Sites() {
         ) : (
           <div className="scroll-list site-grid">
             {shown.map(it => {
-              const url = safeUrl(it.url)
+              const href = siteHref(it)
+              const isLocal = !!String(it.local_path || '').trim()
               const tagsOf = parseTags(it.tags)
               const isReveal = !!reveal[it.id!]
               return (
@@ -179,13 +202,14 @@ export function Sites() {
                       onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
                     <span className="sort-order">#{it.sort_order ?? '—'}</span>
                   </div>
-                  {url ? (
-                    <a className="site-card-main" href={url} target="_blank" rel="noopener noreferrer"
+                  {href ? (
+                    <a className="site-card-main" href={href} target="_blank" rel="noopener noreferrer"
                       title={`在新标签页打开 ${it.name}`}>
                       <span className={`site-logo tone-${toneOf(it.name)}`} aria-hidden="true">{initialOf(it.name)}</span>
                       <span className="site-card-info">
                         <strong className="site-name">{it.name}</strong>
-                        <span className="site-host mono">{hostOf(url)}</span>
+                        <span className={`site-host mono ${isLocal ? 'is-local' : ''}`}
+                          title={isLocal ? String(it.local_path || '') : href}>{siteSubtitle(it)}</span>
                       </span>
                       <span className="site-external" aria-hidden="true">↗</span>
                     </a>
@@ -194,7 +218,7 @@ export function Sites() {
                       <span className="site-logo" aria-hidden="true">!</span>
                       <span className="site-card-info">
                         <strong className="site-name">{it.name}</strong>
-                        <span className="site-host">链接不可用，请编辑修正</span>
+                        <span className="site-host">未配置入口，请编辑补充链接或本地路径</span>
                       </span>
                     </div>
                   )}
@@ -237,7 +261,7 @@ export function Sites() {
             {o.label} · {items.filter(it => (it.scope || 'personal') === o.key).length}
           </div>)}
         </div>
-        <div className="paste-hint">点击卡片空白处会在新标签页打开站点；账号密码加密存储，默认掩码显示，点眼睛可查看、可复制。标签点一下即可筛选；卡片按排序序号正序排列，按住 ⠿ 可拖动调整。</div>
+        <div className="paste-hint">点击卡片空白处会在新标签页打开站点，本地 HTML 静态文件也可以作为入口；账号密码加密存储，默认掩码显示，点眼睛可查看、可复制。标签点一下即可筛选；卡片按排序序号正序排列，按住 ⠿ 可拖动调整。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑站点' : '新增站点'} onClose={() => setEdit(null)}>
@@ -256,12 +280,19 @@ export function Sites() {
           </div>
           {orderError && <div className="field-error">{orderError}</div>}
         </Field>
-        <Field label="链接">
+        <Field label="站点链接（http/https）">
           <input className="input mono" value={edit.url || ''} placeholder="https://ixinglan.com"
             aria-invalid={!!edit.url && !safeUrl(edit.url) ? true : undefined}
             onChange={e => setEdit({ ...edit, url: e.target.value })} />
           {!!edit.url && !safeUrl(edit.url) &&
             <div className="field-error">当前链接不可用，请重新输入完整的 http/https 地址</div>}
+          <div className="paste-hint">与「本地 HTML 路径」至少填一个；同时填写时以本地路径为准。</div>
+        </Field>
+        <Field label="本地 HTML 路径">
+          <input className="input mono" value={edit.local_path || ''}
+            placeholder="~/Sites/demo/index.html（或目录）"
+            onChange={e => setEdit({ ...edit, local_path: e.target.value })} />
+          <div className="paste-hint">填 .html 文件或含 index.html 的目录，也支持 file:// 路径；相对 CSS / 图片由服务端代理加载。仅渲染静态内容（脚本不执行），请只打开自己信任的文件。</div>
         </Field>
         <div className="form-grid">
           <Field label="用户名"><input className="input" value={edit.username || ''} placeholder="可留空"

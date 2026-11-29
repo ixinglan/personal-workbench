@@ -31,11 +31,12 @@ SCHEMAS = {
         "password": "TEXT", "purpose": "TEXT", "note": "TEXT", "env": "TEXT",
         "expiry_date": "TEXT", "tags": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
-    # 站点簿：密码与服务器密码共用 Fernet 加密，链接由 crud 层做协议白名单校验
+    # 站点簿：密码与服务器密码共用 Fernet 加密；远程链接由 crud 层校验协议白名单，
+    # local_path 指向本地 HTML 文件/目录，由 site_files 只读代理访问
     "sites": {"columns": {
         "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "url": "TEXT NOT NULL",
-        "username": "TEXT", "password": "TEXT", "scope": "TEXT", "tags": "TEXT",
-        "note": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "local_path": "TEXT", "username": "TEXT", "password": "TEXT", "scope": "TEXT",
+        "tags": "TEXT", "note": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
         "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
     "todos": {"columns": {

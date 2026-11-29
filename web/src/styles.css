@@ -1278,6 +1278,7 @@ body.wb-layer-open { overflow: hidden; }
 .site-card-info { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .site-name { font-size: var(--fs-0); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-host { font-size: 11px; color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-host.is-local { color: var(--color-accent); }
 .site-external {
   margin-left: auto; flex-shrink: 0; color: var(--color-muted); opacity: .55; font-size: 16px;
   transition: opacity var(--dur-micro), color var(--dur-micro), transform var(--dur-micro);
