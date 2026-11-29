@@ -29,6 +29,22 @@ const kindLabel = (mime = '') => {
   return 'DOC'
 }
 
+// 分组目录按「显示宽度」限长：汉字/全角与其它符号各 1 单位，2 个半角英文/数字合 1 单位。
+// 目录只显示 8 单位，超出补 ... 且不折行；完整名称保留在 title 里。
+const GROUP_NAME_UNITS = 8
+
+function groupNameLabel(name: string): string {
+  let units = 0
+  let out = ''
+  for (const ch of Array.from(String(name || ''))) {
+    const width = /^[A-Za-z0-9]$/.test(ch) ? 0.5 : 1
+    if (units + width > GROUP_NAME_UNITS + 1e-9) return `${out}...`
+    out += ch
+    units += width
+  }
+  return out
+}
+
 type MarkdownPreviewMode = 'source' | 'rendered'
 
 /** 排版视图才加载解析 / 清洗依赖；渲染结果注入主文档前做严格白名单清洗。 */
@@ -575,11 +591,11 @@ export function FileLibraryPanel({
             <div className="tree-title">分组目录</div>
             <button className={`tree-item ${!group && !ungrouped ? 'is-active' : ''}`}
               onClick={() => { setGroup(''); setUngrouped(false) }}>
-              <span className="tw">▸</span>全部分组<span className="cnt">{allCount}</span>
+              <span className="tw">▸</span><span className="tree-name">全部分组</span><span className="cnt">{allCount}</span>
             </button>
             <button className={`tree-item ${ungrouped ? 'is-active' : ''}`}
               onClick={() => { setGroup(''); setUngrouped(true) }}>
-              <span className="tw">▸</span>未分组
+              <span className="tw">▸</span><span className="tree-name">未分组</span>
             </button>
             {groups.map(g => (
               <div key={g.id} role="button" tabIndex={0}
@@ -593,7 +609,7 @@ export function FileLibraryPanel({
                 onClick={() => { setGroup(g.id); setUngrouped(false) }}
                 onKeyDown={e => { if (e.key === 'Enter') { setGroup(g.id); setUngrouped(false) } }}>
                 <span className="tw">⠿</span>
-                <span style={{ flex: 1 }}>{g.name}</span>
+                <span className="tree-name" title={g.name}>{groupNameLabel(g.name)}</span>
                 <span className="cnt">{g.file_count || 0}</span>
                 <button type="button" className="icon-btn" title="重命名" aria-label="重命名分组"
                   onClick={e => { e.stopPropagation(); setRename(g); setRenameValue(g.name) }}>✎</button>
@@ -666,7 +682,10 @@ export function FileLibraryPanel({
                       </div>
                     </td>
                     <td className="mono">{f.mime}</td>
-                    <td>{f.group_id ? (groups.find(g => g.id === f.group_id)?.name || '—') : '未分组'}</td>
+                    <td className="file-group-cell"
+                      title={f.group_id ? (groups.find(g => g.id === f.group_id)?.name || '') : ''}>
+                      {f.group_id ? groupNameLabel(groups.find(g => g.id === f.group_id)?.name || '—') : '未分组'}
+                    </td>
                     <td className="mono">{(f.size / 1024).toFixed(0)} KB</td>
                     <td className="mono">{f.uploaded_at?.slice(0, 10)}</td>
                     <td><div className="actions">

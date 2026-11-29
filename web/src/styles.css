@@ -1067,7 +1067,7 @@ body.wb-layer-open { overflow: hidden; }
    高度统一由 grid 行高决定（min-height 作稳定基准）；分组数、文件数变化只影响
    各自内部滚动条，不会再出现「一边高一边低」的错位。 */
 .tree-layout {
-  display: grid; grid-template-columns: 220px minmax(0, 1fr);
+  display: grid; grid-template-columns: 280px minmax(0, 1fr);
   gap: var(--space-3); align-items: stretch;
   /* 必须是确定高度（而非 min-height）：flex 子项只有拿到确定容器高度才会收缩，
      否则内容一多就把整行撑高，左右又变成「你高我低」。 */
@@ -1104,6 +1104,12 @@ body.wb-layer-open { overflow: hidden; }
 .tree-item .tw { color: var(--color-muted); font-size: 10px; width: 14px; flex-shrink: 0; }
 .tree-item.is-active .tw { color: var(--color-accent-ink); }
 .tree-item .cnt { margin-left: auto; font-family: var(--font-data); opacity: .6; font-size: 11px; }
+/* 分组名单行显示：名称已按 8 单位在 JS 里截断，这里再兜底防止任何折行 / 溢出 */
+.tree-item .tree-name {
+  flex: 1 1 auto; min-width: 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.file-group-cell { white-space: nowrap; }
 
 /* ---- 资料库 / 私档：分组管理与文件预览 ---- */
 .upload-drop { border-style: dashed !important; border-color: var(--color-border-strong) !important; margin-bottom: 12px; }
