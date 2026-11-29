@@ -83,7 +83,8 @@ export function Sites() {
     const name = String(edit.name || '').trim()
     const rawUrl = String(edit.url || '').trim()
     const url = rawUrl ? safeUrl(edit.url) : ''
-    const localPath = String(edit.local_path || '').trim()
+    // 从聊天/Finder 复制的路径常带中英文引号，保存前统一剥离
+    const localPath = String(edit.local_path || '').trim().replace(/^[“”‘’"']+|[“”‘’"']+$/g, '')
     if (!name) { toast('站点名称不能为空', 'error'); return }
     if (rawUrl && !url) {
       toast(rawUrl.length > SITE_URL_MAX

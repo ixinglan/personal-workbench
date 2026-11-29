@@ -56,39 +56,55 @@ def _site_path(site_id: str) -> str:
         conn.close()
     raw = str(row["local_path"] or "").strip() if row else ""
     if not raw:
-        raise HTTPException(404, "该站点未配置本地 HTML 路径")
+        raise HTTPException(404, f"该站点未配置本地 HTML 路径（站点 {site_id}）")
     return raw
 
 
 def _resolve_local(raw: str) -> Path:
-    s = raw.strip()
+    # 从聊天记录 / Finder 复制的路径常带中英文引号或空白；中文路径本身不受影响
+    s = raw.strip().strip('“”‘’"\'').strip()
     if s.lower().startswith("file://"):
         parsed = urlparse(s)
         if parsed.netloc not in ("", "localhost"):
             raise HTTPException(400, "不支持远程 file:// 主机")
-        s = unquote(parsed.path)
+        s = unquote(parsed.path).strip()
     path = Path(s).expanduser()
     if not path.is_absolute():
-        raise HTTPException(400, "本地路径必须是绝对路径或 ~ 开头")
+        raise HTTPException(400, f"本地路径必须是绝对路径或 ~ 开头：{s}")
     try:
         return path.resolve()
     except OSError:
-        raise HTTPException(404, "本地路径无法解析")
+        raise HTTPException(404, f"本地路径无法解析：{s}")
 
 
 def _html_target(path: Path) -> tuple[Path, Path]:
-    """返回 (资源根目录, 主文档)；目录时自动找 index.html。"""
+    """返回 (资源根目录, 主文档)；目录时找 index.html 或唯一一个 HTML（兼容中文命名）。"""
     if path.is_dir():
         root = path.resolve()
-        for name in ("index.html", "index.htm"):
+        for name in ("index.html", "index.htm", "default.html", "首页.html"):
             candidate = root / name
             if candidate.is_file() and candidate.resolve().is_relative_to(root):
                 return root, candidate
-        raise HTTPException(404, "目录中没有 index.html")
+        try:
+            candidates = sorted(
+                p for p in root.iterdir()
+                if p.is_file() and p.suffix.lower() in _HTML_EXTS
+            )
+        except OSError:
+            candidates = []
+        # 中文静态页常把首页命名为「报告.html」「首页.html」：目录里只有一个 HTML 时直接用它
+        single = [p for p in candidates if p.resolve().is_relative_to(root)]
+        if len(single) == 1:
+            return root, single[0]
+        names = "、".join(p.name for p in candidates[:5]) or "无"
+        raise HTTPException(
+            404,
+            f"目录中没有 index.html（可用 HTML：{names}）；请改填具体的 .html 文件路径。目录：{root}",
+        )
     if not path.is_file():
-        raise HTTPException(404, "本地 HTML 文件不存在")
+        raise HTTPException(404, f"本地 HTML 文件不存在：{path}")
     if path.suffix.lower() not in _HTML_EXTS:
-        raise HTTPException(400, "本地路径需指向 .html / .htm 文件或含 index.html 的目录")
+        raise HTTPException(400, f"本地路径需指向 .html / .htm 文件或含 index.html 的目录：{path}")
     return path.parent.resolve(), path
 
 
@@ -147,13 +163,13 @@ def local_asset(site_id: str, asset_path: str, _=Depends(require_auth)):
     """代理 HTML 引用的相对资源，限定在 index.html 所在目录内。"""
     root, _ = _html_target(_resolve_local(_site_path(site_id)))
     if not asset_path or "\x00" in asset_path:
-        raise HTTPException(404, "资源不存在")
+        raise HTTPException(404, f"资源路径不合法：{asset_path[:120]}")
     try:
         target = (root / asset_path).resolve()
     except OSError:
         raise HTTPException(404, "资源不存在")
     if not target.is_relative_to(root) or not target.is_file():
-        raise HTTPException(404, "资源不存在或超出站点目录")
+        raise HTTPException(404, f"资源不存在或超出站点目录：{asset_path[:120]}")
     if target.suffix.lower() not in _ASSET_EXTS:
         raise HTTPException(403, "该资源类型不支持预览")
     mime, _ = mimetypes.guess_type(target.name)

@@ -2,6 +2,7 @@
 import base64
 import html
 import logging
+import mimetypes
 import re
 from datetime import datetime
 from urllib.parse import quote
@@ -14,6 +15,34 @@ from .db import connect
 
 router = APIRouter(prefix="/api/export", tags=["export"])
 logger = logging.getLogger(__name__)
+
+# 内嵌图片在导出的文档里统一转成 data URI：原引用 /api/files/{id}/preview 是工作台
+# 内部的根相对路径，MD 下载到本机后任何 Markdown 查看器都解析不到。
+_IMAGE_INLINE_MAX = 8 * 1024 * 1024
+_IMG_MD_RE = re.compile(r"!\[(.*?)\]\((/api/files/([0-9a-f]{32})/preview)\)")
+
+
+def _sniff_image_mime(head: bytes) -> str | None:
+    """上传时的 mime 来自客户端 Content-Type，可能写成 octet-stream；按文件头兜底。"""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        return "image/webp"
+    if head.startswith(b"BM"):
+        return "image/bmp"
+    return None
+
+
+def _inline_md_images(text: str) -> str:
+    """把工作台内嵌图片替换成 data URI，导出后的 MD 在本地查看器里也能显示。"""
+    def repl(match):
+        uri = _image_data_uri(match.group(3))
+        return f"![{match.group(1)}]({uri})" if uri else match.group(0)
+    return _IMG_MD_RE.sub(repl, text or "")
 
 
 def _safe_name(title: str) -> str:
@@ -92,7 +121,7 @@ def deployment_md(dep, steps, server_name=""):
         lines.append("")
     if dep.get("note"):
         lines += ["---", "## 总备注", "", dep["note"]]
-    return "\n".join(lines)
+    return _inline_md_images("\n".join(lines))
 
 
 def deployment_html(dep, steps, server_name=""):
@@ -261,7 +290,7 @@ def export_mindmap(mid: str, _=Depends(require_auth)):
         children = node.get("children") or []
         return "\n".join([line] + [walk(c, depth + 1) for c in children])
 
-    content = f"# {row['title']}\n\n" + walk(data)
+    content = _inline_md_images(f"# {row['title']}\n\n" + walk(data))
     return Response(
         content, media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": _attachment(_safe_name(row["title"] or ""), "md")},
@@ -269,7 +298,6 @@ def export_mindmap(mid: str, _=Depends(require_auth)):
 
 
 # ---- 随记（未整理 / 已整理）：按前端当前筛选出的 id 顺序批量导出 ----
-_NOTE_IMG_RE = re.compile(r"!\[([^\]]*)\]\((/api/files/([0-9a-f]{32})/preview)\)")
 _NOTES_CSS = (
     "@page{size:A4;margin:18mm}"
     "body{font-family:'Noto Sans CJK SC','PingFang SC',sans-serif;color:#1F1E1B;"
@@ -311,11 +339,11 @@ def notes_md(items: list[dict], label: str) -> str:
         lines.append("")
         lines.extend(f"- {k}：{v}" for k, v in _note_meta(item))
         lines.extend(["", str(item.get("content") or "").strip(), "", "---", ""])
-    return "\n".join(lines)
+    return _inline_md_images("\n".join(lines))
 
 
 def _image_data_uri(file_id: str) -> str | None:
-    """把已上传的图片内联成 data URI：打印窗口 / weasyprint 都不需要再带会话请求接口。"""
+    """把已上传的图片内联成 data URI：导出的 MD / 打印窗口 / weasyprint 都无需会话。"""
     from .files import _safe_stored_path  # 延迟导入，避免与 files 模块的加载顺序耦合
     conn = connect()
     try:
@@ -328,12 +356,17 @@ def _image_data_uri(file_id: str) -> str | None:
     if not path or not path.is_file():
         return None
     try:
-        if path.stat().st_size > 2 * 1024 * 1024:
+        if path.stat().st_size > _IMAGE_INLINE_MAX:
             return None
+        raw = path.read_bytes()
         mime = str(row["mime"] or "").split(";")[0].strip().lower()
         if not mime.startswith("image/"):
+            mime = (mimetypes.guess_type(path.name)[0] or "").lower()
+        if not mime.startswith("image/"):
+            mime = _sniff_image_mime(raw[:16]) or ""
+        if not mime.startswith("image/"):
             return None
-        return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+        return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     except OSError:
         return None
 
@@ -341,7 +374,7 @@ def _image_data_uri(file_id: str) -> str | None:
 def _note_body_html(raw: str, origin: str) -> str:
     """图片转成 <img>，其余内容转义后按原格式保留（与部署导出的 .note 一致）。"""
     parts, last = [], 0
-    for match in _NOTE_IMG_RE.finditer(raw or ""):
+    for match in _IMG_MD_RE.finditer(raw or ""):
         parts.append(html.escape((raw or "")[last:match.start()]))
         src = _image_data_uri(match.group(3)) or f"{origin}{match.group(2)}"
         parts.append(f'<img src="{html.escape(src, quote=True)}" '

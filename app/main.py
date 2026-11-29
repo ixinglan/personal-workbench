@@ -33,6 +33,11 @@ def health():
 @app.exception_handler(404)
 async def not_found(request, exc):
     if request.url.path.startswith("/api/"):
+        # 业务端点主动抛的 404 带具体原因（如「本地 HTML 文件不存在」），必须保留，
+        # 否则统一显示「接口不存在」会让用户无法判断是路径写错还是接口真的不存在。
+        detail = getattr(exc, "detail", None)
+        if isinstance(detail, str) and detail and detail != "Not Found":
+            return JSONResponse({"detail": detail}, status_code=404)
         return JSONResponse({"detail": "接口不存在"}, status_code=404)
     if WEB_DIST.exists() and (WEB_DIST / "index.html").exists():
         return FileResponse(WEB_DIST / "index.html")

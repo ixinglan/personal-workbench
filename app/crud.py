@@ -439,8 +439,12 @@ _SITE_PATH_MAX = 1000
 
 
 def _validate_local_path(raw) -> str:
-    """本地 HTML 路径只校验格式，不要求文件当下存在（打开时再给友好提示）。"""
-    s = str(raw or "").strip()
+    """本地 HTML 路径只校验格式，不要求文件当下存在（打开时再给友好提示）。
+
+    从聊天/Finder 复制的路径常带中英文引号，这里统一剥离后再入库，
+    避免中文用户粘贴后保存被拒、或存进去一条永远打不开的路径。
+    """
+    s = str(raw or "").strip().strip("\u201c\u201d\u2018\u2019\"'").strip()
     if not s:
         return ""
     if len(s) > _SITE_PATH_MAX:
