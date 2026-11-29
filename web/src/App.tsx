@@ -212,6 +212,57 @@ function Shell() {
     return () => document.removeEventListener('keydown', delegate)
   }, [active])
 
+  /* 所有多行内容框统一支持 Tab 缩进：捕获阶段按 DOM 标签处理，自动覆盖现有与未来新增的 textarea。
+   * Shift+Tab 保留浏览器默认焦点导航，键盘用户仍能离开输入框；单行输入 / 脑图节点编辑框不参与。 */
+  useEffect(() => {
+    const INDENT = '  '
+    const indentTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.isComposing || e.keyCode === 229) return
+      const el = e.target
+      if (!(el instanceof HTMLTextAreaElement) || el.readOnly || el.disabled) return
+      if (el.id === 'input-box' || el.closest('.mindmap-canvas')) return
+      const { value } = el
+      const start = el.selectionStart, end = el.selectionEnd
+      // 选区所在首行的行首 → 末行的行尾，整块加一级缩进，选中内容不会被删掉
+      const blockStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+      let blockEnd = value.indexOf('\n', end)
+      if (blockEnd < 0) blockEnd = value.length
+      const lines = value.slice(blockStart, blockEnd).split('\n')
+      const indented = lines.map(line => INDENT + line).join('\n')
+      const caretStart = start + INDENT.length
+      const caretEnd = end + INDENT.length * lines.length
+      // 只拦 Tab：不能让 Modal 的 trapTab 在同一事件里把焦点挪走
+      e.preventDefault()
+      e.stopPropagation()
+      el.setSelectionRange(blockStart, blockEnd)
+      const fallback = () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+        setter?.call(el, value.slice(0, blockStart) + indented + value.slice(blockEnd))
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      // execCommand 走原生编辑，保留撤销栈并触发 input，受控组件的 state 会同步更新
+      try {
+        if (!document.execCommand('insertText', false, indented)) fallback()
+      } catch { fallback() }
+      const restore = () => { try { el.setSelectionRange(caretStart, caretEnd) } catch { /* 元素已卸载 */ } }
+      restore()
+      window.setTimeout(restore, 0)
+    }
+    document.addEventListener('keydown', indentTab, true)
+    return () => document.removeEventListener('keydown', indentTab, true)
+  }, [])
+
+  /* 总览页快捷入口：页面组件不接收导航 props，用同一套自定义事件把 id 交给 Shell */
+  useEffect(() => {
+    const goto = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail
+      if (typeof id === 'string' && tools.some(t => t.id === id && t.visible)) setActive(id)
+    }
+    window.addEventListener('wb-goto-tab', goto)
+    return () => window.removeEventListener('wb-goto-tab', goto)
+  }, [tools])
+
   /* 全局键位：捕获阶段，否则 ME 节点编辑框的 stopPropagation 会让 ⌘K 失效 */
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

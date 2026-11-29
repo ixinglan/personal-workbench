@@ -162,6 +162,14 @@ def overview(_=Depends(require_auth)):
         week_done = one("SELECT COUNT(*) FROM todos WHERE status='done' AND completed_at>=?", cutoff)
         today_due = one("SELECT COUNT(*) FROM todos WHERE status!='done' AND due_date=?", today)
         todo_open = one("SELECT COUNT(*) FROM todos WHERE status!='done'")
+        # 总览驾驶舱：超期数、今日完成数，按服务端本地日期口径统计
+        overdue = one(
+            "SELECT COUNT(*) FROM todos WHERE status!='done' "
+            "AND COALESCE(due_date,'')<>'' AND substr(due_date,1,10)<?", today
+        )
+        today_done = one(
+            "SELECT COUNT(*) FROM todos WHERE status='done' AND substr(completed_at,1,10)=?", today
+        )
         # 任务
         running = one("SELECT COUNT(*) FROM tasks WHERE status IN ('进行中','运行中')")
         task_total = one("SELECT COUNT(*) FROM tasks")
@@ -197,8 +205,19 @@ def overview(_=Depends(require_auth)):
         ).fetchall()
         trend = {r["d"]: r["c"] for r in rows}
 
+        # 总览「接下来要处理的」：最近的未完成带截止日待办，日期正序、同日创建时间倒序
+        upcoming = [dict(r) for r in conn.execute(
+            "SELECT id, title, due_date, priority FROM todos WHERE status!='done' "
+            "AND COALESCE(due_date,'')<>'' "
+            "ORDER BY substr(due_date,1,10) ASC, COALESCE(created_at,'') DESC LIMIT 4"
+        )]
+
         return {
             "week_done": week_done,
+            "today": today,
+            "overdue": overdue,
+            "today_done": today_done,
+            "upcoming": upcoming,
             "today_due": today_due,
             "running_tasks": running,
             "last_deploy": dict(last_dep) if last_dep else None,

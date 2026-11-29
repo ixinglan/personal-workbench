@@ -618,7 +618,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
   return (
     <div className={`paste-field ${compact ? 'is-compact' : ''}`}>
       <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''} ${className}`} rows={rows} value={value}
-        placeholder={placeholder} autoFocus={autoFocus}
+        placeholder={placeholder} autoFocus={autoFocus} title="Tab 缩进（2 空格）· Shift+Tab 移出焦点"
         onChange={e => onChange(e.target.value)} onPaste={handlePaste} onKeyDown={onKeyDown}
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDrag(true) } }}
         onDragLeave={() => setDrag(false)} onDrop={handleDrop} />
@@ -628,7 +628,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
         <input ref={fileRef} type="file" accept="image/*" multiple hidden
           onChange={e => { if (e.target.files?.length) void insert(Array.from(e.target.files)); e.target.value = '' }} />
         <span className="paste-hint" role="status" style={{ marginTop: 0 }}>
-          {busy ? '正在上传图片…' : '可直接粘贴截图（⌘/Ctrl + V），或把图片拖进来'}
+          {busy ? '正在上传图片…' : '可粘贴截图 / 拖入图片 · Tab 缩进 · Shift+Tab 移出焦点'}
         </span>
       </div>
       {images.length > 0 && <div className="paste-thumbs">
