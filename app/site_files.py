@@ -12,6 +12,7 @@
 """
 import html
 import mimetypes
+import os
 import re
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
@@ -61,20 +62,50 @@ def _site_path(site_id: str) -> str:
 
 
 def _resolve_local(raw: str) -> Path:
-    # 从聊天记录 / Finder 复制的路径常带中英文引号或空白；中文路径本身不受影响
+    """把登记的路径解析成服务端真正能读到的磁盘路径。
+
+    兼容三类输入：Finder/聊天里复制的绝对路径（可带中英文引号）、浏览器地址栏
+    复制的 URL（file://、百分号编码中文、#hash、?query），以及 Docker 部署下
+    登记的宿主机绝对路径（映射到容器内只读挂载点）。
+    """
     s = raw.strip().strip('“”‘’"\'').strip()
+    # #hash（SPA 路由）与 ?query 是 URL 语义，不属于文件名
+    s = s.split("#", 1)[0].split("?", 1)[0]
     if s.lower().startswith("file://"):
         parsed = urlparse(s)
         if parsed.netloc not in ("", "localhost"):
             raise HTTPException(400, "不支持远程 file:// 主机")
-        s = unquote(parsed.path).strip()
-    path = Path(s).expanduser()
+        s = parsed.path
+    # 百分号编码不只出现在 file:// 里：~/xxx 或 /xxx 也可能是从地址栏复制的
+    s = unquote(s).strip()
+    if not s:
+        raise HTTPException(400, "本地 HTML 路径为空")
+
+    host_root = os.environ.get("WORKBENCH_HOST_ROOT", "").strip().rstrip("/")
+    container_root = os.environ.get("WORKBENCH_CONTAINER_ROOT", "").strip().rstrip("/")
+    # 容器里的 HOME 是 /root，不能用来展开宿主机的 ~
+    if s == "~" or s.startswith("~/"):
+        s = (host_root or str(Path.home())) + s[1:]
+    path = Path(s)
     if not path.is_absolute():
         raise HTTPException(400, f"本地路径必须是绝对路径或 ~ 开头：{s}")
     try:
-        return path.resolve()
+        resolved = path.resolve()
     except OSError:
         raise HTTPException(404, f"本地路径无法解析：{s}")
+    # Docker：宿主机绝对路径 → 容器内只读挂载点。本机运行未配置时原样返回；
+    # 映射目标不存在也保留原路径，让错误文案显示用户实际登记的那条路径。
+    if host_root and container_root:
+        try:
+            # 两边都 resolve：macOS 的 /tmp 等符号链接不会被误判成「不在映射范围」
+            rel = resolved.relative_to(Path(host_root).resolve())
+        except ValueError:
+            rel = None
+        if rel is not None:
+            mapped = Path(container_root) / rel
+            if mapped.exists():
+                return mapped
+    return resolved
 
 
 def _html_target(path: Path) -> tuple[Path, Path]:

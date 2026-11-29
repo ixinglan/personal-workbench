@@ -52,5 +52,8 @@
 
 - `DATA_DIR`：数据目录，默认 `./data`。
 - `WORKBENCH_TRUSTED_ORIGINS`：反向代理场景额外放行的主机名，逗号分隔。
+- `WORKBENCH_HOST_ROOT` / `WORKBENCH_CONTAINER_ROOT`：Docker 部署时站点簿「本地 HTML 路径」填的是**宿主机**绝对路径，容器内看不到。Compose 默认把 `${HOME}` 只读挂到容器 `/host-home`，服务端把 `WORKBENCH_HOST_ROOT` 前缀自动映射到 `WORKBENCH_CONTAINER_ROOT`。想缩小暴露范围，把 `docker-compose.yml` 里的 `${HOME}` 与两个变量一起改成同一个子目录，然后 `./start.sh up` 重建容器；本机运行不设置即可，直接用原路径。
+
+站点簿的本地 HTML 路径支持绝对路径、`~` 开头，以及从浏览器地址栏复制的 `file://`、百分号编码中文、`#hash` / `?query` 形式（后两者会按 URL 语义剥掉）。
 
 口令没有找回入口。忘记时停服，清掉 `work.db` 里 `settings` 表的 `password_hash` 和 `sessions` 表记录，重启后重新设置。
