@@ -40,6 +40,8 @@
   --space-5: 40px; --space-6: 64px; --space-7: 96px;
   --radius-sm: 2px; --radius-md: 4px; --radius-lg: 8px; --radius-pill: 999px;
   --chamfer: 10px;
+  /* 资料库 / 私档左侧分组目录列宽：顶部「新分组名 + 建分组」用同一宽度，上下边缘对齐 */
+  --tree-col-w: 280px;
 
   --shadow-1: 0 2px 8px rgba(46, 62, 30, .09);
   --shadow-2: 0 8px 28px rgba(46, 62, 30, .13);
@@ -1067,12 +1069,20 @@ body.wb-layer-open { overflow: hidden; }
    高度统一由 grid 行高决定（min-height 作稳定基准）；分组数、文件数变化只影响
    各自内部滚动条，不会再出现「一边高一边低」的错位。 */
 .tree-layout {
-  display: grid; grid-template-columns: 280px minmax(0, 1fr);
+  display: grid; grid-template-columns: var(--tree-col-w) minmax(0, 1fr);
   gap: var(--space-3); align-items: stretch;
   /* 必须是确定高度（而非 min-height）：flex 子项只有拿到确定容器高度才会收缩，
      否则内容一多就把整行撑高，左右又变成「你高我低」。 */
   height: 62vh; min-height: 340px;
 }
+/* 顶部「新分组名 + 建分组」与左侧目录共用列宽，左右边缘严格对齐；
+   输入框吃掉按钮之外的剩余宽度，不再写死 160px。 */
+.group-create {
+  display: flex; align-items: center; gap: 8px;
+  width: var(--tree-col-w); flex-shrink: 0;
+}
+.group-create .input { flex: 1 1 auto; min-width: 0; width: auto; }
+.group-create .btn { flex-shrink: 0; }
 .tree-panel {
   /* 交给 grid 的 stretch 拉伸到行高；min-height:0 + overflow 让它不把行撑高 */
   position: relative; min-height: 0; max-height: none;
@@ -1091,6 +1101,8 @@ body.wb-layer-open { overflow: hidden; }
   .tree-layout { grid-template-columns: 1fr; align-items: start; height: auto; min-height: 0; }
   .tree-panel { max-height: 34vh; }
   .tree-layout .file-list-scroll { flex: 0 1 auto; max-height: 58vh; }
+  /* 目录占满整行后，顶部新建分组控件也跟着占满，仍保持上下同宽 */
+  .group-create { width: 100%; }
 }
 .tree-title { font-size: var(--fs--1); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--color-muted); margin-bottom: 8px; }
 .tree-item {

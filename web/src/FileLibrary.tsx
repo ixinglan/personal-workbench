@@ -576,9 +576,11 @@ export function FileLibraryPanel({
     <div className="layout layout-full">
       <div className="main-col">
         <div className="toolbar">
-          <input className="input" placeholder="新分组名" value={newGroup}
-            onChange={e => setNewGroup(e.target.value)} onKeyDown={e => e.key === 'Enter' && void addGroup()} style={{ width: 160 }} />
-          <button className="btn" onClick={() => void addGroup()}>建分组</button>
+          <div className="group-create">
+            <input className="input" placeholder="新分组名" value={newGroup}
+              onChange={e => setNewGroup(e.target.value)} onKeyDown={e => e.key === 'Enter' && void addGroup()} />
+            <button className="btn" onClick={() => void addGroup()}>建分组</button>
+          </div>
           <label className="btn btn-primary" style={{ marginLeft: 'auto' }}>
             上传文件
             <input type="file" multiple hidden onChange={e => e.target.files && void uploadFiles(e.target.files)} />
