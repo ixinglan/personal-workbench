@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
 import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, parseTags, toast, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
@@ -60,7 +60,16 @@ function toneOf(name: string): number {
 /** 站点簿：常用入口 + 账号信息；卡片点击在新标签页打开，密码加密存储、按需查看。 */
 export function Sites() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.sites.scope', 'personal', persistedValue.oneOf('personal', 'work'))
-  const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.sites.activeTag', '', persistedValue.text(100))
+  // 标签筛选按归属各自记忆：个人 / 工作互不影响，切回来恢复该归属上次选中的标签
+  const [activeTags, setActiveTags] = usePersistedState<Record<string, string>>(
+    'wb.ui.v1.sites.activeTags', {},
+    v => v !== null && typeof v === 'object' && !Array.isArray(v)
+      && Object.values(v).every(x => typeof x === 'string' && x.length <= 100)
+  )
+  const activeTag = activeTags[scope] || ''
+  const setActiveTag = useCallback((tag: string) => {
+    setActiveTags(m => ({ ...m, [scope]: tag }))
+  }, [scope, setActiveTags])
   const [q, setQ] = usePersistedState('wb.ui.v1.sites.q', '', persistedValue.text())
   const [view, setView] = usePersistedState('wb.ui.v1.sites.view', 'card', persistedValue.oneOf('card', 'list'))
   const [edit, setEdit] = useState<any>(null)
@@ -74,11 +83,11 @@ export function Sites() {
   const [editHadPassword, setEditHadPassword] = useState(false)
   const { items, page, offset, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList<Item>('sites',
     { q, tag: activeTag, scope }, `wb.ui.v1.sites.${scope}`, [q, activeTag])
-  // 标签只在当前归属下有效：meta.tags 已按归属聚合，标签被删改后自动回到「全部」，
-  // 避免筛选条件残留导致整页假空、标签栏还没有任何高亮项
+  // 标签库是全表按归属汇总的，不随当前维度变化：切归属时不会误清另一个归属的选中项
+  const scopeTagSet = useMemo(() => new Set(meta.tags_by_scope?.[scope] || []), [meta.tags_by_scope, scope])
   useEffect(() => {
-    if (metaReady && activeTag && !(activeTag in meta.tags)) setActiveTag('')
-  }, [metaReady, meta.tags, activeTag, setActiveTag])
+    if (metaReady && activeTag && !scopeTagSet.has(activeTag)) setActiveTag('')
+  }, [metaReady, scopeTagSet, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
@@ -155,7 +164,7 @@ export function Sites() {
   return (
     <div className="layout">
       <div className="main-col">
-        <Subtabs items={SCOPE_TABS} value={scope} onChange={v => { setScope(v); setActiveTag('') }} />
+        <Subtabs items={SCOPE_TABS} value={scope} onChange={setScope} />
         <div className="toolbar">
           <input className="input" placeholder="搜索名称 / 链接 / 本地路径 / 账号 / 标签" value={q}
             onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />

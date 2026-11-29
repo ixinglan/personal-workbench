@@ -97,9 +97,15 @@ SCHEMAS = {
     "sessions": {"columns": {
         "token": "TEXT PRIMARY KEY", "created_at": "TEXT", "expires_at": "TEXT",
     }},
+    # 私档解锁凭证：与主会话完全隔离，绝不复用 sessions 表（否则会被当成全局登录凭证）
+    "vault_sessions": {"columns": {
+        "token": "TEXT PRIMARY KEY", "session_token": "TEXT",
+        "created_at": "TEXT", "last_active_at": "TEXT",
+    }},
 }
 
-DATA_TABLES = [k for k in SCHEMAS if k not in ("tools", "settings", "sessions")]
+# 凭证表不进入通用 CRUD 白名单，避免 /api/data/vault_sessions 把 token 读走
+DATA_TABLES = [k for k in SCHEMAS if k not in ("tools", "settings", "sessions", "vault_sessions")]
 
 # 声明式级联删除：删除父表记录时，同步清理子表。key=父表，value=[(子表, 外键列)]。
 # 新增关联表只需在此登记，CRUD 删除逻辑无需再改动。

@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from . import vault
 from .auth import require_auth
 from .crypto import decrypt, encrypt, is_encrypted
 from .db import CASCADE, DATA_TABLES, SCHEMAS, SCOPE_EXPR, connect, now, rows_to_dicts
@@ -41,7 +42,7 @@ _SERVER_COLUMNS = {
     "path", "stored_name", "size",
 }
 # 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）
-_PROTECTED_TABLES = {"files", "groups", "settings", "sessions"}
+_PROTECTED_TABLES = {"files", "groups", "settings", "sessions", "vault_sessions"}
 _FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
 # 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
 _IMG_GRACE_HOURS = 24
@@ -150,7 +151,7 @@ def _remove_files_after_commit(paths):
 
 
 @router.get("/overview")
-def overview(_=Depends(require_auth)):
+def overview(request: Request, _=Depends(require_auth)):
     conn = connect()
     try:
         cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
@@ -196,8 +197,11 @@ def overview(_=Depends(require_auth)):
         site_total = one("SELECT COUNT(*) FROM sites")
         report_total = one("SELECT COUNT(*) FROM work_reports")
         report_today = one("SELECT COUNT(*) FROM work_reports WHERE work_date=?", today)
-        file_total = one("SELECT COUNT(*) FROM files")
-        vault_total = one("SELECT COUNT(*) FROM files WHERE library_type='vault'")
+        # 私档锁定时连文件数量都不外露；其它工具的数据与统计完全不受影响
+        unlocked = vault.is_unlocked(request)
+        file_where = "" if unlocked else " WHERE COALESCE(library_type,'')<>'vault'"
+        file_total = one(f"SELECT COUNT(*) FROM files{file_where}")
+        vault_total = one("SELECT COUNT(*) FROM files WHERE library_type='vault'") if unlocked else 0
 
         # 最近部署
         last_dep = conn.execute(
@@ -659,6 +663,9 @@ def list_items(table: str, request: Request, _=Depends(require_auth)):
     except (TypeError, ValueError):
         raise HTTPException(400, "page/size 必须为正整数")
     clause, values = build_list_filter(table, params)
+    # 通用 /api/data/files 不能成为私档锁的旁路：锁定态连文件名与数量都不下发
+    if table == "files" and not vault.is_unlocked(request):
+        clause = (clause + " AND " if clause else " WHERE ") + "COALESCE(library_type,'')<>'vault'"
     conn = connect()
     try:
         total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
@@ -681,11 +688,16 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
 
     主列表已按页取数，页面不能再靠全量 items 统计标签、状态、归属与最大序号。
     tags 为当前维度筛选下的计数，all_tags 是全表候选，供表单快填；
-    notes 额外按归属分组返回 tags_by_scope，让个人 / 工作各自维护标签库。
+    notes / sites 额外按归属分组返回 tags_by_scope，让个人 / 工作各自维护标签库。
     """
     table = _table(table)
     qp = dict(request.query_params)
     clause, values = build_list_filter(table, qp, include_q=False, include_tag=False)
+    # 通用 /api/data/files 在锁定态不能泄露私档的存在与数量
+    vault_where = ""
+    if table == "files" and not vault.is_unlocked(request):
+        vault_where = " WHERE COALESCE(library_type,'')<>'vault'"
+        clause = (clause + " AND " if clause else " WHERE ") + "COALESCE(library_type,'')<>'vault'"
     # 状态 / 环境 / 完成数按「归属维度」统计，但不跟随 hide_done 这类显示开关，
     # 否则隐藏已成文时侧栏「已成文」也会变成 0。
     scope_only = {"scope": qp["scope"]} if qp.get("scope") in ("personal", "work") else {}
@@ -697,15 +709,16 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
     )
     conn = connect()
     try:
-        total_all = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        total_all = conn.execute(f"SELECT COUNT(*) FROM {table}{vault_where}").fetchone()[0]
         total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
 
         def tokenize(raw):
             return {t for t in re.split(r"[,，\s]+", raw or "") if t}
 
         tags, all_tags, scopes = {}, set(), {}
-        # notes 把归属写在 tags 里，标签库按归属分开维护；其它表不按 tags 区分归属
+        # notes 把归属写在 tags 里，sites 用独立 scope 列；两者的标签库都按归属分开维护
         by_scope = {"personal": set(), "work": set()}
+        scope_expr = f", {SCOPE_EXPR} AS _scope" if table == "sites" else ""
         if "tags" in cols:
             for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}{clause}", values):
                 for t in tokenize(r["t"]):
@@ -713,12 +726,16 @@ def list_meta(table: str, request: Request, _=Depends(require_auth)):
                     if t in ("personal", "work"):
                         scopes[t] = scopes.get(t, 0) + 1
             # 复用全表扫描：按归属汇总自由标签，不受分类 / 搜索 / 选中标签影响
-            for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}"):
+            for r in conn.execute(f"SELECT COALESCE(tags,'') AS t{scope_expr} FROM {table}{vault_where}"):
                 tokens = tokenize(r["t"])
                 all_tags |= tokens
                 if table == "notes":
                     owner = "work" if "work" in tokens else "personal"
-                    by_scope[owner].update(t for t in tokens if t not in ("personal", "work"))
+                elif table == "sites":
+                    owner = r["_scope"] if r["_scope"] in ("personal", "work") else "personal"
+                else:
+                    continue
+                by_scope[owner].update(t for t in tokens if t not in ("personal", "work"))
         if "scope" in cols:
             scopes = {
                 r["k"]: r["n"] for r in conn.execute(

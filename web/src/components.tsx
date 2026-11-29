@@ -1006,6 +1006,18 @@ export function DateField({
   )
 }
 
+/** 私档锁定图标：open 时锁梁抬起，用于工具条与锁定态卡片。 */
+export function LockIcon({ open = false }: { open?: boolean }) {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}
+    aria-hidden="true" focusable="false">
+    <rect x="3" y="7" width="10" height="7" rx="1.6" />
+    {open
+      ? <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0" strokeLinecap="round" />
+      : <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" strokeLinecap="round" />}
+    <circle cx="8" cy="10.5" r="1" fill="currentColor" stroke="none" />
+  </svg>
+}
+
 /** 密码显隐图标：revealed 时叠加斜线；服务器与站点簿共用。 */
 export function EyeIcon({ revealed }: { revealed: boolean }) {
   return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4}

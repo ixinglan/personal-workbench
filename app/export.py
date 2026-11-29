@@ -353,6 +353,9 @@ def _image_data_uri(file_id: str) -> str | None:
         conn.close()
     if not row:
         return None
+    # 私档不进入其它工具的导出/预览：内容字段里手工写入 vault 图片 id 也不外带
+    if row["library_type"] == "vault":
+        return None
     path = _safe_stored_path(dict(row))
     if not path or not path.is_file():
         return None

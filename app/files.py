@@ -4,9 +4,10 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from . import vault
 from .auth import require_auth
 from .crud import content_field_references
 from .db import connect, now
@@ -94,8 +95,21 @@ def _dir_for(library_type: str):
     return VAULT_DIR if library_type == "vault" else UPLOAD_DIR
 
 
+def _guard_lib(request: Request, library_type: str):
+    """按目标资料库判断：只有私档需要解锁，其它库完全不受影响。"""
+    if library_type == "vault":
+        vault.require_unlock(request)
+
+
+def _guard_row(request: Request, row):
+    """按 DB 记录判断：按 id 的接口不带 library_type 参数，归属只能以记录为准。"""
+    if row is not None and row["library_type"] == "vault":
+        vault.require_unlock(request)
+
+
 @router.post("/upload")
 async def upload(
+    request: Request,
     file: UploadFile = File(...),
     library_type: str = Form("library"),
     group_id: str = Form(""),
@@ -115,6 +129,7 @@ async def upload(
         raise HTTPException(400, "空文件")
     if library_type not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
+    _guard_lib(request, library_type)
 
     mime = _norm_mime(file.content_type)
     ext = mimetypes.guess_extension(mime) or ""
@@ -157,11 +172,12 @@ async def upload(
 
 
 @router.get("/list/{library_type}")
-def list_files(library_type: str, group_id: str = "", ungrouped: int = 0,
+def list_files(request: Request, library_type: str, group_id: str = "", ungrouped: int = 0,
                page: int = 1, size: int = 20, _=Depends(require_auth)):
     """资料库列表按页取数；total 为当前分组筛选后的总数，total_all 为整库总数。"""
     if library_type not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
+    _guard_lib(request, library_type)
     page, size = max(1, page), min(max(1, size), 200)
     conn = connect()
     try:
@@ -191,7 +207,7 @@ def list_files(library_type: str, group_id: str = "", ungrouped: int = 0,
 
 
 @router.get("/{file_id}/preview")
-def preview(file_id: str, _=Depends(require_auth)):
+def preview(request: Request, file_id: str, _=Depends(require_auth)):
     conn = connect()
     try:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
@@ -199,6 +215,7 @@ def preview(file_id: str, _=Depends(require_auth)):
         conn.close()
     if not row:
         raise HTTPException(404, "文件不存在")
+    _guard_row(request, row)
     item = dict(row)
     path = _safe_stored_path(item)
     if not path or not path.is_file():
@@ -207,7 +224,9 @@ def preview(file_id: str, _=Depends(require_auth)):
     # 只内联渲染明确白名单类型；未知/伪造 MIME 一律拒绝，避免绕过 CSP
     if mime not in PREVIEW_MIMES:
         raise HTTPException(415, "该类型不支持预览，请下载")
-    headers = {"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"}
+    # 锁定后不能被浏览器缓存命中，否则不经过服务端也能看到旧内容
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline",
+               "Cache-Control": "no-store"}
     if _active_mime(mime):
         # SVG/HTML 等可执行内容：禁用脚本、对象、内联事件与一切外部加载，仅作纯静态展示
         headers["Content-Security-Policy"] = (
@@ -218,7 +237,7 @@ def preview(file_id: str, _=Depends(require_auth)):
 
 
 @router.get("/{file_id}/download")
-def download(file_id: str, _=Depends(require_auth)):
+def download(request: Request, file_id: str, _=Depends(require_auth)):
     conn = connect()
     try:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
@@ -226,6 +245,7 @@ def download(file_id: str, _=Depends(require_auth)):
         conn.close()
     if not row:
         raise HTTPException(404, "文件不存在")
+    _guard_row(request, row)
     item = dict(row)
     path = _safe_stored_path(item)
     if not path or not path.is_file():
@@ -233,18 +253,19 @@ def download(file_id: str, _=Depends(require_auth)):
     return FileResponse(
         path, filename=item["original_name"],
         media_type="application/octet-stream",
-        headers={"X-Content-Type-Options": "nosniff"},
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
     )
 
 
 @router.delete("/{file_id}")
-def delete_file(file_id: str, _=Depends(require_auth)):
+def delete_file(request: Request, file_id: str, _=Depends(require_auth)):
     conn = connect()
     path = None
     try:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, "文件不存在")
+        _guard_row(request, row)
         item = dict(row)
         # 仍被富文本引用的图片不允许直接删除，避免内容变成永久死链
         if content_field_references(conn, file_id):
@@ -264,7 +285,10 @@ def delete_file(file_id: str, _=Depends(require_auth)):
 
 
 @router.get("/groups/{library_type}")
-def list_groups(library_type: str, _=Depends(require_auth)):
+def list_groups(request: Request, library_type: str, _=Depends(require_auth)):
+    if library_type not in ("library", "work_library", "vault"):
+        raise HTTPException(400, "unknown library_type")
+    _guard_lib(request, library_type)
     conn = connect()
     try:
         rows = conn.execute(
@@ -277,13 +301,14 @@ def list_groups(library_type: str, _=Depends(require_auth)):
 
 
 @router.post("/groups")
-def create_group(payload: dict, _=Depends(require_auth)):
+def create_group(request: Request, payload: dict, _=Depends(require_auth)):
     name = str(payload.get("name", "")).strip()
     lib = payload.get("library_type", "library")
     if not name:
         raise HTTPException(400, "分组名不能为空")
     if lib not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
+    _guard_lib(request, lib)
     conn = connect()
     try:
         # 查重 + 取最大序号 + 插入必须串行，避免并发创建同名分组
@@ -305,11 +330,12 @@ def create_group(payload: dict, _=Depends(require_auth)):
 
 
 @router.put("/groups/order")
-def reorder_groups(payload: dict, _=Depends(require_auth)):
+def reorder_groups(request: Request, payload: dict, _=Depends(require_auth)):
     lib = payload.get("library_type")
     ids = payload.get("ordered_ids")
     if lib not in ("library", "work_library", "vault") or not isinstance(ids, list):
         raise HTTPException(400, "参数错误")
+    _guard_lib(request, lib)
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -325,7 +351,7 @@ def reorder_groups(payload: dict, _=Depends(require_auth)):
 
 
 @router.patch("/groups/{group_id}")
-def rename_group(group_id: str, payload: dict, _=Depends(require_auth)):
+def rename_group(request: Request, group_id: str, payload: dict, _=Depends(require_auth)):
     name = str(payload.get("name", "")).strip()
     if not name:
         raise HTTPException(400, "分组名不能为空")
@@ -334,6 +360,7 @@ def rename_group(group_id: str, payload: dict, _=Depends(require_auth)):
         row = conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
         if not row:
             raise HTTPException(404, "分组不存在")
+        _guard_row(request, row)
         lib = payload.get("library_type") or row["library_type"]
         if lib != row["library_type"]:
             raise HTTPException(400, "不能跨资料库修改分组")
@@ -350,12 +377,13 @@ def rename_group(group_id: str, payload: dict, _=Depends(require_auth)):
 
 
 @router.delete("/groups/{group_id}")
-def delete_group(group_id: str, _=Depends(require_auth)):
+def delete_group(request: Request, group_id: str, _=Depends(require_auth)):
     conn = connect()
     try:
         row = conn.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
         if not row:
             raise HTTPException(404, "分组不存在")
+        _guard_row(request, row)
         cur = conn.execute(
             "UPDATE files SET group_id='' WHERE group_id=? AND library_type=?",
             (group_id, row["library_type"]),
@@ -369,7 +397,7 @@ def delete_group(group_id: str, _=Depends(require_auth)):
 
 
 @router.patch("/{file_id}/name")
-def rename_file(file_id: str, payload: dict, _=Depends(require_auth)):
+def rename_file(request: Request, file_id: str, payload: dict, _=Depends(require_auth)):
     """改资料库里的显示名（同时是下载文件名），磁盘存储名与内容始终不变。
 
     files 表不开放通用 /api/data 写入，这里走专用接口并校验资料库归属，
@@ -385,6 +413,7 @@ def rename_file(file_id: str, payload: dict, _=Depends(require_auth)):
         row = conn.execute("SELECT library_type FROM files WHERE id=?", (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, "文件不存在")
+        _guard_row(request, row)
         if lib is not None and lib != row["library_type"]:
             raise HTTPException(400, "不能跨资料库修改文件")
         conn.execute("UPDATE files SET original_name=? WHERE id=?", (name, file_id))
@@ -395,13 +424,14 @@ def rename_file(file_id: str, payload: dict, _=Depends(require_auth)):
 
 
 @router.patch("/{file_id}/group")
-def move_file(file_id: str, payload: dict, _=Depends(require_auth)):
+def move_file(request: Request, file_id: str, payload: dict, _=Depends(require_auth)):
     gid = payload.get("group_id") or ""
     conn = connect()
     try:
         row = conn.execute("SELECT library_type FROM files WHERE id=?", (file_id,)).fetchone()
         if not row:
             raise HTTPException(404, "文件不存在")
+        _guard_row(request, row)
         if gid:
             grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (gid,)).fetchone()
             if not grp or grp["library_type"] != row["library_type"]:
@@ -414,7 +444,7 @@ def move_file(file_id: str, payload: dict, _=Depends(require_auth)):
 
 
 @router.post("/move")
-def move_files(payload: dict, _=Depends(require_auth)):
+def move_files(request: Request, payload: dict, _=Depends(require_auth)):
     ids = payload.get("file_ids")
     gid = payload.get("group_id") or ""
     if not isinstance(ids, list) or not ids:
@@ -430,6 +460,8 @@ def move_files(payload: dict, _=Depends(require_auth)):
         libs = {r["library_type"] for r in rows}
         if len(rows) != len(unique_ids) or len(libs) != 1:
             raise HTTPException(400, "只能批量移动同一资料库存在的文件")
+        if "vault" in libs:
+            vault.require_unlock(request)
         if gid:
             grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (gid,)).fetchone()
             if not grp or grp["library_type"] != rows[0]["library_type"]:

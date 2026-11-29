@@ -16,6 +16,8 @@ from .db import connect, now
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 SESSION_COOKIE = "workbench_session"
 SESSION_TTL_DAYS = 30
+# 私档解锁凭证单独一枚 cookie：绝不复用 sessions 表，也不会被当成全局登录凭证
+VAULT_COOKIE = "workbench_vault"
 
 # 服务端登录限流（前端的失败计数刷新即清零，不能作为安全边界）
 _LOGIN_STATE: dict[str, dict] = {}
@@ -25,12 +27,14 @@ _FAIL_WINDOW = 15 * 60
 _LOCK_SECONDS = 5 * 60
 
 
-def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+def _client_key(request: Request, namespace: str = "") -> str:
+    ip = request.client.host if request.client else "unknown"
+    # 私档口令与主口令各用一套计数器，避免互相累加失败次数 / 互相解除封禁
+    return f"{namespace}:{ip}" if namespace else ip
 
 
-def _guard_login(request: Request):
-    key = _client_key(request)
+def _guard_login(request: Request, namespace: str = ""):
+    key = _client_key(request, namespace)
     moment = time.monotonic()
     with _LOGIN_LOCK:
         st = _LOGIN_STATE.get(key)
@@ -43,8 +47,8 @@ def _guard_login(request: Request):
             _LOGIN_STATE.pop(key, None)
 
 
-def _note_login_fail(request: Request):
-    key = _client_key(request)
+def _note_login_fail(request: Request, namespace: str = ""):
+    key = _client_key(request, namespace)
     moment = time.monotonic()
     with _LOGIN_LOCK:
         st = _LOGIN_STATE.setdefault(key, {"count": 0, "first": moment, "until": 0.0})
@@ -53,9 +57,9 @@ def _note_login_fail(request: Request):
             st.update(count=0, first=moment, until=moment + _LOCK_SECONDS)
 
 
-def _clear_login_fail(request: Request):
+def _clear_login_fail(request: Request, namespace: str = ""):
     with _LOGIN_LOCK:
-        _LOGIN_STATE.pop(_client_key(request), None)
+        _LOGIN_STATE.pop(_client_key(request, namespace), None)
 
 
 def _set_session_cookie(response: Response, request: Request, token: str):
@@ -237,10 +241,13 @@ def logout(request: Request, response: Response):
         conn = connect()
         try:
             conn.execute("DELETE FROM sessions WHERE token=?", (token,))
+            # 主会话登出时私档必须一起锁定，不能留下仍可解锁的孤儿凭证
+            conn.execute("DELETE FROM vault_sessions WHERE session_token=?", (token,))
             conn.commit()
         finally:
             conn.close()
     response.delete_cookie(SESSION_COOKIE)
+    response.delete_cookie(VAULT_COOKIE)
     return {"ok": True}
 
 

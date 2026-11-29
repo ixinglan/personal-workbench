@@ -21,6 +21,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
   })
   if (!res.ok) {
+    // 服务端判定私档已锁定（空闲超时 / 别处手动锁定）：统一广播，让已打开页面立即回到锁定态
+    if (res.status === 423) window.dispatchEvent(new CustomEvent('wb-vault-locked'))
     // Response body 只能读一次：先取文本，再尝试解析 JSON，避免二次读取抛错吞掉原文
     const raw = await res.text()
     let detail = ''
@@ -87,6 +89,14 @@ export const api = {
   login: (password: string) => request<any>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
   setup: (password: string) => request<any>('/auth/setup', { method: 'POST', body: JSON.stringify({ password }) }),
   logout: () => request<any>('/auth/logout', { method: 'POST' }),
+  /** 私档独立口令：状态、首次设置、解锁、锁定、改口令、主口令重置 */
+  vaultStatus: () => request<{ configured: boolean; unlocked: boolean; idle_seconds: number }>('/auth/vault/status'),
+  vaultSetup: (password: string) => request<any>('/auth/vault/setup', { method: 'POST', body: JSON.stringify({ password }) }),
+  vaultUnlock: (password: string) => request<any>('/auth/vault/unlock', { method: 'POST', body: JSON.stringify({ password }) }),
+  vaultLock: () => request<any>('/auth/vault/lock', { method: 'POST' }),
+  vaultChange: (current: string, next: string) => request<any>('/auth/vault/change',
+    { method: 'POST', body: JSON.stringify({ current_password: current, new_password: next }) }),
+  vaultReset: (password: string) => request<any>('/auth/vault/reset', { method: 'POST', body: JSON.stringify({ password }) }),
   list: <T = any>(table: string, params: Record<string, any> = {}) => {
     const qs = qsOf(params)
     return request<Page<T>>(`/data/${table}${qs ? '?' + qs : ''}`)

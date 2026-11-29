@@ -674,7 +674,16 @@ export function FileLibraryPanel({
               </div></div>
             ) : (
               <div className="table-scroll scroll-list file-list-scroll" key={page}><table className="table files-table">
-                <thead><tr><th>#</th><th>名称</th><th>类型</th><th>分组</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+                {/* 固定列给紧凑宽度，名称列吃满剩余空间：文件名尽量完整显示 */}
+                <colgroup>
+                  <col className="col-num" />
+                  <col className="col-name" />
+                  <col className="col-group" />
+                  <col className="col-size" />
+                  <col className="col-time" />
+                  <col className="col-actions" />
+                </colgroup>
+                <thead><tr><th>#</th><th>名称</th><th>分组</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
                 <tbody>{pageRows.map((f, i) => (
                   <tr key={f.id}>
                     <td className="rownum">{String(offset + i + 1).padStart(2, '0')}</td>
@@ -685,7 +694,6 @@ export function FileLibraryPanel({
                         {renderName(f, true)}
                       </div>
                     </td>
-                    <td className="mono">{f.mime}</td>
                     <td className="file-group-cell"
                       title={f.group_id ? (groups.find(g => g.id === f.group_id)?.name || '') : ''}>
                       {f.group_id ? groupNameLabel(groups.find(g => g.id === f.group_id)?.name || '—') : '未分组'}

@@ -330,16 +330,27 @@ h1, h2, h3 { margin: 0; }
   flex-wrap: wrap; gap: 6px 8px;
 }
 .table .actions { min-width: 220px; flex-wrap: nowrap; }
-/* 文件列表列较多：给最小宽度配合横向滚动，避免窄栏里文字被压成竖排；
+/* 固定列给紧凑宽度、名称列吃满剩余空间：比例稳定，文件名尽量完整显示；
    操作列 sticky 固定，横向滚动时预览/改组/下载/删除始终可见 */
-.table.files-table { min-width: 700px; }
-.table.files-table th, .table.files-table td { white-space: nowrap; }
-.table.files-table th:last-child, .table.files-table td:last-child {
+.table.files-table { table-layout: fixed; width: 100%; min-width: 940px; }
+.table.files-table th, .table.files-table td { padding: 8px 10px; white-space: nowrap; }
+.files-table .col-num { width: 56px; }
+.files-table .col-name { width: auto; }
+.files-table .col-group { width: 116px; }
+.files-table .col-size { width: 84px; }
+.files-table .col-time { width: 108px; }
+.files-table .col-actions { width: 232px; }
+/* 表格里的按钮组收紧间距，把省下的宽度让给名称列 */
+.files-table .actions { min-width: 0; gap: 6px; }
+/* 固定列里的长内容省略，单元格 title 保留完整信息 */
+.files-table td:nth-child(3), .files-table td:nth-child(4),
+.files-table td:nth-child(5) { overflow: hidden; text-overflow: ellipsis; }
+.files-table th:last-child, .files-table td:last-child {
   position: sticky; right: 0; box-shadow: -8px 0 10px -10px var(--color-border-strong);
 }
-.table.files-table th:last-child { z-index: 2; background: var(--color-bg); }
-.table.files-table td:last-child { z-index: 1; background: var(--color-surface); }
-.table.files-table tbody tr:hover td:last-child { background: var(--color-accent-soft); }
+.files-table th:last-child { z-index: 2; background: var(--color-bg); }
+.files-table td:last-child { z-index: 1; background: var(--color-surface); }
+.files-table tbody tr:hover td:last-child { background: var(--color-accent-soft); }
 .actions .btn { opacity: .75; transform: translateY(0); transition: opacity var(--dur-micro), transform var(--dur-micro); }
 .table tr:hover .actions .btn, .actions .btn:hover, .actions .btn:focus-visible { opacity: 1; }
 
@@ -744,6 +755,44 @@ body.wb-layer-open { overflow: hidden; }
 .login-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .login-wrap > .btn-primary { margin-top: 12px; }
 
+/* ---------- 私档独立口令：页面内卡片，不使用全局遮罩 ---------- */
+.vault-checking { padding: 18vh 0; text-align: center; color: var(--color-muted); }
+.vault-gate { display: flex; justify-content: center; padding: 10vh 16px 0; }
+.vault-gate-card { width: min(420px, 100%); padding: 28px; }
+.vault-gate-icon {
+  width: 44px; height: 44px; display: grid; place-items: center; margin-bottom: 16px;
+  border-radius: 12px; background: var(--color-accent-soft); color: var(--color-accent);
+}
+.vault-gate-icon svg { width: 22px; height: 22px; }
+.vault-gate-card h2 {
+  font-family: var(--font-display-cn); font-size: var(--fs-2); font-weight: 600; margin-bottom: 8px;
+}
+.vault-gate-card .login-lead { margin-bottom: 18px; }
+.vault-gate-card .field { margin-bottom: 12px; }
+.vault-input-row { display: flex; align-items: center; gap: 8px; }
+.vault-input-row .input { flex: 1; min-width: 0; margin: 0; }
+.vault-gate-card .login-submit { margin-top: 16px; }
+.vault-gate-links { display: flex; justify-content: center; margin-top: 14px; }
+.link-btn {
+  background: none; border: 0; padding: 4px; cursor: pointer;
+  color: var(--color-accent); font-size: var(--fs--1);
+}
+.link-btn:hover { text-decoration: underline; }
+.vault-gate-card .paste-hint { margin-top: 14px; text-align: center; }
+.vault-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+  border: 1px solid var(--color-border); background: var(--color-surface);
+}
+.vault-bar-state {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--color-muted); font-size: var(--fs--1);
+}
+.vault-bar-state svg { width: 15px; height: 15px; color: var(--color-accent); }
+.vault-bar-actions { display: flex; gap: 8px; }
+.vault-bar-actions .btn-primary { display: inline-flex; align-items: center; gap: 6px; }
+.vault-bar-actions .btn-primary svg { width: 14px; height: 14px; }
+
 /* ---------- motion ---------- */
 @keyframes wb-deco-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes wb-shift-in { from { transform: translateY(6px); } to { transform: none; } }
@@ -1121,7 +1170,7 @@ body.wb-layer-open { overflow: hidden; }
   flex: 1 1 auto; min-width: 0; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
 }
-.file-group-cell { white-space: nowrap; }
+.file-group-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- 资料库 / 私档：分组管理与文件预览 ---- */
 .upload-drop { border-style: dashed !important; border-color: var(--color-border-strong) !important; margin-bottom: 12px; }
@@ -1140,10 +1189,10 @@ body.wb-layer-open { overflow: hidden; }
 .file-name-row { display: flex; align-items: center; width: 100%; min-width: 0; }
 .file-name-cell { display: flex; align-items: center; min-width: 0; }
 .file-name-cell .file-check-inline { flex-shrink: 0; }
-/* 表格里名称是 flex item：不给最小宽度，编辑输入框会被压成十几像素。
-   只在编辑态撑开名称列，平时保持自适应，避免把后面的列挤出视口。 */
-.files-table .file-name-row { max-width: 300px; }
-.files-table .file-name-row.is-editing { flex: 0 0 200px; min-width: 180px; }
+/* 名称列改为弹性列：去掉 300px 上限，容器越宽显示的文件名越完整；
+   编辑态输入框占满该列，改名时也能看全内容。 */
+.files-table .file-name-row { max-width: none; min-width: 0; }
+.files-table .file-name-row.is-editing { flex: 1 1 auto; min-width: 180px; }
 .file-name {
   display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
   padding: 2px 4px; border: 1px solid transparent; border-radius: var(--radius-sm);
