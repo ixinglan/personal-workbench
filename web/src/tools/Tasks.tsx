@@ -81,10 +81,9 @@ export function Tasks() {
   const byStatus = (s: string) => scoped.filter(i => i.status === s)
   const progressOf = (it: any) => Math.min(100, Number(it.progress) || 0)
 
-  // 序号在归属内唯一：给出建议值、列出已用值，输入冲突即时提示
+  // 序号在归属内唯一：只提示建议值，输入冲突即时提示
   const maxOrder = scoped.reduce((n, i) => Math.max(n, Number(i.sort_order) || 0), 0)
   const suggested = maxOrder + 1
-  const usedOrders = scoped.map(i => Number(i.sort_order) || 0).filter(n => n > 0).sort((a, b) => a - b)
   const orderRaw = String(edit?.sort_order ?? '').trim()
   const orderNum = Number(orderRaw)
   const orderConflict = edit && /^\d+$/.test(orderRaw) && orderNum > 0
@@ -179,7 +178,7 @@ export function Tasks() {
             placeholder={`建议填 ${suggested}`} aria-invalid={orderError ? true : undefined}
             onChange={e => setEdit({ ...edit, sort_order: e.target.value })} />
           <div className="paste-hint">
-            当前归属已用序号：{usedOrders.length ? usedOrders.join('、') : '暂无'}；建议填 {suggested}（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
+            建议填 <strong className="order-suggest">{suggested}</strong>（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
           </div>
           {orderError && <div className="field-error">{orderError}</div>}
         </Field>

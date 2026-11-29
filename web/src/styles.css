@@ -1250,6 +1250,8 @@ body.wb-layer-open { overflow: hidden; }
 .sort-handle:hover { color: var(--color-accent); border-color: var(--color-accent); background: var(--color-accent-soft); }
 .sort-handle:active { cursor: grabbing; }
 .sort-order { font-family: var(--font-data); font-size: 11px; color: var(--color-muted); }
+/* 表单提示里突出建议序号，替代冗长的「已用序号」列表 */
+.order-suggest { color: var(--color-accent); font-family: var(--font-data); font-weight: 600; }
 .sortable-card { transition: opacity var(--dur-micro), box-shadow var(--dur-micro); }
 .sortable-card.is-dragging { opacity: .42; }
 .sortable-card.is-dragover { outline: 2px dashed var(--color-accent); outline-offset: 2px; }
