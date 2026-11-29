@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, TagField, TagTabs, collectTags, parseTags, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -10,8 +10,6 @@ const ENV_OPTS = [
   { value: '测试', label: '测试' },
   { value: '开发', label: '开发' },
 ]
-
-const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
 
 export function Servers() {
   const [items, setItems] = useState<Item[]>([])
@@ -38,7 +36,7 @@ export function Servers() {
   useEffect(() => { load() }, [])
 
   const openNew = () => {
-    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY })
+    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, tags: activeTag })
   }
   const openEdit = (it: Item) => {
     setClearPassword(false); setEditHadPassword(!!it.password); setEdit({ ...it })
@@ -66,7 +64,7 @@ export function Servers() {
     parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
     return m
   }, {})
-  const tags = Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const allTags = collectTags(items)
   const shown = items.filter(it => {
     const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
     const hitQ = !q || [it.ip, it.port, it.username, it.purpose, it.note, it.tags]
@@ -82,20 +80,8 @@ export function Servers() {
           <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建服务器记录" title="新建服务器记录" onClick={openNew}>＋ 新建</button>
         </div>
-        {tags.length > 0 && (
-          <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
-            <button type="button" role="tab" aria-selected={activeTag === ''}
-              className={`subtab ${activeTag === '' ? 'active' : ''}`} onClick={() => setActiveTag('')}>
-              全部<span className="cnt">{items.length}</span>
-            </button>
-            {tags.map(t => (
-              <button type="button" role="tab" key={t} aria-selected={activeTag === t}
-                className={`subtab ${activeTag === t ? 'active' : ''}`} onClick={() => setActiveTag(t)}>
-                {t}<span className="cnt">{tagCounts[t]}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+          onSelect={setActiveTag} orderKey="wb.ui.v1.servers.tagOrder" />
         {!loaded ? null : shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
           <div className="table-scroll scroll-list">
             <table className="table servers-table">
@@ -173,7 +159,8 @@ export function Servers() {
             }} />
           清除已存密码（勾选后不再接受新密码）
         </label>}
-        <Field label="标签"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="多个标签用逗号分隔，例如：生产, 核心" /></Field>
+        <TagField value={edit.tags || ''} existing={allTags}
+          placeholder="多个标签用逗号分隔，例如：生产, 核心" onChange={v => setEdit({ ...edit, tags: v })} />
         <Field label="用途"><input className="input" value={edit.purpose || ''} onChange={e => setEdit({ ...edit, purpose: e.target.value })} /></Field>
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>

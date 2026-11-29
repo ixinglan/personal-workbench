@@ -330,6 +330,95 @@ export function Field({ label, children }: { label: string; children: React.Reac
   return <div className="field"><label>{label}</label>{children}</div>
 }
 
+/* ---- 标签：统一解析 / 表单快填 / 可拖动筛选栏（灵感、服务器、站点簿、部署共用） ---- */
+export const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
+
+/** 本模块已经出现过的标签（去重、按拼音排序），供表单快速选择 */
+export function collectTags(items: any[]): string[] {
+  const all = new Set<string>()
+  items.forEach(it => parseTags(it?.tags).forEach(t => all.add(t)))
+  return Array.from(all).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+}
+
+/** 标签输入：保留原来的手动输入，额外列出已有标签，点击加入 / 再点移除 */
+export function TagField({ value, onChange, existing, label = '标签', placeholder = '多个标签用逗号分隔' }: {
+  value: string
+  onChange: (v: string) => void
+  existing?: string[]
+  label?: string
+  placeholder?: string
+}) {
+  const current = parseTags(value)
+  const toggle = (tag: string) => {
+    const next = current.includes(tag) ? current.filter(t => t !== tag) : [...current, tag]
+    onChange(next.join(', '))
+  }
+  return <Field label={label}>
+    <input className="input" value={value || ''} placeholder={placeholder}
+      onChange={e => onChange(e.target.value)} />
+    {!!existing?.length && <div className="tag-suggest">
+      <span className="tag-suggest-label">已有标签 · 点击加入 / 移除，也可直接输入</span>
+      <div className="tag-suggest-list">
+        {existing.map(t => <button type="button" key={t}
+          className={`tag-suggest-chip ${current.includes(t) ? 'is-active' : ''}`}
+          aria-pressed={current.includes(t)} onClick={() => toggle(t)}>{t}</button>)}
+      </div>
+    </div>}
+  </Field>
+}
+
+/** 标签筛选栏：拖动调整显示顺序，按模块（或归属）持久化；「全部」不参与拖动。
+ *  orderKey 会随上下文变化时，调用方需同时传 key 让组件重挂载以读取对应偏好。 */
+export function TagTabs({ tags, counts, total, active, onSelect, orderKey }: {
+  tags: string[]
+  counts: Record<string, number>
+  total: number
+  active: string
+  onSelect: (tag: string) => void
+  orderKey: string
+}) {
+  const [order, setOrder] = usePersistedState<string[]>(orderKey, [],
+    v => Array.isArray(v) && v.every(x => typeof x === 'string' && x.length <= 100))
+  const [dragTag, setDragTag] = useState<string | null>(null)
+  const [overTag, setOverTag] = useState<string | null>(null)
+
+  const available = new Set(tags)
+  const known = order.filter(t => available.has(t))
+  const rest = tags.filter(t => !known.includes(t)).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const ordered = [...known, ...rest]
+
+  const drop = (target: string) => {
+    if (!dragTag || dragTag === target) return
+    const ids = [...ordered]
+    const from = ids.indexOf(dragTag), to = ids.indexOf(target)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    setOrder(ids)
+    setDragTag(null); setOverTag(null)
+  }
+
+  if (!tags.length) return null
+  return <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选" title="拖动标签可调整显示顺序">
+    <button type="button" role="tab" aria-selected={active === ''}
+      className={`subtab ${active === '' ? 'active' : ''}`} onClick={() => onSelect('')}>
+      全部<span className="cnt">{total}</span>
+    </button>
+    {ordered.map(t => <button type="button" role="tab" key={t} draggable
+      aria-selected={active === t}
+      className={`subtab tag-tab ${active === t ? 'active' : ''} ${dragTag === t ? 'is-dragging' : ''} ${overTag === t ? 'is-dragover' : ''}`}
+      title={`${t} · 点击筛选，拖动调整顺序`}
+      onClick={() => onSelect(t)}
+      onDragStart={e => { e.stopPropagation(); setDragTag(t) }}
+      onDragEnd={() => { setDragTag(null); setOverTag(null) }}
+      onDragOver={e => { if (dragTag && dragTag !== t) { e.preventDefault(); setOverTag(t) } }}
+      onDragLeave={() => setOverTag(v => v === t ? null : v)}
+      onDrop={e => { e.preventDefault(); drop(t) }}>
+      {t}<span className="cnt">{counts[t] ?? 0}</span>
+    </button>)}
+    {ordered.length > 1 && <span className="tag-tabs-hint" aria-hidden="true">拖动标签可调序</span>}
+  </div>
+}
+
 /** 通用浮层菜单：portal 到 body，避免被 modal/滚动容器裁切；点击外部或 Esc 收起。 */
 export function Popover({
   anchorRef, onClose, className = '', role, label, align = 'left', minWidth = 0, children,

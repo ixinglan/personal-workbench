@@ -346,7 +346,7 @@ h1, h2, h3 { margin: 0; }
 .btn:active { transform: scale(.97) translateY(1px); }
 /* 按压反馈补到没有按压态的可点控件上（与 .btn 同一手感，瞬时、轻微）；
    可拖拽的分组行除外：拖动期间不应缩放 */
-.subtab:active, .seg-tab:active, button.chip:active, .chip[role="button"]:active, .tag-chip:active,
+.subtab:active:not([draggable]), .seg-tab:active, button.chip:active, .chip[role="button"]:active, .tag-chip:active,
 .tree-item:active:not([draggable]), .sel-item:active, .cal-cell:active,
 .datefield-day:active:not(.is-empty), .icon-btn:active, .view-switch button:active { transform: scale(.96); }
 .btn:disabled { opacity: .45; border-style: dotted; cursor: not-allowed; }
@@ -505,6 +505,30 @@ html.wb-theme-revealing::view-transition-group(root) { pointer-events: none; }
   transition: transform 90ms;
 }
 .tag-chip:hover { color: var(--color-accent); border-color: var(--color-accent); }
+
+/* ---- 标签快填 / 标签栏拖动排序 ---- */
+.tag-suggest { margin-top: 8px; }
+.tag-suggest-label { display: block; font-size: 11px; color: var(--color-muted); margin-bottom: 6px; }
+.tag-suggest-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-suggest-chip {
+  padding: 3px 9px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-pill);
+  background: transparent; color: var(--color-muted); font: inherit; font-size: 12px; cursor: pointer;
+  transition: color var(--dur-micro), border-color var(--dur-micro), background-color var(--dur-micro);
+}
+.tag-suggest-chip:hover { border-style: solid; border-color: var(--color-accent); color: var(--color-accent); }
+.tag-suggest-chip.is-active {
+  border: 1px solid var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent);
+}
+.tag-tabs .tag-tab { cursor: grab; user-select: none; }
+.tag-tabs .tag-tab:active { cursor: grabbing; }
+.tag-tabs .tag-tab.is-dragging { opacity: .42; }
+.tag-tabs .tag-tab.is-dragover {
+  outline: 2px dashed var(--color-accent); outline-offset: -2px; background: var(--color-accent-soft);
+}
+.tag-tabs-hint {
+  margin-left: auto; align-self: center; white-space: nowrap;
+  font-size: 11px; color: var(--color-muted); opacity: .7;
+}
 
 /* ---------- drawer / thumbs / steps / code / empty ---------- */
 .drawer { border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); margin-top: 12px; }

@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, toast, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, collectTags, parseTags, toast, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { name: '', url: '', local_path: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
 const SCOPE_OPTS = [{ value: 'personal', label: '个人' }, { value: 'work', label: '工作' }]
-const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
 const SITE_URL_MAX = 2000
 const SITE_PATH_MAX = 1000
 
@@ -112,7 +111,7 @@ export function Sites() {
   })
 
   const openNew = () => {
-    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, scope })
+    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, scope, tags: activeTag })
   }
   const openEdit = (it: Item) => {
     setClearPassword(false); setEditHadPassword(!!it.password); setEdit({ ...it })
@@ -123,7 +122,9 @@ export function Sites() {
     parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
     return m
   }, {})
-  const tags = Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  // 标签栏按当前归属显示，表单快填则列出全模块已有标签，方便跨归属复用
+  const scopedTags = Object.keys(tagCounts)
+  const allTags = collectTags(items)
   const needle = q.toLowerCase()
   const shown = scoped.filter(it => {
     const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
@@ -167,20 +168,9 @@ export function Sites() {
             onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建站点" title="新建站点" onClick={openNew}>＋ 新建</button>
         </div>
-        {tags.length > 0 && (
-          <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
-            <button type="button" role="tab" aria-selected={activeTag === ''}
-              className={`subtab ${activeTag === '' ? 'active' : ''}`} onClick={() => setActiveTag('')}>
-              全部<span className="cnt">{scoped.length}</span>
-            </button>
-            {tags.map(t => (
-              <button type="button" role="tab" key={t} aria-selected={activeTag === t}
-                className={`subtab ${activeTag === t ? 'active' : ''}`} onClick={() => setActiveTag(t)}>
-                {t}<span className="cnt">{tagCounts[t]}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {/* key 随归属变化：每个归属的标签顺序各自持久化，切换时重新读取对应偏好 */}
+        <TagTabs key={scope} tags={scopedTags} counts={tagCounts} total={scoped.length} active={activeTag}
+          onSelect={setActiveTag} orderKey={`wb.ui.v1.sites.${scope}.tagOrder`} />
         {!loaded ? null : shown.length === 0 ? (
           <div className="empty">该归属下暂无站点 · 点右上角「新建」登记一个常用入口</div>
         ) : (
@@ -311,8 +301,8 @@ export function Sites() {
             }} />
           清除已存密码（勾选后不再接受新密码）
         </label>}
-        <Field label="标签"><input className="input" value={edit.tags || ''} placeholder="多个标签用逗号分隔，例如：博客, 常用"
-          onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>
+        <TagField value={edit.tags || ''} existing={allTags}
+          placeholder="多个标签用逗号分隔，例如：博客, 常用" onChange={v => setEdit({ ...edit, tags: v })} />
         <Field label="备注 / 附图"><PasteTextarea value={edit.note || ''} rows={4}
           onChange={v => setEdit({ ...edit, note: v })} /></Field>
         <div className="modal-foot">

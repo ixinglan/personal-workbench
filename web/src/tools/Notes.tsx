@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -66,7 +66,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const expected = tab === 'arranged' ? '1' : '0'
   const filtered = items.filter(i => {
     const hitState = (i.done_flag || '0') === expected
-    const tags = (i.tags || '').split(/[,，\s]+/).filter(Boolean)
+    const tags = parseTags(i.tags)
     const hitScope = scope === 'all' || tags.includes(scope)
     const hitQ = (i.content || '').toLowerCase().includes(q.toLowerCase())
     return hitState && hitScope && hitQ
@@ -112,7 +112,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           : <div className="scroll-list data-rows">
             {filtered.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
-              const scopes = (it.tags || '').split(/[,，\s]+/).filter(Boolean)
+              const scopes = parseTags(it.tags)
               return (
                 <div key={it.id} className={`data-row ${tab === 'arranged' ? 'is-arranged' : ''}`}>
                   <div className="data-row-text" title={`${it.title || '未命名摘录'} · ${summary}`}>
@@ -155,7 +155,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
       {detail && <DetailModal title={detail.title || '未命名摘录'} onClose={() => setDetail(null)}
         meta={[
           { label: '状态', value: detail.done_flag === '1' ? '已整理' : '未整理' },
-          { label: '归属', value: (detail.tags || '').split(/[,，\s]+/).filter(Boolean)
+          { label: '归属', value: parseTags(detail.tags)
             .map((t: string) => t === 'personal' ? '个人' : t === 'work' ? '工作' : t).join('、') || '—' },
           { label: '来源', value: detail.source || '—' },
         ]}

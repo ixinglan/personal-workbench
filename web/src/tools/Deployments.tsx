@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { DeploymentPreview } from '../api'
 import { renderMarkdown } from '../FileLibrary'
-import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, TagField, TagTabs, collectTags, parseTags, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', step_kind: '文档', command: '', expected: '', actual: '', note: '' }
@@ -13,7 +13,6 @@ const STEP_KIND_OPTS = [
   { value: 'JavaScript', label: 'JavaScript' }, { value: 'SQL', label: 'SQL' },
   { value: 'YAML', label: 'YAML' }, { value: 'Dockerfile', label: 'Dockerfile' }, { value: '其他', label: '其他' },
 ]
-const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
 /** 与后端 _normalize_executed_at 同规则：统一成 YYYY-MM-DDTHH:mm，非法值交给后端提示。 */
 const normalizeExecutedAt = (v: any) => {
   const raw = String(v || '').trim()
@@ -215,7 +214,7 @@ export function Deployments() {
     parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
     return m
   }, {})
-  const tags = Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const allTags = collectTags(items)
   const filtered = items.filter(it => {
     const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
     const hitQ = !q || [it.title, it.target, it.version, it.tags]
@@ -229,22 +228,11 @@ export function Deployments() {
         {!selected ? <>
           <div className="toolbar">
             <input className="input" placeholder="搜索部署记录 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
-            <button className="btn btn-primary" aria-label="新建部署记录" title="新建部署记录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
+            <button className="btn btn-primary" aria-label="新建部署记录" title="新建部署记录"
+              onClick={() => setEdit({ ...EMPTY, tags: activeTag })}>＋ 新建</button>
           </div>
-          {tags.length > 0 && (
-            <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
-              <button type="button" role="tab" aria-selected={activeTag === ''}
-                className={`subtab ${activeTag === '' ? 'active' : ''}`} onClick={() => setActiveTag('')}>
-                全部<span className="cnt">{items.length}</span>
-              </button>
-              {tags.map(t => (
-                <button type="button" role="tab" key={t} aria-selected={activeTag === t}
-                  className={`subtab ${activeTag === t ? 'active' : ''}`} onClick={() => setActiveTag(t)}>
-                  {t}<span className="cnt">{tagCounts[t]}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+            onSelect={setActiveTag} orderKey="wb.ui.v1.deployments.tagOrder" />
           {!loaded ? null : filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list"><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>标签</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>{filtered.map((it, i) => <tr key={it.id}>
@@ -322,7 +310,8 @@ export function Deployments() {
           <Field label="执行时间"><DateField withTime value={edit.executed_at || ''} onChange={v => setEdit({ ...edit, executed_at: v })} placeholder="选择日期与时间" /></Field>
           <Field label="执行人"><input className="input" value={edit.executor} onChange={e => setEdit({ ...edit, executor: e.target.value })} /></Field>
           <Field label="结果"><Select value={edit.result} options={RESULT_OPTS} onChange={v => setEdit({ ...edit, result: v })} /></Field>
-          <Field label="标签"><input className="input" value={edit.tags} onChange={e => setEdit({ ...edit, tags: e.target.value })} /></Field>
+          <TagField value={edit.tags || ''} existing={allTags}
+            placeholder="多个标签用逗号分隔，例如：生产, 回滚" onChange={v => setEdit({ ...edit, tags: v })} />
         </div>
         <Field label="总备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={6} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={saveDep}>{saving ? '保存中…' : '保存'}</button></div>

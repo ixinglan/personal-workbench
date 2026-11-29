@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, TagField, TagTabs, collectTags, parseTags, contentSummary, DetailModal, MoreMenu, SideCard, toast, useSaving, usePersistedState, persistedValue } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
 const EMPTY = { content: '', tags: '', scope: 'personal' }
-const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
 
 export function Ideas() {
   const [items, setItems] = useState<any[]>([])
@@ -60,7 +59,7 @@ export function Ideas() {
     parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
     return m
   }, {})
-  const tags = Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  const allTags = collectTags(items)
   const filtered = items.filter(it => {
     const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
     const hitDone = showDone || it.done_flag !== '1'
@@ -82,22 +81,11 @@ export function Ideas() {
         <div className="toolbar">
           <input className="input" placeholder="搜索灵感 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className={`chip ${showDone ? 'active' : ''}`} onClick={() => setShowDone(v => !v)}>显示已成文</button>
-          <button className="btn btn-primary" aria-label="新建灵感" title="新建灵感" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
+          <button className="btn btn-primary" aria-label="新建灵感" title="新建灵感"
+            onClick={() => setEdit({ ...EMPTY, tags: activeTag })}>＋ 新建</button>
         </div>
-        {tags.length > 0 && (
-          <div className="subtabs tag-tabs" role="tablist" aria-label="标签筛选">
-            <button type="button" role="tab" aria-selected={activeTag === ''}
-              className={`subtab ${activeTag === '' ? 'active' : ''}`} onClick={() => setActiveTag('')}>
-              全部<span className="cnt">{items.length}</span>
-            </button>
-            {tags.map(t => (
-              <button type="button" role="tab" key={t} aria-selected={activeTag === t}
-                className={`subtab ${activeTag === t ? 'active' : ''}`} onClick={() => setActiveTag(t)}>
-                {t}<span className="cnt">{tagCounts[t]}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+          onSelect={setActiveTag} orderKey="wb.ui.v1.ideas.tagOrder" />
         {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
           <div className="scroll-list data-rows">
             {filtered.map(it => {
@@ -135,13 +123,14 @@ export function Ideas() {
       <div className="side">
         <SideCard label="灵感总数" value={items.length} hint="持续积累" />
         <SideCard label="已成文" value={items.filter(i => i.done_flag === '1').length} hint="已打标" />
-        <SideCard label="标签数" value={tags.length} hint="按标签快速筛选" />
-        <div className="paste-hint">截图可直接粘贴，图片会随灵感一起保存；点标签即可筛选。列表只显示一行摘要，点「查看详情」看全文与图片，「⋯」里可编辑或删除；已成文可随时标记。</div>
+        <SideCard label="标签数" value={allTags.length} hint="按标签快速筛选" />
+        <div className="paste-hint">截图可直接粘贴，图片会随灵感一起保存；点标签即可筛选，拖动标签可调整顺序。新建时可点「已有标签」快速填写，当前标签下新建会自动带上该标签。列表只显示一行摘要，点「查看详情」看全文与图片，「⋯」里可编辑或删除；已成文可随时标记。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>
         <Field label="内容"><PasteTextarea value={edit.content || ''} onChange={v => setEdit({ ...edit, content: v })} rows={7} /></Field>
-        <Field label="标签（逗号分隔）"><input className="input" value={edit.tags || ''} onChange={e => setEdit({ ...edit, tags: e.target.value })} placeholder="例如：产品, 工具, 灵感" /></Field>
+        <TagField label="标签（逗号分隔）" value={edit.tags || ''} existing={allTags}
+          placeholder="例如：产品, 工具, 灵感" onChange={v => setEdit({ ...edit, tags: v })} />
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={() => save(edit)}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {detail && <DetailModal title={detail.done_flag === '1' ? '灵感详情 · 已成文' : '灵感详情'} onClose={() => setDetail(null)}
