@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Subtabs, PasteTextarea, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Subtabs, PasteTextarea, Popover, contentSummary, DetailModal, MoreMenu, parseContent, toast, Select, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -36,6 +36,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   const [scope, setScope] = usePersistedState('wb.ui.v1.notes.excerpts.scope', 'all', persistedValue.oneOf('all', 'personal', 'work'))
   // 首次数据返回前不渲染空状态，避免切子标签时闪一下「尚无摘录」
   const [loaded, setLoaded] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportBusy, setExportBusy] = useState('')
+  const exportRef = useRef<HTMLDivElement>(null)
 
   const load = () => api.list('notes', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
@@ -69,6 +72,22 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     return hitState && hitScope && hitQ
   })
 
+  /** 导出当前筛选结果（或单条）：顺序与页面一致，PDF 降级时打开打印窗口 */
+  const runExport = async (fmt: 'md' | 'pdf', rows: any[] = filtered) => {
+    setExportOpen(false)
+    if (!rows.length) { toast('当前没有可导出的摘录', 'error'); return }
+    setExportBusy(fmt)
+    try {
+      const label = tab === 'arranged' ? '已整理' : '未整理'
+      const title = rows.length === 1 && rows[0].title ? `随记-${rows[0].title}` : `随记-${label}`
+      const mode = await api.exportNotes(fmt, rows.map(i => i.id), tab, title)
+      toast(mode === 'printed'
+        ? '已打开打印窗口，目标选择「另存为 PDF」即可保存'
+        : `已导出 ${fmt.toUpperCase()}（${rows.length} 条）`)
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setExportBusy('') }
+  }
+
   return (
     <div className="layout">
       <div className="main-col">
@@ -76,6 +95,16 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           <input className="input" placeholder="搜索摘录" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className={`chip ${scope === 'personal' ? 'active' : ''}`} onClick={() => setScope(s => s === 'personal' ? 'all' : 'personal')}>个人</button>
           <button className={`chip ${scope === 'work' ? 'active' : ''}`} onClick={() => setScope(s => s === 'work' ? 'all' : 'work')}>工作</button>
+          <div className="export-pop" ref={exportRef}>
+            <button type="button" className="btn btn-sm" disabled={!!exportBusy}
+              title="导出当前筛选结果" aria-label="导出当前筛选结果"
+              onClick={() => setExportOpen(v => !v)}>{exportBusy ? '导出中…' : '导出 ▾'}</button>
+            {exportOpen && <Popover anchorRef={exportRef} onClose={() => setExportOpen(false)}
+              className="sel-menu" align="right" minWidth={150} role="menu">
+              <button type="button" className="sel-item" onClick={() => void runExport('md')}>Markdown (.md)</button>
+              <button type="button" className="sel-item" onClick={() => void runExport('pdf')}>PDF</button>
+            </Popover>}
+          </div>
           <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={() => setEdit({ ...EMPTY })}>＋ 新建</button>
         </div>
         {!loaded ? null : filtered.length === 0
@@ -103,6 +132,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
                     <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                     <MoreMenu items={[
                       { label: '编辑', onClick: () => setEdit({ ...it }) },
+                      { label: '导出 MD', onClick: () => void runExport('md', [it]) },
+                      { label: '导出 PDF', onClick: () => void runExport('pdf', [it]) },
                       { label: '删除', danger: true, onClick: () => setConfirm(it) },
                     ]} />
                   </div>
@@ -111,7 +142,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
             })}
           </div>}
       </div>
-      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；未整理与已整理分 tab 管理，两个 tab 都支持个人 / 工作筛选。列表只显示一行摘要，点「查看详情」看全文、图片与来源，「⋯」里可编辑或删除。</div></div>
+      <div className="side"><div className="paste-hint">摘录可直接粘贴截图保存；未整理与已整理分 tab 管理，两个 tab 都支持个人 / 工作筛选。列表只显示一行摘要，点「查看详情」看全文、图片与来源，「⋯」里可编辑、单条导出或删除。工具栏「导出」把当前筛选结果整体导出为 MD / PDF；PDF 在缺少渲染组件时会打开打印窗口，选择「另存为 PDF」即可。</div></div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
         <div className="form-grid">

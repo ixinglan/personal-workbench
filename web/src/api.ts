@@ -154,6 +154,25 @@ export const api = {
     await saveResponse(res)
     return 'downloaded'
   },
+  /** 随记（未整理 / 已整理）批量导出：提交当前筛选结果的 id，PDF 缺系统库时降级为打印 */
+  exportNotes: async (fmt: 'md' | 'pdf', ids: string[], tab: 'excerpt' | 'arranged', title = '随记导出'): Promise<'downloaded' | 'printed'> => {
+    const res = await fetch(BASE + `/export/notes/${fmt}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin', body: JSON.stringify({ ids, tab }),
+    })
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `导出失败 ${res.status}`)
+    }
+    if (fmt === 'pdf' && res.headers.get('X-Export-Fallback') === 'print') {
+      printHtmlDocument(await res.text(), title)
+      return 'printed'
+    }
+    await saveResponse(res)
+    return 'downloaded'
+  },
   /** 部署预览：只读拉取与导出同源的内容，不触发下载 / 打印；导出逻辑保持不变 */
   previewDeployment: async (id: string, fmt: 'md' | 'pdf'): Promise<DeploymentPreview> => {
     const res = await fetch(BASE + `/export/deployment/${id}/preview/${fmt}`, { credentials: 'same-origin' })

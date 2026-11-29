@@ -1,10 +1,12 @@
-"""导出与预览：部署记录 / 脑图 的 MD 与 PDF。"""
+"""导出与预览：部署记录 / 脑图 / 随记 的 MD 与 PDF。"""
+import base64
 import html
 import logging
 import re
+from datetime import datetime
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from .auth import require_auth
@@ -138,6 +140,14 @@ def deployment_html(dep, steps, server_name=""):
     )
 
 
+def _fallback_response(doc: str) -> Response:
+    """统一的「浏览器打印另存 PDF」降级响应。"""
+    return Response(
+        doc, media_type="text/html; charset=utf-8",
+        headers={"X-Export-Fallback": "print", "Content-Disposition": "inline"},
+    )
+
+
 def _print_fallback(dep, steps, server_name, reason=""):
     """无 PDF 渲染能力时返回可直接打印的排版 HTML，由浏览器另存为 PDF。
 
@@ -146,11 +156,7 @@ def _print_fallback(dep, steps, server_name, reason=""):
     """
     if reason:
         logger.warning("部署 PDF 导出降级为浏览器打印：%s", reason)
-    return Response(
-        deployment_html(dep, steps, server_name),
-        media_type="text/html; charset=utf-8",
-        headers={"X-Export-Fallback": "print", "Content-Disposition": "inline"},
-    )
+    return _fallback_response(deployment_html(dep, steps, server_name))
 
 
 @router.get("/deployment/{did}/{fmt}")
@@ -260,3 +266,165 @@ def export_mindmap(mid: str, _=Depends(require_auth)):
         content, media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": _attachment(_safe_name(row["title"] or ""), "md")},
     )
+
+
+# ---- 随记（未整理 / 已整理）：按前端当前筛选出的 id 顺序批量导出 ----
+_NOTE_IMG_RE = re.compile(r"!\[([^\]]*)\]\((/api/files/([0-9a-f]{32})/preview)\)")
+_NOTES_CSS = (
+    "@page{size:A4;margin:18mm}"
+    "body{font-family:'Noto Sans CJK SC','PingFang SC',sans-serif;color:#1F1E1B;"
+    "line-height:1.65;font-size:10.5pt}"
+    "h1{color:#C7452B;font-size:21pt;border-bottom:2px solid #C7452B;padding-bottom:6pt;margin:0 0 10pt}"
+    "h2{font-size:14pt;margin:18pt 0 6pt;padding-bottom:4pt;border-bottom:1px solid #E4DFD3}"
+    ".lead{color:#6B675E;font-size:9.5pt;margin:0 0 14pt}"
+    "table{border-collapse:collapse;width:100%;margin:0 0 10pt}"
+    "td{border:1px solid #E4DFD3;padding:4pt 8pt;font-size:9.5pt;vertical-align:top}"
+    "td.k{width:72pt;background:#F5F2EA;color:#6B675E}"
+    ".note{background:#FBF9F4;border:1px solid #E4DFD3;border-radius:3pt;"
+    "padding:10pt 12pt;white-space:pre-wrap;word-break:break-word}"
+    ".note img{display:block;max-width:100%;height:auto;margin:8pt 0}"
+    "hr{border:0;border-top:1px solid #E4DFD3;margin:18pt 0}"
+)
+
+
+def _note_label(tab: str) -> str:
+    return "已整理" if tab == "arranged" else "未整理"
+
+
+def _note_meta(item: dict) -> list[tuple[str, str]]:
+    scopes = str(item.get("tags") or "").replace(",", "、")
+    scopes = scopes.replace("personal", "个人").replace("work", "工作")
+    return [
+        ("状态", "已整理" if str(item.get("done_flag") or "0") == "1" else "未整理"),
+        ("来源", str(item.get("source") or "—")),
+        ("标签", scopes or "—"),
+        ("创建", str(item.get("created_at") or "—")),
+    ]
+
+
+def notes_md(items: list[dict], label: str) -> str:
+    """MD 保留 content 原文（本身可能含 Markdown / 图片引用）。"""
+    lines = [f"# 随记 · {label}", "",
+             f"> 导出时间：{datetime.now().isoformat(timespec='seconds')} · 共 {len(items)} 条", ""]
+    for idx, item in enumerate(items, 1):
+        lines.append(f"## {idx}. {item.get('title') or '未命名摘录'}")
+        lines.append("")
+        lines.extend(f"- {k}：{v}" for k, v in _note_meta(item))
+        lines.extend(["", str(item.get("content") or "").strip(), "", "---", ""])
+    return "\n".join(lines)
+
+
+def _image_data_uri(file_id: str) -> str | None:
+    """把已上传的图片内联成 data URI：打印窗口 / weasyprint 都不需要再带会话请求接口。"""
+    from .files import _safe_stored_path  # 延迟导入，避免与 files 模块的加载顺序耦合
+    conn = connect()
+    try:
+        row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    path = _safe_stored_path(dict(row))
+    if not path or not path.is_file():
+        return None
+    try:
+        if path.stat().st_size > 2 * 1024 * 1024:
+            return None
+        mime = str(row["mime"] or "").split(";")[0].strip().lower()
+        if not mime.startswith("image/"):
+            return None
+        return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+    except OSError:
+        return None
+
+
+def _note_body_html(raw: str, origin: str) -> str:
+    """图片转成 <img>，其余内容转义后按原格式保留（与部署导出的 .note 一致）。"""
+    parts, last = [], 0
+    for match in _NOTE_IMG_RE.finditer(raw or ""):
+        parts.append(html.escape((raw or "")[last:match.start()]))
+        src = _image_data_uri(match.group(3)) or f"{origin}{match.group(2)}"
+        parts.append(f'<img src="{html.escape(src, quote=True)}" '
+                     f'alt="{html.escape(match.group(1), quote=True)}">')
+        last = match.end()
+    parts.append(html.escape((raw or "")[last:]))
+    return "".join(parts)
+
+
+def notes_html(items: list[dict], label: str, origin: str) -> str:
+    blocks = []
+    for idx, item in enumerate(items, 1):
+        rows = "".join(
+            f"<tr><td class='k'>{html.escape(k)}</td><td>{html.escape(v)}</td></tr>"
+            for k, v in _note_meta(item)
+        )
+        blocks.append(
+            f"<h2>{idx}. {html.escape(str(item.get('title') or '未命名摘录'))}</h2>"
+            f"<table>{rows}</table>"
+            f"<div class='note'>{_note_body_html(str(item.get('content') or ''), origin)}</div>"
+        )
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<style>{_NOTES_CSS}</style></head><body>"
+        f"<h1>随记 · {html.escape(label)}</h1>"
+        f"<p class='lead'>导出时间：{html.escape(datetime.now().isoformat(timespec='seconds'))}"
+        f" · 共 {len(items)} 条</p>"
+        + "<hr>".join(blocks) + "</body></html>"
+    )
+
+
+@router.post("/notes/{fmt}")
+def export_notes(fmt: str, payload: dict, request: Request, _=Depends(require_auth)):
+    """导出当前「未整理 / 已整理」列表（或单条）的 MD / PDF。
+
+    内容一律从数据库按 id 重读，不接受前端传来的正文，避免导出内容被注入；
+    顺序按前端提交，保证「所见即所得」。
+    """
+    if fmt not in ("md", "pdf"):
+        raise HTTPException(400, "仅支持 md / pdf")
+    tab = payload.get("tab")
+    if tab not in ("excerpt", "arranged"):
+        raise HTTPException(400, "未知的随记分类")
+    ids = payload.get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 500:
+        raise HTTPException(400, "导出列表不合法")
+    ids = list(dict.fromkeys(str(x) for x in ids if isinstance(x, str) and x))
+    if not ids:
+        raise HTTPException(400, "导出列表不合法")
+    conn = connect()
+    try:
+        marks = ",".join("?" for _ in ids)
+        rows = conn.execute(f"SELECT * FROM notes WHERE id IN ({marks})", ids).fetchall()
+    finally:
+        conn.close()
+    by_id = {r["id"]: dict(r) for r in rows}
+    items = [by_id[i] for i in ids if i in by_id]
+    if not items:
+        raise HTTPException(400, "没有可导出的随记")
+
+    label = _note_label(tab)
+    stamp = datetime.now().strftime("%Y%m%d")
+    if len(items) == 1 and items[0].get("title"):
+        fname = _safe_name(f"随记-{items[0]['title']}")
+    else:
+        fname = _safe_name(f"随记-{label}-{stamp}")
+    disposition = _attachment(fname, fmt)
+    if fmt == "md":
+        return Response(
+            notes_md(items, label), media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": disposition},
+        )
+
+    origin = str(request.base_url).rstrip("/")
+    doc = notes_html(items, label, origin)
+    try:
+        from weasyprint import HTML
+    except Exception as e:
+        logger.warning("随记 PDF 导出降级为浏览器打印：%s", e)
+        return _fallback_response(doc)
+    try:
+        pdf = HTML(string=doc, base_url=origin + "/").write_pdf()
+    except Exception as e:
+        logger.warning("随记 PDF 渲染失败，降级为浏览器打印：%s", e)
+        return _fallback_response(doc)
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": disposition})
