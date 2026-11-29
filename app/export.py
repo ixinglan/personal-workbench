@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from .auth import require_auth
+from .crud import build_list_filter, list_order_by
 from .db import connect
 
 router = APIRouter(prefix="/api/export", tags=["export"])
@@ -408,30 +409,39 @@ def notes_html(items: list[dict], label: str, origin: str) -> str:
 
 @router.post("/notes/{fmt}")
 def export_notes(fmt: str, payload: dict, request: Request, _=Depends(require_auth)):
-    """导出当前「未整理 / 已整理」列表（或单条）的 MD / PDF。
+    """导出当前「未整理 / 已整理」筛选结果（或单条）的 MD / PDF。
 
-    内容一律从数据库按 id 重读，不接受前端传来的正文，避免导出内容被注入；
-    顺序按前端提交，保证「所见即所得」。
+    内容一律从数据库重读，不接受前端传来的正文。列表已改为服务端分页，
+    因此批量导出改用与列表相同的筛选条件在服务端取全量，不再受分页或 ids 上限影响；
+    单条导出仍走 ids，保持「按提交顺序所见即所得」。
     """
     if fmt not in ("md", "pdf"):
         raise HTTPException(400, "仅支持 md / pdf")
     tab = payload.get("tab")
     if tab not in ("excerpt", "arranged"):
         raise HTTPException(400, "未知的随记分类")
-    ids = payload.get("ids")
-    if not isinstance(ids, list) or not ids or len(ids) > 500:
-        raise HTTPException(400, "导出列表不合法")
-    ids = list(dict.fromkeys(str(x) for x in ids if isinstance(x, str) and x))
-    if not ids:
-        raise HTTPException(400, "导出列表不合法")
     conn = connect()
     try:
-        marks = ",".join("?" for _ in ids)
-        rows = conn.execute(f"SELECT * FROM notes WHERE id IN ({marks})", ids).fetchall()
+        filters = payload.get("filters")
+        if isinstance(filters, dict):
+            clause, values = build_list_filter("notes", dict(filters))
+            rows = conn.execute(
+                f"SELECT * FROM notes{clause} ORDER BY {list_order_by('notes')}", values
+            ).fetchall()
+            items = [dict(r) for r in rows]
+        else:
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 1000:
+                raise HTTPException(400, "导出列表不合法")
+            ids = list(dict.fromkeys(str(x) for x in ids if isinstance(x, str) and x))
+            if not ids:
+                raise HTTPException(400, "导出列表不合法")
+            marks = ",".join("?" for _ in ids)
+            rows = conn.execute(f"SELECT * FROM notes WHERE id IN ({marks})", ids).fetchall()
+            by_id = {r["id"]: dict(r) for r in rows}
+            items = [by_id[i] for i in ids if i in by_id]
     finally:
         conn.close()
-    by_id = {r["id"]: dict(r) for r in rows}
-    items = [by_id[i] for i in ids if i in by_id]
     if not items:
         raise HTTPException(400, "没有可导出的随记")
 

@@ -32,7 +32,7 @@ SCHEMAS = {
         "expiry_date": "TEXT", "tags": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
     # 站点簿：密码与服务器密码共用 Fernet 加密；远程链接由 crud 层校验协议白名单，
-    # local_path 指向本地 HTML 文件/目录，由 site_files 只读代理访问
+    # local_path 只是供用户复制后在本机打开的静态地址，服务端不做站内预览
     "sites": {"columns": {
         "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "url": "TEXT NOT NULL",
         "local_path": "TEXT", "username": "TEXT", "password": "TEXT", "scope": "TEXT",
@@ -188,6 +188,17 @@ def init_db():
                 "VALUES (?,?,?,?,?,?,?,?,?)", row + (now(),),
             )
         _backfill_sort_orders(conn)
+        # 历史部署时间存在「空格分隔 / 带秒 / 纯日期」三种写法，统一成与写入口径
+        # 一致的 YYYY-MM-DDTHH:mm；排序 SQL 里另有 replace 兜底，两者互为双保险。
+        # 条件保证幂等：归一化后是 16 字符、含 T、无空格，不会被再次 UPDATE。
+        conn.execute(
+            "UPDATE deployments SET executed_at = "
+            "CASE WHEN length(trim(executed_at)) = 10 THEN trim(executed_at) || 'T00:00' "
+            "ELSE substr(replace(trim(executed_at), ' ', 'T'), 1, 16) END "
+            "WHERE executed_at IS NOT NULL AND trim(executed_at) <> '' "
+            "AND (instr(executed_at, ' ') > 0 OR length(trim(executed_at)) <> 16 "
+            "OR instr(executed_at, 'T') = 0)"
+        )
         conn.commit()
     finally:
         conn.close()

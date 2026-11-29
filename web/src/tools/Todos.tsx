@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
 
@@ -18,7 +18,10 @@ function dayDiff(due: string, today: string): number | null {
 
 export function Todos() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.todos.scope', 'personal', persistedValue.oneOf('personal', 'work'))
-  const [view, setView] = useState<any>({ open: [], recent: [], history: [], today: '' })
+  const [view, setView] = useState<any>({
+    items: [], total: 0, today: '', counts: { open: 0, recent: 0, history: 0 },
+  })
+  const [revision, setRevision] = useState(0)
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [confirmComplete, setConfirmComplete] = useState<any>(null)
@@ -28,9 +31,41 @@ export function Todos() {
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「没有待处理事项」
   const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.todosView(scope).then(setView).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [scope])
-  useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [scope])
+  const { page, pageSize, slice, pagerProps } = usePagination(
+    view.total, `wb.ui.v1.todos.${scope}.${tab}`, [q])
+  // 待办按 7 日窗口分桶，桶的划分、排序与分页都在服务端完成，前端只渲染当前页
+  useEffect(() => {
+    let alive = true
+    const timer = window.setTimeout(() => {
+      api.todosView(scope, { tab, q, page, size: pageSize }).then(r => {
+        if (!alive) return
+        setView(r); setLoaded(true)
+      }).catch((e: any) => {
+        if (alive) { setLoaded(true); toast(e.message || '待办加载失败', 'error') }
+      })
+    }, q ? 180 : 0)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [scope, tab, q, page, pageSize, revision])
+  useEffect(() => {
+    const h = () => setRevision(v => v + 1)
+    window.addEventListener('wb-refresh', h)
+    return () => window.removeEventListener('wb-refresh', h)
+  }, [])
+  const reload = useCallback(() => setRevision(v => v + 1), [])
+  // 总览焦点清单跳转带归属：兼容「目标页刚挂载」与「目标页已挂载」两种情况
+  useEffect(() => {
+    const apply = (s: string) => {
+      if (s !== 'personal' && s !== 'work') return
+      setScope(s)
+      try { sessionStorage.removeItem('wb.goto.scope') } catch { /* noop */ }
+    }
+    let pending = ''
+    try { pending = sessionStorage.getItem('wb.goto.scope') || '' } catch { /* noop */ }
+    if (pending) apply(pending)
+    const h = (e: Event) => apply((e as CustomEvent<string>).detail)
+    window.addEventListener('wb-set-scope', h)
+    return () => window.removeEventListener('wb-set-scope', h)
+  }, [setScope])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
@@ -38,35 +73,27 @@ export function Todos() {
     try {
       if (edit.id) await api.update('todos', edit.id, edit)
       else await api.create('todos', edit)
-      setEdit(null); await load(); toast('已保存')
+      setEdit(null); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
 
   const doComplete = async (it: any) => {
     await api.patch(`todos/${it.id}/complete`, { status: it.status === 'done' ? 'todo' : 'done' })
-    await load(); toast(it.status === 'done' ? '已恢复' : '已完成')
+    reload(); toast(it.status === 'done' ? '已恢复' : '已完成')
   }
 
-  const filter = (arr: any[]) => arr.filter(i => (i.title || '').toLowerCase().includes(q.toLowerCase()))
-  const open = filter(view.open)
-  const recent = filter(view.recent)
-  const history = filter(view.history)
-
   const tabs = useMemo(() => [
-    { key: 'open', label: '进行中', n: open.length },
-    { key: 'recent', label: '近7天完成', n: recent.length },
-    { key: 'history', label: '历史', n: history.length },
-  ] as const, [open.length, recent.length, history.length])
+    { key: 'open', label: '进行中', n: view.counts.open },
+    { key: 'recent', label: '近7天完成', n: view.counts.recent },
+    { key: 'history', label: '历史', n: view.counts.history },
+  ] as const, [view.counts.open, view.counts.recent, view.counts.history])
 
-  // 分页 key 带归属与子标签：切 tab 再切回仍停在该 tab 原来的页码
-  const listAll = tab === 'open' ? open : tab === 'recent' ? recent : history
-  const { page, slice, pagerProps } = usePagination(listAll.length, `wb.ui.v1.todos.${scope}.${tab}`, [q])
-  const pageRows = slice(listAll)
+  const pageRows: any[] = slice<any>(view.items)
 
   const renderList = () => {
     if (!loaded) return null
-    if (listAll.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
+    if (pageRows.length === 0) return <div className="empty">{tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'}</div>
     return <div className="scroll-list data-rows" key={page}>{pageRows.map(it => {
       const diff = tab === 'open' ? dayDiff(it.due_date || '', view.today || '') : null
       const overdue = diff !== null && diff < 0
@@ -120,8 +147,8 @@ export function Todos() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="进行中" value={view.open.length} hint={scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="近 7 日完成" value={view.recent.length} hint="紧凑行展示" />
+        <SideCard label="进行中" value={view.counts.open} hint={scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="近 7 日完成" value={view.counts.recent} hint="紧凑行展示" />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>
@@ -147,7 +174,7 @@ export function Todos() {
         </>} />}
 
       {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}
-      {confirm && <Confirm text={`删除待办「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text={`删除待办「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

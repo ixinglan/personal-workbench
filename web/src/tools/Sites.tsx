@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, collectTags, parseTags, toast, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, TagField, TagTabs, parseTags, toast, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { name: '', url: '', local_path: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
@@ -59,12 +59,12 @@ function toneOf(name: string): number {
 
 /** 站点簿：常用入口 + 账号信息；卡片点击在新标签页打开，密码加密存储、按需查看。 */
 export function Sites() {
-  const [items, setItems] = useState<Item[]>([])
   const [scope, setScope] = usePersistedState('wb.ui.v1.sites.scope', 'personal', persistedValue.oneOf('personal', 'work'))
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.sites.activeTag', '', persistedValue.text(100))
   const [q, setQ] = usePersistedState('wb.ui.v1.sites.q', '', persistedValue.text())
   const [view, setView] = usePersistedState('wb.ui.v1.sites.view', 'card', persistedValue.oneOf('card', 'list'))
   const [edit, setEdit] = useState<any>(null)
+  const [editingOrder, setEditingOrder] = useState('')
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
   const [dragId, setDragId] = useState<string | null>(null)
@@ -72,19 +72,13 @@ export function Sites() {
   const [clearPassword, setClearPassword] = useState(false)
   // 弹窗打开时原记录是否存过密码：勾选「清除」会清空密码框，不能再用它判断是否显示该选项
   const [editHadPassword, setEditHadPassword] = useState(false)
-  // 首屏数据返回前不渲染空状态，避免切页瞬间闪一下「暂无站点」
-  const [loaded, setLoaded] = useState(false)
-
-  const load = () => api.list('sites', { size: 500 }).then(r => setItems(r.items))
-    .finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
-  // 标签只在当前归属下有效：切归属、删掉或改掉最后一个同名标签后自动回到「全部」，
+  const { items, page, offset, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList<Item>('sites',
+    { q, tag: activeTag, scope }, `wb.ui.v1.sites.${scope}`, [q, activeTag])
+  // 标签只在当前归属下有效：meta.tags 已按归属聚合，标签被删改后自动回到「全部」，
   // 避免筛选条件残留导致整页假空、标签栏还没有任何高亮项
   useEffect(() => {
-    if (!loaded || !activeTag) return
-    const exists = items.some(it => (it.scope || 'personal') === scope && parseTags(it.tags).includes(activeTag))
-    if (!exists) setActiveTag('')
-  }, [loaded, items, scope, activeTag, setActiveTag])
+    if (metaReady && activeTag && !(activeTag in meta.tags)) setActiveTag('')
+  }, [metaReady, meta.tags, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
@@ -116,57 +110,44 @@ export function Sites() {
     try {
       if (edit.id) await api.update('sites', edit.id, payload)
       else await api.create('sites', payload)
-      setEdit(null); setClearPassword(false); setEditHadPassword(false); await load(); toast('已保存')
+      setEdit(null); setClearPassword(false); setEditHadPassword(false); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
   const openNew = () => {
-    setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, scope, tags: activeTag })
+    setClearPassword(false); setEditHadPassword(false); setEditingOrder('')
+    setEdit({ ...EMPTY, scope, tags: activeTag })
   }
   const openEdit = (it: Item) => {
-    setClearPassword(false); setEditHadPassword(!!it.password); setEdit({ ...it })
+    setClearPassword(false); setEditHadPassword(!!it.password)
+    setEditingOrder(String(it.sort_order ?? '')); setEdit({ ...it })
   }
 
-  const scoped = items.filter(it => (it.scope || 'personal') === scope)
-  const tagCounts = scoped.reduce((m: Record<string, number>, it) => {
-    parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
-    return m
-  }, {})
   // 标签栏按当前归属显示，表单快填则列出全模块已有标签，方便跨归属复用
+  const tagCounts = meta.tags
   const scopedTags = Object.keys(tagCounts)
-  const allTags = collectTags(items)
-  const needle = q.toLowerCase()
-  const shown = scoped.filter(it => {
-    const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
-    const hitQ = !needle || [it.name, it.url, it.local_path, it.username, it.tags, it.note]
-      .some(v => String(v || '').toLowerCase().includes(needle))
-    return hitTag && hitQ
-  })
-  const { page, offset, slice, pagerProps } = usePagination(shown.length, `wb.ui.v1.sites.${scope}`, [q, activeTag])
-  const pageRows = slice(shown)
+  const allTags = meta.all_tags
+  const pageRows = slice(items)
 
-  // 序号在归属内唯一：只提示建议值，输入冲突即时提示
-  const maxOrder = scoped.reduce((n, it) => Math.max(n, Number(it.sort_order) || 0), 0)
-  const suggested = maxOrder + 1
+  // 序号在归属内唯一：建议值与占用提示都来自服务端聚合，不再依赖全量列表
+  const suggested = Number(meta.max_sort_order[scope] || 0) + 1
   const orderRaw = String(edit?.sort_order ?? '').trim()
   const orderNum = Number(orderRaw)
-  const orderConflict = edit && /^\d+$/.test(orderRaw) && orderNum > 0
-    ? items.find(it => it.id !== edit.id && (it.scope || 'personal') === (edit.scope || 'personal') && Number(it.sort_order) === orderNum)
-    : null
+  const sameScope = !edit || (edit.scope || 'personal') === scope
+  const orderOwner = meta.sort_orders[String(orderNum)]
+  const orderConflict = edit && sameScope && /^\d+$/.test(orderRaw) && orderNum > 0
+    && orderOwner && !(edit.id && Number(editingOrder) === orderNum)
+    ? orderOwner : null
   const orderError = !edit ? '' : !/^\d+$/.test(orderRaw) || orderNum <= 0
     ? '请输入正整数排序序号'
-    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict.name || '其它站点'}」占用` : ''
+    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict}」占用` : ''
 
-  /** 按住手柄拖动卡片：提交当前归属的全部 id（不是筛选后的可见子集） */
+  /** 按住手柄拖动卡片：只提交被拖项与目标项，服务端按归属内全量顺序重排 */
   const dropCard = async (targetId: string) => {
     if (!dragId || dragId === targetId) return
-    const ids = scoped.map(it => it.id!)
-    const from = ids.indexOf(dragId), to = ids.indexOf(targetId)
-    if (from < 0 || to < 0) return
-    ids.splice(to, 0, ids.splice(from, 1)[0])
     try {
-      await api.reorderItems('sites', ids, scope)
-      await load(); toast('排序已更新')
+      await api.reorderItems('sites', scope, dragId, targetId)
+      reload(); toast('排序已更新')
     } catch (e: any) { toast(e.message, 'error') }
     finally { setDragId(null); setDragOver(null) }
   }
@@ -187,9 +168,9 @@ export function Sites() {
           </div>
         </div>
         {/* key 随归属变化：每个归属的标签顺序各自持久化，切换时重新读取对应偏好 */}
-        <TagTabs key={scope} tags={scopedTags} counts={tagCounts} total={scoped.length} active={activeTag}
+        <TagTabs key={scope} tags={scopedTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey={`wb.ui.v1.sites.${scope}.tagOrder`} />
-        {!loaded ? null : shown.length === 0 ? (
+        {!loaded ? null : items.length === 0 ? (
           <div className="empty">该归属下暂无站点 · 点右上角「新建」登记一个常用入口</div>
         ) : view === 'card' ? (
           <div className="scroll-list site-grid" key={page}>
@@ -311,11 +292,11 @@ export function Sites() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="站点数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="站点数" value={meta.scopes[scope] || 0} hint={scope === 'personal' ? '个人' : '工作'} />
         <div className="card">
           <div className="metric-label" style={{ marginBottom: 8 }}>归属分布</div>
           {SCOPE_TABS.map(o => <div className="paste-hint" key={o.key} style={{ fontSize: 12 }}>
-            {o.label} · {items.filter(it => (it.scope || 'personal') === o.key).length}
+            {o.label} · {meta.scopes[o.key] || 0}
           </div>)}
         </div>
       </div>
@@ -378,7 +359,7 @@ export function Sites() {
       </Modal>}
       {confirm && <Confirm text={`确定删除站点「${confirm.name}」？`} onCancel={() => setConfirm(null)}
         onConfirm={async () => {
-          await api.remove('sites', confirm.id!); setConfirm(null); await load(); toast('已删除')
+          await api.remove('sites', confirm.id!); setConfirm(null); reload(); toast('已删除')
         }} />}
     </div>
   )

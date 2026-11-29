@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { DeploymentPreview } from '../api'
 import { renderMarkdown } from '../FileLibrary'
-import { Modal, Field, Confirm, Pager, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, TagField, TagTabs, collectTags, parseTags, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, PasteTextarea, RichText, SideCard, toast, Select, DateField, CopyBtn, Popover, TagField, TagTabs, parseTags, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { title: '', env_type: '生产', server_id: '', target: '', version: '', executed_at: '', executor: '', result: '成功', tags: '', note: '' }
 const EMPTY_STEP = { step_title: '', step_kind: '文档', command: '', expected: '', actual: '', note: '' }
@@ -157,7 +157,6 @@ function DeploymentPreviewModal({ id, title, onClose }: { id: string; title: str
 }
 
 export function Deployments() {
-  const [items, setItems] = useState<any[]>([])
   const [selected, setSelected] = useState<any>(null)
   const [steps, setSteps] = useState<any[]>([])
   const [edit, setEdit] = useState<any>(null)
@@ -166,20 +165,13 @@ export function Deployments() {
   const [preview, setPreview] = useState<any>(null)
   const [q, setQ] = usePersistedState('wb.ui.v1.deployments.q', '', persistedValue.text())
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.deployments.activeTag', '', persistedValue.text(100))
-  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无部署记录」
-  const [loaded, setLoaded] = useState(false)
-
-  const load = () => api.list('deployments', { size: 500 }).then(r => {
-    setItems(r.items)
-    setActiveTag(t => {
-      if (!t) return t
-      const all = new Set<string>()
-      r.items.forEach((it: any) => parseTags(it.tags).forEach(x => all.add(x)))
-      return all.has(t) ? t : ''
-    })
-  }).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
-  const loadSteps = (id: string) => api.list('deployment_steps', { deployment_id: id, size: 500 }).then(r => setSteps(r.items.sort((a: any, b: any) => a.seq - b.seq)))
+  const { items, page, offset, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList('deployments',
+    { q, tag: activeTag }, 'wb.ui.v1.deployments', [q, activeTag])
+  useEffect(() => {
+    if (metaReady && activeTag && !meta.all_tags.includes(activeTag)) setActiveTag('')
+  }, [metaReady, meta.all_tags, activeTag, setActiveTag])
+  // 步骤是单条部署下的少量子记录，仍一次性取全；不属于列表分页范畴
+  const loadSteps = (id: string) => api.list('deployment_steps', { deployment_id: id, size: 200 }).then(r => setSteps(r.items.sort((a: any, b: any) => a.seq - b.seq)))
   useEffect(() => { if (selected) loadSteps(selected.id) }, [selected])
 
   const { saving, run } = useSaving()
@@ -189,7 +181,7 @@ export function Deployments() {
       const payload = { ...edit, executed_at: normalizeExecutedAt(edit.executed_at) }
       if (edit.id) { const r = await api.update('deployments', edit.id, payload); setSelected(r) }
       else { const r = await api.create('deployments', payload); setSelected(r) }
-      setEdit(null); await load(); toast('已保存')
+      setEdit(null); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
@@ -210,19 +202,9 @@ export function Deployments() {
     await api.remove('deployment_steps', s.id); await loadSteps(selected.id); toast('步骤已删除')
   }
 
-  const tagCounts = items.reduce((m: any, it) => {
-    parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
-    return m
-  }, {})
-  const allTags = collectTags(items)
-  const filtered = items.filter(it => {
-    const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
-    const hitQ = !q || [it.title, it.target, it.version, it.tags]
-      .some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
-    return hitTag && hitQ
-  })
-  const { page, offset, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.deployments', [q, activeTag])
-  const pageRows = slice(filtered)
+  const tagCounts = meta.tags
+  const allTags = meta.all_tags
+  const pageRows = slice(items)
 
   return (
     <div className="layout">
@@ -233,9 +215,9 @@ export function Deployments() {
             <button className="btn btn-primary" aria-label="新建部署记录" title="新建部署记录"
               onClick={() => setEdit({ ...EMPTY, tags: activeTag })}>＋ 新建</button>
           </div>
-          <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+          <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
             onSelect={setActiveTag} orderKey="wb.ui.v1.deployments.tagOrder" />
-          {!loaded ? null : filtered.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list" key={page}><table className="table">
+          {!loaded ? null : items.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list" key={page}><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>标签</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>{pageRows.map((it, i) => <tr key={it.id}>
               <td className="rownum">{String(offset + i + 1).padStart(2, '0')}</td>
@@ -302,7 +284,7 @@ export function Deployments() {
         </>}
       </div>
       <div className="side">
-        <SideCard label="记录数" value={items.length} hint="可预览、可导出指导文档" />
+        <SideCard label="记录数" value={meta.total_all} hint="可预览、可导出指导文档" />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑部署记录' : '新建部署记录'} onClose={() => setEdit(null)}>
@@ -336,7 +318,7 @@ export function Deployments() {
 
       {confirm && <Confirm text={confirm._step ? `删除该部署步骤？` : `删除部署记录「${confirm.title}」及其全部步骤？`} onCancel={() => setConfirm(null)} onConfirm={async () => {
         if (confirm._step) { await delStep(confirm); setConfirm(null) }
-        else { await api.remove('deployments', confirm.id); setConfirm(null); await load(); toast('已删除') }
+        else { await api.remove('deployments', confirm.id); setConfirm(null); reload(); toast('已删除') }
       }} />}
       {preview && <DeploymentPreviewModal key={preview.id} id={preview.id} title={preview.title} onClose={() => setPreview(null)} />}
     </div>

@@ -1,4 +1,4 @@
-import type { Item, Page } from './types'
+import type { Item, ListMeta, Page } from './types'
 
 /** 部署预览的三种结果：MD 原文、真实 PDF、无 PDF 渲染能力时的 A4 版式 HTML。 */
 export type DeploymentPreview =
@@ -7,6 +7,12 @@ export type DeploymentPreview =
   | { kind: 'html'; html: string }
 
 const BASE = '/api'
+
+/** 空值不下推：后端会把它当成「不加这个筛选条件」 */
+const qsOf = (params: Record<string, any>) =>
+  new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)])
+  ).toString()
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(BASE + path, {
@@ -82,14 +88,22 @@ export const api = {
   setup: (password: string) => request<any>('/auth/setup', { method: 'POST', body: JSON.stringify({ password }) }),
   logout: () => request<any>('/auth/logout', { method: 'POST' }),
   list: <T = any>(table: string, params: Record<string, any> = {}) => {
-    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)])).toString()
+    const qs = qsOf(params)
     return request<Page<T>>(`/data/${table}${qs ? '?' + qs : ''}`)
+  },
+  /** 列表侧栏 / 标签栏的聚合数据（只扫描必要列，不随翻页重复取） */
+  meta: (table: string, params: Record<string, any> = {}) => {
+    const qs = qsOf(params)
+    return request<ListMeta>(`/data/${table}/meta${qs ? '?' + qs : ''}`)
   },
   create: (table: string, data: any) => request<Item>(`/data/${table}`, { method: 'POST', body: JSON.stringify(data) }),
   update: (table: string, id: string, data: any) => request<Item>(`/data/${table}/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   remove: (table: string, id: string) => request<any>(`/data/${table}/${id}`, { method: 'DELETE' }),
   patch: (path: string, data: any) => request<any>(`/data/${path}`, { method: 'PATCH', body: JSON.stringify(data) }),
-  todosView: (scope: string) => request<any>(`/data/todos/view/${scope}`),
+  todosView: (scope: string, params: Record<string, any> = {}) => {
+    const qs = qsOf(params)
+    return request<any>(`/data/todos/view/${scope}${qs ? '?' + qs : ''}`)
+  },
   overview: () => request<any>('/data/overview'),
   upload: async (file: File, libraryType = 'library', groupId = '', note = '') => {
     const fd = new FormData()
@@ -106,8 +120,12 @@ export const api = {
     }
     return res.json()
   },
-  listFiles: (lib: string, groupId = '', ungrouped = false) =>
-    request<any[]>(`/files/list/${lib}${ungrouped ? '?ungrouped=1' : groupId ? '?group_id=' + encodeURIComponent(groupId) : ''}`),
+  listFiles: (lib: string, groupId = '', ungrouped = false, page = 1, size = 20) => {
+    const qs = new URLSearchParams({ page: String(page), size: String(size) })
+    if (ungrouped) qs.set('ungrouped', '1')
+    else if (groupId) qs.set('group_id', groupId)
+    return request<Page<any> & { total_all: number }>(`/files/list/${lib}?${qs.toString()}`)
+  },
   deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
   renameFile: (id: string, name: string, lib: string) =>
     request<{ ok: boolean; name: string }>(`/files/${id}/name`, {
@@ -122,10 +140,10 @@ export const api = {
   reorderTools: (orderedIds: string[]) => request<any>('/data/tools/order', {
     method: 'PUT', body: JSON.stringify({ ordered_ids: orderedIds }),
   }),
-  /** 任务 / 站点簿卡片拖动排序：提交当前归属的全部 id（非筛选后的可见子集） */
-  reorderItems: (table: string, orderedIds: string[], scope: string) =>
+  /** 卡片拖动排序：只传被拖项与目标项，服务端按归属内全量顺序重排，不受分页影响 */
+  reorderItems: (table: string, scope: string, movedId: string, targetId: string) =>
     request<any>(`/data/${table}/reorder`, {
-      method: 'POST', body: JSON.stringify({ ordered_ids: orderedIds, scope }),
+      method: 'POST', body: JSON.stringify({ scope, moved_id: movedId, target_id: targetId }),
     }),
   moveFile: (id: string, groupId: string) => request<any>(`/files/${id}/group`, { method: 'PATCH', body: JSON.stringify({ group_id: groupId }) }),
   moveFiles: (ids: string[], groupId: string) => request<any>('/files/move', { method: 'POST', body: JSON.stringify({ file_ids: ids, group_id: groupId }) }),
@@ -158,11 +176,12 @@ export const api = {
     await saveResponse(res)
     return 'downloaded'
   },
-  /** 随记（未整理 / 已整理）批量导出：提交当前筛选结果的 id，PDF 缺系统库时降级为打印 */
-  exportNotes: async (fmt: 'md' | 'pdf', ids: string[], tab: 'excerpt' | 'arranged', title = '随记导出'): Promise<'downloaded' | 'printed'> => {
+  /** 随记导出：批量传筛选条件由服务端取全量（不受分页影响），单条仍传 ids；PDF 缺系统库时降级打印 */
+  exportNotes: async (fmt: 'md' | 'pdf', ids: string[], tab: 'excerpt' | 'arranged', title = '随记导出', filters?: Record<string, any>): Promise<'downloaded' | 'printed'> => {
     const res = await fetch(BASE + `/export/notes/${fmt}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin', body: JSON.stringify({ ids, tab }),
+      credentials: 'same-origin',
+      body: JSON.stringify(filters ? { tab, filters } : { ids, tab }),
     })
     if (!res.ok) {
       const raw = await res.text()

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, Popover, SideCard, TagField, TagTabs, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, Popover, SideCard, TagField, TagTabs, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
@@ -34,29 +34,28 @@ export function Notes() {
 }
 
 function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
-  const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [detail, setDetail] = useState<any>(null)
   const [q, setQ] = usePersistedState('wb.ui.v1.notes.excerpts.q', '', persistedValue.text())
   const [scope, setScope] = usePersistedState('wb.ui.v1.notes.excerpts.scope', 'all', persistedValue.oneOf('all', 'personal', 'work'))
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.notes.excerpts.activeTag', '', persistedValue.text(100))
-  // 首次数据返回前不渲染空状态，避免切子标签时闪一下「尚无摘录」
-  const [loaded, setLoaded] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [exportBusy, setExportBusy] = useState('')
   const exportRef = useRef<HTMLDivElement>(null)
 
-  const load = () => api.list('notes', { size: 500 }).then(r => {
-    setItems(r.items)
-    // 恢复的标签可能已被删改：数据回来后校验一次，失效则回到「全部」
-    setActiveTag(t => {
-      if (!t) return t
-      const all = new Set(r.items.flatMap((i: any) => freeTags(i.tags)))
-      return all.has(t) ? t : ''
-    })
-  }).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
+  // notes 的归属与自由标签都存在 tags 里：后端按 token 精确匹配，与页面口径一致
+  const filters = {
+    q, tag: activeTag,
+    scope: scope === 'all' ? '' : scope,
+    done_flag: tab === 'arranged' ? '1' : '0',
+  }
+  const { items, total, page, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList('notes',
+    filters, `wb.ui.v1.notes.${tab}.${scope}`, [q, activeTag])
+  // 标签只在当前分类 + 归属下有效：切维度后残留的标签会自动回到「全部」，避免整页假空
+  useEffect(() => {
+    if (metaReady && activeTag && !(activeTag in meta.tags)) setActiveTag('')
+  }, [metaReady, meta.tags, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = () => run(async () => {
@@ -68,14 +67,14 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     try {
       if (edit.id) await api.update('notes', edit.id, payload)
       else await api.create('notes', payload)
-      setEdit(null); await load(); toast('已保存')
+      setEdit(null); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
 
   const mark = async (it: any) => {
     await api.patch(`notes/${it.id}/done`, { done_flag: it.done_flag === '1' ? 0 : 1, done_note: it.done_note || '' })
-    await load(); toast(it.done_flag === '1' ? '已移回未整理' : '已标记整理完成')
+    reload(); toast(it.done_flag === '1' ? '已移回未整理' : '已标记整理完成')
   }
 
   /** 新建时按当前归属与标签预填：选中「工作」就是工作，当前标签也自动带上 */
@@ -84,47 +83,31 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
     tags: joinTags(scope === 'all' ? 'personal' : scope, activeTag),
   })
 
-  const expected = tab === 'arranged' ? '1' : '0'
-  const baseList = items.filter(i => {
-    const hitState = (i.done_flag || '0') === expected
-    const tags = parseTags(i.tags)
-    return hitState && (scope === 'all' || tags.includes(scope))
-  })
-  const tagCounts = baseList.reduce((m: Record<string, number>, i) => {
-    freeTags(i.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
-    return m
-  }, {})
-  // 快填列出全模块已有标签（跨子标签、跨归属）；筛选栏计数按当前维度
-  const allTags = Array.from(new Set(items.flatMap(i => freeTags(i.tags))))
-    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
-  const filtered = baseList.filter(i => {
-    const tags = parseTags(i.tags)
-    const hitTag = !activeTag || tags.includes(activeTag)
-    const needle = q.toLowerCase()
-    const hitQ = !needle || (i.title || '').toLowerCase().includes(needle)
-      || (i.content || '').toLowerCase().includes(needle)
-    return hitTag && hitQ
-  })
-  // 分页 key 带子标签与归属：切 tab 再切回仍停在原来的页码；导出仍用 filtered 全量
-  const { page, slice, pagerProps } = usePagination(filtered.length,
-    `wb.ui.v1.notes.${tab}.${scope}`, [q, activeTag])
-  const pageRows = slice(filtered)
-  // 统计口径与待办一致：全量计数不随搜索 / 归属筛选变化，「当前显示」单独列出
-  const unarranged = items.filter(i => (i.done_flag || '0') === '0').length
-  const arranged = items.filter(i => (i.done_flag || '0') === '1').length
+  const tagCounts = Object.fromEntries(
+    Object.entries(meta.tags).filter(([t]) => !SCOPE_KEYS.includes(t))
+  )
+  // 快填列出全模块自由标签（跨子标签、跨归属）；筛选栏计数按当前维度
+  const allTags = meta.all_tags.filter(t => !SCOPE_KEYS.includes(t))
+  const pageRows = slice(items)
+  // 未整理 / 已整理按当前归属全量计数，「当前显示」含搜索与标签筛选
+  const unarranged = meta.done['0'] || 0
+  const arranged = meta.done['1'] || 0
 
-  /** 导出当前筛选结果（或单条）：顺序与页面一致，PDF 降级时打开打印窗口 */
-  const runExport = async (fmt: 'md' | 'pdf', rows: any[] = filtered) => {
+  /** 导出当前筛选结果（或单条）：批量把筛选条件交给服务端取全量，不受分页限制 */
+  const runExport = async (fmt: 'md' | 'pdf', single?: any) => {
     setExportOpen(false)
-    if (!rows.length) { toast('当前没有可导出的摘录', 'error'); return }
+    const count = single ? 1 : total
+    if (!count) { toast('当前没有可导出的摘录', 'error'); return }
     setExportBusy(fmt)
     try {
       const label = tab === 'arranged' ? '已整理' : '未整理'
-      const title = rows.length === 1 && rows[0].title ? `随记-${rows[0].title}` : `随记-${label}`
-      const mode = await api.exportNotes(fmt, rows.map(i => i.id), tab, title)
+      const title = single && single.title ? `随记-${single.title}` : `随记-${label}`
+      const mode = single
+        ? await api.exportNotes(fmt, [single.id], tab, title)
+        : await api.exportNotes(fmt, [], tab, title, filters)
       toast(mode === 'printed'
         ? '已打开打印窗口，目标选择「另存为 PDF」即可保存'
-        : `已导出 ${fmt.toUpperCase()}（${rows.length} 条）`)
+        : `已导出 ${fmt.toUpperCase()}（${count} 条）`)
     } catch (e: any) { toast(e.message, 'error') }
     finally { setExportBusy('') }
   }
@@ -148,9 +131,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
           </div>
           <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={openNew}>＋ 新建</button>
         </div>
-        <TagTabs tags={allTags} counts={tagCounts} total={baseList.length} active={activeTag}
+        <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.notes.excerpts.tagOrder" />
-        {!loaded ? null : filtered.length === 0
+        {!loaded ? null : items.length === 0
           ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
           : <div className="scroll-list data-rows" key={page}>
             {pageRows.map(it => {
@@ -176,8 +159,8 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
                     <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                     <MoreMenu items={[
                       { label: '编辑', onClick: () => setEdit({ ...it }) },
-                      { label: '导出 MD', onClick: () => void runExport('md', [it]) },
-                      { label: '导出 PDF', onClick: () => void runExport('pdf', [it]) },
+                      { label: '导出 MD', onClick: () => void runExport('md', it) },
+                      { label: '导出 PDF', onClick: () => void runExport('pdf', it) },
                       { label: '删除', danger: true, onClick: () => setConfirm(it) },
                     ]} />
                   </div>
@@ -190,7 +173,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
       <div className="side">
         <SideCard label="未整理" value={unarranged} hint={scope === 'all' ? '全部' : scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="已整理" value={arranged} hint="已归档" />
-        <SideCard label="当前显示" value={filtered.length} hint="含搜索与筛选" />
+        <SideCard label="当前显示" value={total} hint="含搜索与筛选" />
       </div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
@@ -221,7 +204,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
             {detail.done_flag === '1' ? '移回未整理' : '标记已整理'}
           </button>
         </>} />}
-      {confirm && <Confirm text="确定删除这条摘录？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('notes', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text="确定删除这条摘录？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('notes', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

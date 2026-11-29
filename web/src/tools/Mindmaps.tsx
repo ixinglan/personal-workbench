@@ -3,7 +3,7 @@ import MindElixir from 'mind-elixir'
 import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
 import nodeMenu from '@mind-elixir/node-menu'
 import { api } from '../api'
-import { Modal, Field, Confirm, Pager, SideCard, Subtabs, toast, useLayer, Popover, usePagination, usePersistedState, persistedValue, safeStorage } from '../components'
+import { Modal, Field, Confirm, Pager, SideCard, Subtabs, toast, useLayer, Popover, usePagedList, usePersistedState, persistedValue, safeStorage } from '../components'
 import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
 import '../mindmap.css'
 
@@ -299,7 +299,6 @@ function FocusEscLayer({ onClose }: { onClose: () => void }) {
    主组件
    ================================================================== */
 export function Mindmaps() {
-  const [maps, setMaps] = useState<any[]>([])
   const [current, setCurrent] = useState<any>(null)
   const [titleEdit, setTitleEdit] = useState('')
   const [q, setQ] = usePersistedState('wb.ui.v1.mindmaps.q', '', persistedValue.text())
@@ -314,8 +313,6 @@ export function Mindmaps() {
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null)
   const [focused, setFocused] = useState(false)   // v4 专注窗口（放大但非全屏）
   const [showHelp, setShowHelp] = useState(false) // v4 快捷键帮助
-  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「还没有脑图」
-  const [loaded, setLoaded] = useState(false)
 
   const mountRef = useRef<HTMLDivElement>(null)
   const mindRef = useRef<MindElixir | null>(null)
@@ -330,10 +327,14 @@ export function Mindmaps() {
   currentRef.current = current
   titleRef.current = titleEdit
 
-  const load = () => api.list('mindmaps', { size: 500 }).then(r => setMaps(r.items)).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
+  const { items: maps, page, slice, pagerProps, loaded, meta, reload } = usePagedList('mindmaps',
+    { q }, 'wb.ui.v1.mindmaps', [q])
   // 从脑图详情返回列表时刷新标题；列表按创建时间排序，编辑不再触发重排
-  useEffect(() => { if (!current) load() }, [current])
+  const wasEditingRef = useRef(false)
+  useEffect(() => {
+    if (current) { wasEditingRef.current = true; return }
+    if (wasEditingRef.current) { wasEditingRef.current = false; reload() }
+  }, [current, reload])
 
   const bump = useCallback(() => setRev(v => v + 1), [])
 
@@ -355,7 +356,7 @@ export function Mindmaps() {
       // 保存期间又产生新编辑时保留脏标记，交给下一次防抖保存
       if (editSeq === editSeqRef.current) dirtyRef.current = false
       setSaveState('saved'); setSavedAt(hhmm())
-      load()
+      reload()
       return true
     } catch (e: any) {
       if (seq === seqRef.current) { setSaveState('error'); toast('保存失败：' + e.message, 'error') }
@@ -599,10 +600,10 @@ export function Mindmaps() {
   }
   const newMap = async () => {
     const r = await api.create('mindmaps', { title: '未命名脑图', data_json: JSON.stringify(sample()) })
-    await load(); await openMap(r); toast('已创建')
+    reload(); await openMap(r); toast('已创建')
   }
   const removeMap = async (m: any) => {
-    await api.remove('mindmaps', m.id); await load(); setConfirmDel(null); toast('已删除')
+    await api.remove('mindmaps', m.id); reload(); setConfirmDel(null); toast('已删除')
   }
   const deleteNode = () => {
     const m = mindRef.current
@@ -618,10 +619,8 @@ export function Mindmaps() {
     setRenaming(null)
   }
 
-  const filtered = maps.filter(m => (m.title || '').toLowerCase().includes(q.toLowerCase()))
   // 脑图组件常驻（keep-alive），分页状态随组件保留，切工具页再回来仍是原页码
-  const { page, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.mindmaps', [q])
-  const pageRows = slice(filtered)
+  const pageRows = slice(maps)
   const saveLabel = saveState === 'saving' ? '保存中…'
     : saveState === 'error' ? '保存失败 · 重试'
     : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
@@ -647,7 +646,7 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建脑图" title="新建脑图" onClick={newMap}>＋ 新建</button>
         </div>
-        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list" key={page}>
+        {!loaded ? null : maps.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list" key={page}>
           {pageRows.map(m => <div key={m.id} className="card mm-card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
@@ -729,7 +728,7 @@ export function Mindmaps() {
       </>}
     </div>
     <div className="side">
-      <SideCard label="脑图数" value={maps.length} hint="画布 / 大纲双模式" />
+      <SideCard label="脑图数" value={meta.total_all} hint="画布 / 大纲双模式" />
     </div>
 
     {/* 专注遮罩与 Esc 栈：点击遮罩或按 Esc 还原，Modal 仍在其上层 */}

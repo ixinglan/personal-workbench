@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
+import type { ListMeta } from './types'
 
 /* ------------------------------------------------------------------
    全局浮层栈：所有 Modal / Confirm / CapturePalette 共用，
@@ -666,10 +667,20 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
       if (!refs.length) return
       const insertion = refs.join('\n')
       const el = ref.current
-      const start = at?.start ?? el?.selectionStart ?? value.length
-      const end = at?.end ?? el?.selectionEnd ?? value.length
-      const lead = value.slice(0, start).trim() ? '\n' : ''
-      const next = value.slice(0, start) + lead + insertion + value.slice(end)
+      // 上传是异步的，期间用户可能继续输入：以 DOM 当前值为准，
+      // 否则闭包里的旧 value 会把这段输入整段覆盖掉。内容变化后改用当前光标位置插入。
+      const current = el?.value ?? value
+      const dirty = current !== value
+      const start = Math.min(
+        dirty ? (el?.selectionStart ?? current.length) : (at?.start ?? el?.selectionStart ?? current.length),
+        current.length,
+      )
+      const end = Math.min(
+        dirty ? (el?.selectionEnd ?? current.length) : (at?.end ?? el?.selectionEnd ?? current.length),
+        current.length,
+      )
+      const lead = current.slice(0, start).trim() ? '\n' : ''
+      const next = current.slice(0, start) + lead + insertion + current.slice(end)
       onChange(next)
       onImages?.(refs)
       const caret = start + lead.length + insertion.length
@@ -1121,10 +1132,73 @@ export function usePagination(total: number, key: string, resetKeys: unknown[] =
   }, [key, page, pageSize, total])
 
   const offset = (page - 1) * pageSize
-  const slice = useCallback(<T,>(rows: T[]): T[] => rows.slice(offset, offset + pageSize),
-    [offset, pageSize])
+  // 数据已由服务端按 page/size 切好：保留 slice 接口但不再二次切片，
+  // 否则同一页数据会被切两次，第 2 页起全部错位。offset 仍供行号使用。
+  const slice = useCallback(<T,>(rows: T[]): T[] => rows, [])
   const pagerProps: PagerProps = { page, pageCount, pageSize, total, onPage: setPage, onPageSize: setPageSize }
   return { page, pageCount, pageSize, offset, slice, setPage, setPageSize, pagerProps }
+}
+
+const EMPTY_META: ListMeta = {
+  total: 0, total_all: 0, tags: {}, all_tags: [], scopes: {},
+  done: {}, statuses: {}, envs: {}, max_sort_order: {}, sort_orders: {},
+}
+
+/** 服务端分页列表：筛选条件下推、按页取数，标签与统计改走轻量 meta 聚合。
+ *  这样数据量大时每页只传 pageSize 条，侧栏也不再依赖全量记录（尤其脑图 data_json）。 */
+export function usePagedList<T = any>(table: string, filters: Record<string, any>, key: string, resetKeys: unknown[] = []) {
+  const [items, setItems] = useState<T[]>([])
+  const [total, setTotal] = useState(0)
+  const [meta, setMeta] = useState<ListMeta>(EMPTY_META)
+  const [metaReady, setMetaReady] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const pager = usePagination(total, key, resetKeys)
+  const { page, pageSize } = pager
+  const filtersJson = JSON.stringify(filters)
+  const lastFilters = useRef(filtersJson)
+
+  useEffect(() => {
+    let alive = true
+    const changed = lastFilters.current !== filtersJson
+    lastFilters.current = filtersJson
+    const parsed = JSON.parse(filtersJson) as Record<string, any>
+    // 搜索词逐字输入做轻防抖；翻页、切筛选立即请求
+    const delay = changed && parsed.q ? 180 : 0
+    const timer = window.setTimeout(() => {
+      api.list<T>(table, { ...parsed, page, size: pageSize }).then(r => {
+        if (!alive) return
+        setItems(r.items)
+        setTotal(r.total ?? r.items.length)
+        setLoaded(true)
+      }).catch((e: any) => {
+        if (alive) { setLoaded(true); toast(e.message || '列表加载失败', 'error') }
+      })
+    }, delay)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [table, filtersJson, page, pageSize, revision])
+
+  // 元数据只在筛选维度或数据变更时刷新，翻页不重复取
+  useEffect(() => {
+    let alive = true
+    api.meta(table, JSON.parse(filtersJson)).then(m => {
+      if (alive) { setMeta(m); setMetaReady(true) }
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [table, filtersJson, revision])
+
+  useEffect(() => {
+    const h = () => setRevision(v => v + 1)
+    window.addEventListener('wb-refresh', h)
+    return () => window.removeEventListener('wb-refresh', h)
+  }, [])
+
+  const reload = useCallback(() => setRevision(v => v + 1), [])
+  return {
+    items, total, meta, metaReady, loaded, reload,
+    page, pageSize, offset: pager.offset, slice: pager.slice,
+    pagerProps: pager.pagerProps,
+  }
 }
 
 /** 列表分页条：总页数、页码窗口、每页条数、跳页（越界自动钳到最后一页）。 */

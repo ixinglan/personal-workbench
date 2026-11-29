@@ -255,11 +255,19 @@ function Shell() {
     return () => document.removeEventListener('keydown', indentTab, true)
   }, [])
 
-  /* 总览页快捷入口：页面组件不接收导航 props，用同一套自定义事件把 id 交给 Shell */
+  /* 总览页快捷入口：页面组件不接收导航 props，用同一套自定义事件把 id 交给 Shell。
+     焦点清单会带归属过来，目标页在本次渲染后才挂载，因此留一份一次性参数并广播。 */
   useEffect(() => {
     const goto = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail
-      if (typeof id === 'string' && tools.some(t => t.id === id && t.visible)) setActive(id)
+      const detail = (e as CustomEvent<string | { id: string; scope?: string }>).detail
+      const id = typeof detail === 'string' ? detail : detail?.id
+      if (typeof id !== 'string' || !tools.some(t => t.id === id && t.visible)) return
+      setActive(id)
+      const scope = typeof detail === 'object' ? detail.scope : ''
+      if (scope === 'personal' || scope === 'work') {
+        try { sessionStorage.setItem('wb.goto.scope', scope) } catch { /* 隐私模式忽略 */ }
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('wb-set-scope', { detail: scope })), 0)
+      }
     }
     window.addEventListener('wb-goto-tab', goto)
     return () => window.removeEventListener('wb-goto-tab', goto)

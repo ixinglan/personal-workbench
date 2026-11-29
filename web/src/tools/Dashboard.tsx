@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import { SideCard } from '../components'
 
-interface Upcoming { id: string; title: string; due_date: string; priority: string | null }
+interface Upcoming { id: string; title: string; due_date: string; priority: string | null; item_scope?: string }
 
 interface Overview {
   week_done: number; today: string; overdue: number; today_done: number
@@ -17,6 +17,7 @@ interface Overview {
   mindmaps: { total: number }
   servers: { total: number }
   sites: { total: number }
+  reports: { total: number; today: number }
   files: { total: number; vault: number }
   trend: Record<string, number>
 }
@@ -24,9 +25,12 @@ interface Overview {
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
-/** 页面不接收导航 props，沿用项目的自定义事件范式把工具 id 交给 Shell */
-const goto = (id?: string) => {
-  if (id) window.dispatchEvent(new CustomEvent('wb-goto-tab', { detail: id }))
+/** 页面不接收导航 props，沿用项目的自定义事件范式把工具 id（及目标归属）交给 Shell */
+const goto = (id?: string, scope?: string) => {
+  if (!id) return
+  window.dispatchEvent(new CustomEvent('wb-goto-tab', {
+    detail: scope ? { id, scope } : id,
+  }))
 }
 
 function localISO() {
@@ -106,7 +110,7 @@ export function Dashboard() {
       case 'timeline': return { value: d?.deployments.total, sub: `近 7 日 ${d?.deployments.week ?? 0}` }
       case 'canvas': return { value: d?.mindmaps.total, sub: '张思维导图' }
       case 'vault': return { value: d?.files.vault, sub: `资料库 ${(d?.files.total ?? 0) - (d?.files.vault ?? 0)}` }
-      case 'report': return { value: d?.today_done, sub: '今日已完成事项' }
+      case 'report': return { value: d?.reports?.total, sub: `今日已写 ${d?.reports?.today ?? 0} 篇` }
       case 'sites': return { value: d?.sites?.total, sub: '常用入口' }
       default: return { sub: '' }
     }
@@ -171,7 +175,7 @@ export function Dashboard() {
                     : `${Number(String(t.due_date).slice(5, 7))}/${Number(String(t.due_date).slice(8, 10))}`
                 return (
                   <li key={t.id} className={`focus-item is-${state}`}>
-                    <button type="button" onClick={() => goto(tabId('capsule'))} title={`打开待办 · ${t.title}`}>
+                    <button type="button" onClick={() => goto(tabId('capsule'), t.item_scope)} title={`打开待办 · ${t.title}`}>
                       <span className="focus-dot" aria-hidden="true" />
                       <span className="focus-title">{t.title}</span>
                       <span className="focus-priority">{t.priority || '中'}</span>

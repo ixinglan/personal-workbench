@@ -157,21 +157,35 @@ async def upload(
 
 
 @router.get("/list/{library_type}")
-def list_files(library_type: str, group_id: str = "", ungrouped: int = 0, _=Depends(require_auth)):
+def list_files(library_type: str, group_id: str = "", ungrouped: int = 0,
+               page: int = 1, size: int = 20, _=Depends(require_auth)):
+    """资料库列表按页取数；total 为当前分组筛选后的总数，total_all 为整库总数。"""
     if library_type not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
+    page, size = max(1, page), min(max(1, size), 200)
     conn = connect()
     try:
-        sql = f"SELECT {_FILE_PUBLIC_COLS} FROM files WHERE library_type=?"
-        vals = [library_type]
+        extra, vals = "", [library_type]
         if ungrouped:
-            sql += " AND (group_id IS NULL OR group_id='')"
+            extra = " AND (group_id IS NULL OR group_id='')"
         elif group_id:
-            sql += " AND group_id=?"
+            extra = " AND group_id=?"
             vals.append(group_id)
-        sql += " ORDER BY uploaded_at DESC, rowid DESC"
-        rows = conn.execute(sql, vals).fetchall()
-        return [dict(r) for r in rows]
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM files WHERE library_type=?{extra}", vals
+        ).fetchone()[0]
+        total_all = conn.execute(
+            "SELECT COUNT(*) FROM files WHERE library_type=?", (library_type,)
+        ).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT {_FILE_PUBLIC_COLS} FROM files WHERE library_type=?{extra} "
+            "ORDER BY uploaded_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            vals + [size, (page - 1) * size],
+        ).fetchall()
+        return {
+            "total": total, "total_all": total_all, "page": page, "size": size,
+            "items": [dict(r) for r in rows],
+        }
     finally:
         conn.close()
 

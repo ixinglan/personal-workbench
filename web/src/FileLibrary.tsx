@@ -379,13 +379,15 @@ export function FileLibraryPanel({
   const [moveIds, setMoveIds] = useState<string[] | null>(null)
   const [moveTarget, setMoveTarget] = useState('__none__')
   const [totalCount, setTotalCount] = useState(0)
+  // 当前分组筛选下的总数（服务端 COUNT），分页条据此算总页数
+  const [total, setTotal] = useState(0)
   // 哪个资料库的首屏数据已返回：返回前不渲染空状态，避免切页瞬间闪一下「该分组暂无文件」。
   // 子标签切换复用同一实例，所以按资料库类型记，而不是记一个布尔值
   const [loadedFor, setLoadedFor] = useState('')
   const reqRef = useRef(0)
   const treeRef = useRef<HTMLDivElement>(null)
-  const { page, offset, slice, pagerProps } = usePagination(
-    files.length, `wb.ui.v1.file.${mode}`, [group, ungrouped])
+  const { page, pageSize, offset, slice, pagerProps } = usePagination(
+    total, `wb.ui.v1.file.${mode}`, [group, ungrouped])
   const pageRows = slice(files)
 
   // 分组多时树面板已限高独立滚动：让当前分组（含刷新恢复的）落在可见区，
@@ -402,17 +404,17 @@ export function FileLibraryPanel({
   }, [group, ungrouped, groups.length, loadedFor, dragGroup])
 
   const load = useCallback(async () => {
-    // 第三个请求取全库文件总数（含未分组），「全部分组」计数才与列表一致
+    // 只取当前页文件；total / total_all 由服务端 COUNT 返回，不必再拉一次全库
     const req = ++reqRef.current
     try {
-      const [f, g, all] = await Promise.all([
-        api.listFiles(mode, group, ungrouped),
+      const [f, g] = await Promise.all([
+        api.listFiles(mode, group, ungrouped, page, pageSize),
         api.listGroups(mode),
-        api.listFiles(mode),
       ])
-      setFiles(f)
+      setFiles(f.items)
       setGroups(g)
-      setTotalCount(all.length)
+      setTotal(f.total)
+      setTotalCount(f.total_all)
       setSelected([])
       // 恢复的分组可能已被删除；选中「未分组」时分组也应为空
       if (group && (ungrouped || !g.some((x: any) => x.id === group))) setGroup('')
@@ -420,7 +422,7 @@ export function FileLibraryPanel({
       // 期间又切换了分组 / 资料库时，这次结果已过期，不作数
       if (req === reqRef.current) setLoadedFor(mode)
     }
-  }, [mode, group, ungrouped, setGroup])
+  }, [mode, group, ungrouped, page, pageSize, setGroup])
   useEffect(() => { void load() }, [load])
 
   const uploadFiles = useCallback(async (list: FileList | File[]) => {

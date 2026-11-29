@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Item } from '../types'
-import { Modal, Field, Confirm, Pager, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, TagField, TagTabs, collectTags, parseTags, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, toast, SideCard, Select, DateField, CopyBtn, EyeIcon, PasteTextarea, TagField, TagTabs, parseTags, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 
 const EMPTY = { ip: '', port: '', username: '', password: '', purpose: '', note: '', env: '', expiry_date: '', tags: '' }
 const ENV_OPTS = [
@@ -12,7 +12,6 @@ const ENV_OPTS = [
 ]
 
 export function Servers() {
-  const [items, setItems] = useState<Item[]>([])
   const [q, setQ] = usePersistedState('wb.ui.v1.servers.q', '', persistedValue.text())
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.servers.activeTag', '', persistedValue.text(100))
   const [edit, setEdit] = useState<Item | null>(null)
@@ -21,19 +20,12 @@ export function Servers() {
   const [clearPassword, setClearPassword] = useState(false)
   // 弹窗打开时原记录是否存过密码，避免勾选清除、密码框清空后选项跟着消失
   const [editHadPassword, setEditHadPassword] = useState(false)
-  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「尚无服务器记录」
-  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('servers', { size: 500 }).then(r => {
-    setItems(r.items)
-    setActiveTag(t => {
-      if (!t) return t
-      const all = new Set<string>()
-      r.items.forEach((it: Item) => parseTags(it.tags).forEach(x => all.add(x)))
-      return all.has(t) ? t : ''
-    })
-  }).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
+  const { items, page, offset, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList<Item>('servers',
+    { q, tag: activeTag }, 'wb.ui.v1.servers', [q, activeTag])
+  useEffect(() => {
+    if (metaReady && activeTag && !meta.all_tags.includes(activeTag)) setActiveTag('')
+  }, [metaReady, meta.all_tags, activeTag, setActiveTag])
 
   const openNew = () => {
     setClearPassword(false); setEditHadPassword(false); setEdit({ ...EMPTY, tags: activeTag })
@@ -55,25 +47,18 @@ export function Servers() {
     try {
       if (edit.id) await api.update('servers', edit.id, data)
       else await api.create('servers', data)
-      setEdit(null); setClearPassword(false); setEditHadPassword(false); await load(); toast('已保存')
+      setEdit(null); setClearPassword(false); setEditHadPassword(false); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
 
-  const tagCounts = items.reduce((m: any, it) => {
-    parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
+  const tagCounts = meta.tags
+  const allTags = meta.all_tags
+  const pageRows = slice(items)
+  const envs = Object.entries(meta.envs).reduce((m: Record<string, number>, [k, v]) => {
+    m[k || '未分类'] = Number(v)
     return m
   }, {})
-  const allTags = collectTags(items)
-  const shown = items.filter(it => {
-    const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
-    const hitQ = !q || [it.ip, it.port, it.username, it.purpose, it.note, it.tags]
-      .some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
-    return hitTag && hitQ
-  })
-  const { page, offset, slice, pagerProps } = usePagination(shown.length, 'wb.ui.v1.servers', [q, activeTag])
-  const pageRows = slice(shown)
-  const envs = items.reduce((m: any, i) => { const k = i.env || '未分类'; m[k] = (m[k] || 0) + 1; return m }, {})
 
   return (
     <div className="layout">
@@ -82,9 +67,9 @@ export function Servers() {
           <input className="input" placeholder="搜索 IP / 端口 / 账号 / 用途 / 备注 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建服务器记录" title="新建服务器记录" onClick={openNew}>＋ 新建</button>
         </div>
-        <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+        <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.servers.tagOrder" />
-        {!loaded ? null : shown.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
+        {!loaded ? null : items.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
           <div className="table-scroll scroll-list" key={page}>
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
@@ -134,7 +119,7 @@ export function Servers() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="已登记" value={items.length} hint="台服务器" />
+        <SideCard label="已登记" value={meta.total_all} hint="台服务器" />
         <div className="card"><div className="metric-label" style={{ marginBottom: 8 }}>环境分布</div>
           {Object.entries(envs).map(([k, v]) => <div key={k} className="paste-hint" style={{ fontSize: 12 }}>{k} · {String(v)}</div>)}
         </div>
@@ -168,7 +153,7 @@ export function Servers() {
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
-      {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

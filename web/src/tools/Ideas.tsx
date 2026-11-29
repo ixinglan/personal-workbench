@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Pager, PasteTextarea, TagField, TagTabs, collectTags, parseTags, contentSummary, DetailModal, MoreMenu, SideCard, toast, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, PasteTextarea, TagField, TagTabs, parseTags, contentSummary, DetailModal, MoreMenu, SideCard, toast, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 
 // 灵感不再区分个人 / 工作；「状态 / 完成备忘」不在弹窗里编辑，但「已成文」标记保留。
 // scope 仅为兼容历史数据保留。
 const EMPTY = { content: '', tags: '', scope: 'personal' }
 
 export function Ideas() {
-  const [items, setItems] = useState<any[]>([])
   const [quick, setQuick] = useState('')
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
@@ -15,21 +14,14 @@ export function Ideas() {
   const [q, setQ] = usePersistedState('wb.ui.v1.ideas.q', '', persistedValue.text())
   const [showDone, setShowDone] = usePersistedState('wb.ui.v1.ideas.showDone', false, persistedValue.bool)
   const [activeTag, setActiveTag] = usePersistedState('wb.ui.v1.ideas.activeTag', '', persistedValue.text(100))
-  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「还没有灵感」
-  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('ideas', { size: 500 }).then(r => {
-    setItems(r.items)
-    // 恢复的标签可能已被删除或改名：数据回来后校验一次，失效则回到「全部」
-    setActiveTag(t => {
-      if (!t) return t
-      const all = new Set<string>()
-      r.items.forEach((it: any) => parseTags(it.tags).forEach(x => all.add(x)))
-      return all.has(t) ? t : ''
-    })
-  }).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
-  useEffect(() => { const h = () => load(); window.addEventListener('wb-refresh', h); return () => window.removeEventListener('wb-refresh', h) }, [])
+  const { items, page, slice, pagerProps, loaded, meta, metaReady, reload } = usePagedList('ideas',
+    { q, tag: activeTag, hide_done: showDone ? '' : '1' },
+    'wb.ui.v1.ideas', [q, activeTag, showDone])
+  // 恢复的标签可能已被删除或改名：元数据就绪后校验一次，失效则回到「全部」
+  useEffect(() => {
+    if (metaReady && activeTag && !meta.all_tags.includes(activeTag)) setActiveTag('')
+  }, [metaReady, meta.all_tags, activeTag, setActiveTag])
 
   const { saving, run } = useSaving()
   const save = (data: any): Promise<boolean | undefined> => run(async () => {
@@ -39,7 +31,7 @@ export function Ideas() {
     try {
       if (data.id) await api.update('ideas', data.id, payload)
       else await api.create('ideas', payload)
-      setEdit(null); await load(); toast('已保存')
+      setEdit(null); reload(); toast('已保存')
       return true
     } catch (e: any) { toast(e.message, 'error'); return false }
   })
@@ -52,22 +44,12 @@ export function Ideas() {
 
   const markDone = async (it: any) => {
     await api.patch(`ideas/${it.id}/done`, { done_flag: it.done_flag === '1' ? 0 : 1, done_note: it.done_note || '' })
-    await load(); toast(it.done_flag === '1' ? '已取消标记' : '已标记成文')
+    reload(); toast(it.done_flag === '1' ? '已取消标记' : '已标记成文')
   }
 
-  const tagCounts = items.reduce((m: any, it) => {
-    parseTags(it.tags).forEach(t => { m[t] = (m[t] || 0) + 1 })
-    return m
-  }, {})
-  const allTags = collectTags(items)
-  const filtered = items.filter(it => {
-    const hitTag = !activeTag || parseTags(it.tags).includes(activeTag)
-    const hitDone = showDone || it.done_flag !== '1'
-    const hitQ = !q || [it.content, it.tags].some(v => (v || '').toLowerCase().includes(q.toLowerCase()))
-    return hitTag && hitDone && hitQ
-  })
-  const { page, slice, pagerProps } = usePagination(filtered.length, 'wb.ui.v1.ideas', [q, activeTag, showDone])
-  const pageRows = slice(filtered)
+  const tagCounts = meta.tags
+  const allTags = meta.all_tags
+  const pageRows = slice(items)
 
   return (
     <div className="layout">
@@ -86,9 +68,9 @@ export function Ideas() {
           <button className="btn btn-primary" aria-label="新建灵感" title="新建灵感"
             onClick={() => setEdit({ ...EMPTY, tags: activeTag })}>＋ 新建</button>
         </div>
-        <TagTabs tags={allTags} counts={tagCounts} total={items.length} active={activeTag}
+        <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.ideas.tagOrder" />
-        {!loaded ? null : filtered.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
+        {!loaded ? null : items.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
           <div className="scroll-list data-rows" key={page}>
             {pageRows.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
@@ -124,8 +106,8 @@ export function Ideas() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="灵感总数" value={items.length} hint="持续积累" />
-        <SideCard label="已成文" value={items.filter(i => i.done_flag === '1').length} hint="已打标" />
+        <SideCard label="灵感总数" value={meta.total_all} hint="持续积累" />
+        <SideCard label="已成文" value={meta.done['1'] || 0} hint="已打标" />
         <SideCard label="标签数" value={allTags.length} hint="按标签快速筛选" />
       </div>
 
@@ -148,7 +130,7 @@ export function Ideas() {
             {detail.done_flag === '1' ? '取消成文标记' : '标记已成文'}
           </button>
         </>} />}
-      {confirm && <Confirm text="确定删除这条灵感？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('ideas', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text="确定删除这条灵感？" onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('ideas', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

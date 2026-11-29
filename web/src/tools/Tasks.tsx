@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, RichText, contentSummary, DetailModal, SideCard, toast, Select, DateField, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
@@ -19,19 +19,19 @@ function ProgressInput({ value, onCommit }: { value: any; onCommit: (v: string) 
 
 export function Tasks() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.tasks.scope', 'personal', persistedValue.oneOf('personal', 'work'))
-  const [items, setItems] = useState<any[]>([])
   const [edit, setEdit] = useState<any>(null)
+  const [editingOrder, setEditingOrder] = useState('')
   const [detail, setDetail] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [filterStatus, setFilterStatus] = usePersistedState('wb.ui.v1.tasks.filterStatus', '', persistedValue.oneOf('', ...STATUSES))
   const [q, setQ] = usePersistedState('wb.ui.v1.tasks.q', '', persistedValue.text())
-  // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「该视图暂无任务」
-  const [loaded, setLoaded] = useState(false)
 
-  const load = () => api.list('tasks', { size: 500 }).then(r => setItems(r.items)).finally(() => setLoaded(true))
-  useEffect(() => { load() }, [])
+  const { items, page, slice, pagerProps, loaded, meta, reload } = usePagedList('tasks',
+    { q, scope, status: filterStatus },
+    `wb.ui.v1.tasks.${scope}`, [q, filterStatus])
+  const openEdit = (it: any) => { setEdit(it); setEditingOrder(String(it.sort_order ?? '')) }
 
   /** 进度 100 ↔ 已完成 双向联动；changed 指明是改进度还是改状态，避免互相覆盖。 */
   const normProgress = (p: string, status: string, changed: 'progress' | 'status' = 'progress') => {
@@ -55,7 +55,7 @@ export function Tasks() {
       const data = { ...edit, progress, status, sort_order: Number(edit.sort_order) }
       if (edit.id) await api.update('tasks', edit.id, data)
       else await api.create('tasks', data)
-      setEdit(null); await load(); toast('已保存')
+      setEdit(null); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
@@ -68,43 +68,36 @@ export function Tasks() {
     const final = { status, progress }
     try {
       await api.update('tasks', it.id, final)
-      await load()
+      reload()
       if (it.status !== '已完成' && status === '已完成') toast('进度 100% · 已自动标记完成')
       else if (it.status === '已完成' && status !== '已完成') toast('进度低于 100% · 已退回进行中')
     } catch (e: any) { toast(e.message, 'error') }
   }
 
-  // 统计口径固定为「当前归属下的全部任务」：筛选标签 / 侧栏计数不随选中的状态或搜索词变化
-  // 空归属与后端 SCOPE_EXPR 一致归到个人，拖动重排时才不会漏行
-  const scoped = items.filter(i => (i.scope || 'personal') === scope)
-  const filtered = scoped.filter(i => (!filterStatus || i.status === filterStatus) && (i.title || '').toLowerCase().includes(q.toLowerCase()))
-  const { page, slice, pagerProps } = usePagination(filtered.length, `wb.ui.v1.tasks.${scope}`, [q, filterStatus])
-  const pageRows = slice(filtered)
-  const byStatus = (s: string) => scoped.filter(i => i.status === s)
+  // 统计口径固定为「当前归属下的全部任务」：由服务端聚合，不随选中的状态或搜索词变化
+  const pageRows = slice(items)
+  const byStatus = (s: string) => Number(meta.statuses[s] || 0)
   const progressOf = (it: any) => Math.min(100, Number(it.progress) || 0)
 
-  // 序号在归属内唯一：只提示建议值，输入冲突即时提示
-  const maxOrder = scoped.reduce((n, i) => Math.max(n, Number(i.sort_order) || 0), 0)
-  const suggested = maxOrder + 1
+  // 序号在归属内唯一：建议值与占用提示都来自服务端聚合，不再依赖全量列表
+  const suggested = Number(meta.max_sort_order[scope] || 0) + 1
   const orderRaw = String(edit?.sort_order ?? '').trim()
   const orderNum = Number(orderRaw)
-  const orderConflict = edit && /^\d+$/.test(orderRaw) && orderNum > 0
-    ? items.find(i => i.id !== edit.id && (i.scope || 'personal') === (edit.scope || 'personal') && Number(i.sort_order) === orderNum)
-    : null
+  const sameScope = !edit || (edit.scope || 'personal') === scope
+  const orderOwner = meta.sort_orders[String(orderNum)]
+  const orderConflict = edit && sameScope && /^\d+$/.test(orderRaw) && orderNum > 0
+    && orderOwner && !(edit.id && Number(editingOrder) === orderNum)
+    ? orderOwner : null
   const orderError = !edit ? '' : !/^\d+$/.test(orderRaw) || orderNum <= 0
     ? '请输入正整数排序序号'
-    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict.title || '其它任务'}」占用` : ''
+    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict}」占用` : ''
 
-  /** 按住手柄拖动卡片：提交当前归属的全部 id，后端整体重写 1..N */
+  /** 按住手柄拖动卡片：只提交被拖项与目标项，服务端按归属内全量顺序重排 */
   const dropCard = async (targetId: string) => {
     if (!dragId || dragId === targetId) return
-    const ids = scoped.map(i => i.id)
-    const from = ids.indexOf(dragId), to = ids.indexOf(targetId)
-    if (from < 0 || to < 0) return
-    ids.splice(to, 0, ids.splice(from, 1)[0])
     try {
-      await api.reorderItems('tasks', ids, scope)
-      await load(); toast('排序已更新')
+      await api.reorderItems('tasks', scope, dragId, targetId)
+      reload(); toast('排序已更新')
     } catch (e: any) { toast(e.message, 'error') }
     finally { setDragId(null); setDragOver(null) }
   }
@@ -116,14 +109,14 @@ export function Tasks() {
         <div className="toolbar">
           <input className="input" placeholder="搜索任务" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <Select value={filterStatus} options={[{ value: '', label: '全部状态' }, ...STATUS_OPTS]} onChange={setFilterStatus} placeholder="全部状态" allowClear />
-          <button className="btn btn-primary" aria-label="新建任务" title="新建任务" onClick={() => setEdit({ ...EMPTY, scope })}>＋ 新建</button>
+          <button className="btn btn-primary" aria-label="新建任务" title="新建任务" onClick={() => openEdit({ ...EMPTY, scope })}>＋ 新建</button>
         </div>
         <div className="chips" style={{ marginBottom: 12 }}>
           {STATUSES.map(s => <button type="button" key={s}
             className={`chip ${filterStatus === s ? 'active' : ''}`} aria-pressed={filterStatus === s}
-            onClick={() => setFilterStatus(f => f === s ? '' : s)}>{s} {byStatus(s).length}</button>)}
+            onClick={() => setFilterStatus(f => f === s ? '' : s)}>{s} {byStatus(s)}</button>)}
         </div>
-        {!loaded ? null : filtered.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" key={page} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
+        {!loaded ? null : items.length === 0 ? <div className="empty">该视图暂无任务</div> : <div className="scroll-list" key={page} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 12 }}>
           {pageRows.map(it => {
             const p = progressOf(it)
             const isDone = it.status === '已完成'
@@ -158,7 +151,7 @@ export function Tasks() {
                 </div>
                 <div className="task-card-foot">
                   <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
-                  <button className="btn btn-sm" onClick={() => setEdit({ ...it })}>编辑</button>
+                  <button className="btn btn-sm" onClick={() => openEdit({ ...it })}>编辑</button>
                   <button className="btn btn-sm btn-danger" onClick={() => setConfirm(it)}>删除</button>
                 </div>
               </div>
@@ -168,9 +161,9 @@ export function Tasks() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="任务总数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="进行中" value={byStatus('进行中').length + byStatus('运行中').length} hint="含运行中" />
-        <SideCard label="已完成" value={byStatus('已完成').length} hint="进度 100 自动完成" />
+        <SideCard label="任务总数" value={meta.scopes[scope] || 0} hint={scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="进行中" value={byStatus('进行中') + byStatus('运行中')} hint="含运行中" />
+        <SideCard label="已完成" value={byStatus('已完成')} hint="进度 100 自动完成" />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑任务' : '新增任务'} onClose={() => setEdit(null)}>
@@ -207,12 +200,12 @@ export function Tasks() {
           { label: '截止日', value: detail.due_date || '—' },
         ]}
         content={detail.description} empty="暂无描述"
-        actions={<button className="btn btn-primary" onClick={() => { setEdit({ ...detail }); setDetail(null) }}>编辑任务</button>}>
+        actions={<button className="btn btn-primary" onClick={() => { openEdit({ ...detail }); setDetail(null) }}>编辑任务</button>}>
         {detail.next_step && <Field label="下一步"><div className="paste-hint">{detail.next_step}</div></Field>}
         {detail.directory && <Field label="目录路径"><div className="mono paste-hint">{detail.directory}</div></Field>}
         {detail.note && <Field label="备注"><RichText value={detail.note} /></Field>}
       </DetailModal>}
-      {confirm && <Confirm text={`删除任务「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('tasks', confirm.id); setConfirm(null); await load(); toast('已删除') }} />}
+      {confirm && <Confirm text={`删除任务「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('tasks', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

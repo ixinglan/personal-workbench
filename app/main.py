@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, backup, crud, export, files, site_files
+from . import auth, backup, crud, export, files
 from .db import init_db
 from .settings import WEB_DIST
 
@@ -22,7 +22,6 @@ app.include_router(crud.router)
 app.include_router(files.router)
 app.include_router(backup.router)
 app.include_router(export.router)
-app.include_router(site_files.router)
 
 
 @app.get("/api/health")

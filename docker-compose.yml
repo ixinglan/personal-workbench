@@ -8,12 +8,6 @@ services:
       - "18089:8000"
     volumes:
       - ./data:/app/data
-      # 站点簿「本地 HTML」预览：宿主机文件不在容器里，需只读挂载进来。
-      # 只想暴露某个子目录时，把两处 ${HOME} 一起改成如 ${HOME}/work_home/documents。
-      # - ${HOME}:/host-home:ro
     environment:
       - DATA_DIR=/app/data
       - TZ=Asia/Shanghai
-      # 记录里的宿主机绝对路径会自动映射到容器内 /host-home 下的同名位置
-      - WORKBENCH_HOST_ROOT=${HOME}
-      - WORKBENCH_CONTAINER_ROOT=/host-home

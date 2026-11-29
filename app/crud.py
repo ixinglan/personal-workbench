@@ -46,10 +46,12 @@ _FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note
 # 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
 _IMG_GRACE_HOURS = 24
 # 部署业务时间：空执行时间回退创建时间，overview / 列表共用同一口径。
-# 统一截取到「日」或「分钟」再比较，避免 10/16/19 字符的历史值按字符串长短误判。
+# 历史库里有「空格分隔 / 带秒 / 纯日期」，写入时才归一化为 T 分隔；比较前统一把
+# 空格替换成 T，否则同一天 'T'(0x54) 恒大于 ' '(0x20)，时分再大也排在旧记录前面。
 _DEP_TIME = "COALESCE(NULLIF(executed_at,''), created_at, '')"
-_DEP_DAY = f"substr({_DEP_TIME}, 1, 10)"
-_DEP_MINUTE = f"substr({_DEP_TIME}, 1, 16)"
+_DEP_NORM = f"replace({_DEP_TIME}, ' ', 'T')"
+_DEP_DAY = f"substr({_DEP_NORM}, 1, 10)"
+_DEP_MINUTE = f"substr({_DEP_NORM}, 1, 16)"
 _DEP_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?")
 
 
@@ -160,7 +162,11 @@ def overview(_=Depends(require_auth)):
 
         # 待办
         week_done = one("SELECT COUNT(*) FROM todos WHERE status='done' AND completed_at>=?", cutoff)
-        today_due = one("SELECT COUNT(*) FROM todos WHERE status!='done' AND due_date=?", today)
+        # 历史 due_date 可能带时分，与超期 / 待办页一样统一按前 10 位比较
+        today_due = one(
+            "SELECT COUNT(*) FROM todos WHERE status!='done' "
+            "AND substr(COALESCE(due_date,''),1,10)=?", today
+        )
         todo_open = one("SELECT COUNT(*) FROM todos WHERE status!='done'")
         # 总览驾驶舱：超期数、今日完成数，按服务端本地日期口径统计
         overdue = one(
@@ -188,6 +194,8 @@ def overview(_=Depends(require_auth)):
         mm_total = one("SELECT COUNT(*) FROM mindmaps")
         server_total = one("SELECT COUNT(*) FROM servers")
         site_total = one("SELECT COUNT(*) FROM sites")
+        report_total = one("SELECT COUNT(*) FROM work_reports")
+        report_today = one("SELECT COUNT(*) FROM work_reports WHERE work_date=?", today)
         file_total = one("SELECT COUNT(*) FROM files")
         vault_total = one("SELECT COUNT(*) FROM files WHERE library_type='vault'")
 
@@ -206,9 +214,10 @@ def overview(_=Depends(require_auth)):
         trend = {r["d"]: r["c"] for r in rows}
 
         # 总览「接下来要处理的」：最近的未完成带截止日待办，日期正序、同日创建时间倒序
+        # 带上归属，总览点击后能切到对应归属的待办页（否则个人/工作混排时点过去看不到目标）
         upcoming = [dict(r) for r in conn.execute(
-            "SELECT id, title, due_date, priority FROM todos WHERE status!='done' "
-            "AND COALESCE(due_date,'')<>'' "
+            f"SELECT id, title, due_date, priority, {SCOPE_EXPR} AS item_scope "
+            "FROM todos WHERE status!='done' AND COALESCE(due_date,'')<>'' "
             "ORDER BY substr(due_date,1,10) ASC, COALESCE(created_at,'') DESC LIMIT 4"
         )]
 
@@ -229,6 +238,7 @@ def overview(_=Depends(require_auth)):
             "mindmaps": {"total": mm_total},
             "servers": {"total": server_total},
             "sites": {"total": site_total},
+            "reports": {"total": report_total, "today": report_today},
             "files": {"total": file_total, "vault": vault_total},
             "trend": trend,
         }
@@ -237,64 +247,78 @@ def overview(_=Depends(require_auth)):
 
 
 @router.get("/todos/view/{scope}")
-def todos_view(scope: str, _=Depends(require_auth)):
-    """按 7 日窗口划分 recent / history，均为视图过滤，不物理删除。"""
+def todos_view(scope: str, request: Request, _=Depends(require_auth)):
+    """按 7 日窗口划分 recent / history，并按当前 tab 在服务端分页。
+
+    排序口径与改造前的本地分桶一致：未完成按逾期 → 今天 → 未来 → 无截止日，
+    桶内截止日正序、同日创建时间倒序；已完成按完成时间倒序。
+    """
+    if scope not in ("personal", "work"):
+        raise HTTPException(400, "归属不合法")
+    params = dict(request.query_params)
+    try:
+        page = max(1, int(params.pop("page", "1")))
+        size = min(max(1, int(params.pop("size", "20"))), 200)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "page/size 必须为正整数")
+    tab = params.pop("tab", "open")
+    if tab not in ("open", "recent", "history"):
+        raise HTTPException(400, "未知的待办分类")
+    q = str(params.pop("q", "") or "").strip()
     cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
     today = date.today().isoformat()
+    # cutoff / today 由服务端按固定格式生成，写进 SQL 字面量没有注入风险
+    base_where = [f"{SCOPE_EXPR}=?"]
+    base_values = [scope]
+    if q:
+        base_where.append("LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\'")
+        base_values.append(f"%{_like_escape(q.lower())}%")
+
+    where, values = list(base_where), list(base_values)
+    if tab == "open":
+        where.append("status!='done'")
+        order = (
+            f"CASE WHEN COALESCE(due_date,'')='' THEN 3 "
+            f"WHEN substr(due_date,1,10)<'{today}' THEN 0 "
+            f"WHEN substr(due_date,1,10)='{today}' THEN 1 ELSE 2 END ASC, "
+            "substr(COALESCE(due_date,''),1,10) ASC, "
+            "COALESCE(created_at,'') DESC, rowid DESC"
+        )
+    else:
+        cmp = ">=" if tab == "recent" else "<"
+        where.append(f"status='done' AND COALESCE(completed_at,''){cmp}?")
+        values.append(cutoff)
+        order = "COALESCE(completed_at,'') DESC, COALESCE(created_at,'') DESC, rowid DESC"
+    clause = " WHERE " + " AND ".join(where)
+    base_clause = " WHERE " + " AND ".join(base_where)
     conn = connect()
     try:
-        # rowid 只用于同秒创建时的稳定兜底，不返回给前端
-        rows = conn.execute("SELECT *, rowid AS _rid FROM todos WHERE scope=?", (scope,)).fetchall()
-        items = rows_to_dicts(rows)
-
-        def due_of(r):
-            # 历史数据可能带时分，统一按日期比较
-            return str(r.get("due_date") or "")[:10]
-
-        def created_desc(rows):
-            return sorted(
-                rows,
-                key=lambda r: (str(r.get("created_at") or ""), r.get("_rid") or 0),
-                reverse=True,
-            )
-
-        def open_order(rows):
-            """未完成：逾期(日期正序) → 今天 → 未来(日期正序) → 无截止日。"""
-            def bucket(r):
-                due = due_of(r)
-                if not due:
-                    return 3
-                return 0 if due < today else (1 if due == today else 2)
-            # 稳定排序两次：先按创建时间倒序，再按分桶 + 截止日正序，
-            # 同一天内部自然保持创建时间倒序，编辑不再影响位置。
-            return sorted(created_desc(rows), key=lambda r: (bucket(r), due_of(r)))
-
-        def done_order(rows):
-            """已完成：完成时间倒序，同秒按创建时间倒序。"""
-            return sorted(
-                rows,
-                key=lambda r: (str(r.get("completed_at") or ""),
-                               str(r.get("created_at") or ""), r.get("_rid") or 0),
-                reverse=True,
-            )
-
-        def public(rows):
-            return [{k: v for k, v in r.items() if k != "_rid"} for r in rows]
-
-        recent, history, open_items = [], [], []
-        for it in items:
-            if it["status"] != "done":
-                open_items.append(it)
-            elif (it["completed_at"] or "") >= cutoff:
-                recent.append(it)
-            else:
-                history.append(it)
+        counts = conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN status!='done' THEN 1 ELSE 0 END) AS open, "
+            f"SUM(CASE WHEN status='done' AND COALESCE(completed_at,'')>='{cutoff}' "
+            "THEN 1 ELSE 0 END) AS recent, "
+            f"SUM(CASE WHEN status='done' AND COALESCE(completed_at,'')<'{cutoff}' "
+            f"THEN 1 ELSE 0 END) AS history FROM todos{base_clause}",
+            base_values,
+        ).fetchone()
+        total = conn.execute(f"SELECT COUNT(*) FROM todos{clause}", values).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT * FROM todos{clause} ORDER BY {order} LIMIT ? OFFSET ?",
+            values + [size, (page - 1) * size],
+        ).fetchall()
         return {
-            "open": public(open_order(open_items)),
-            "recent": public(done_order(recent)),
-            "history": public(done_order(history)),
+            "items": rows_to_dicts(rows),
+            "total": total,
+            "page": page,
+            "size": size,
             # 前端与后端用同一天基准判断超期/今天，避免两端时区不一致差一天
             "today": today,
+            "counts": {
+                "open": int(counts["open"] or 0),
+                "recent": int(counts["recent"] or 0),
+                "history": int(counts["history"] or 0),
+            },
         }
     finally:
         conn.close()
@@ -329,15 +353,39 @@ def _validate_relations(conn, table: str, clean: dict):
 _SORT_ORDER_TABLES = {"tasks", "sites"}
 
 
+def _next_sort_order(conn, table: str, scope: str) -> int:
+    """归属内下一个可用序号；调用方需已持有写事务，避免并发抢占。"""
+    row = conn.execute(
+        f"SELECT COALESCE(MAX(CAST(sort_order AS INTEGER)), 0) AS m FROM {table} "
+        f"WHERE {SCOPE_EXPR}=?", (scope,)
+    ).fetchone()
+    return int(row["m"] or 0) + 1
+
+
 def _validate_sort_order(conn, table: str, clean: dict, partial: bool, item_id: str = ""):
     """新建必填、编辑仅在该字段出现时校验。
 
     Tasks 的快捷更新只提交 status/progress，partial 时必须直接放行；
     查重按归属内唯一，避免个人/工作两个视图互相挤占序号。
+    跨归属移动时前端带来的旧序号在新归属里几乎必然冲突，此时自动顺延到下一个
+    可用序号，既不误拦「只改归属」，也不让「只改 scope」绕过唯一性校验。
     """
     if table not in _SORT_ORDER_TABLES:
         return
+    row = None
+    if item_id:
+        row = conn.execute(
+            f"SELECT {SCOPE_EXPR} AS s, CAST(sort_order AS INTEGER) AS o "
+            f"FROM {table} WHERE id=?", (item_id,)
+        ).fetchone()
+    old_scope = (row["s"] if row else None) or "personal"
+    new_scope = str(clean.get("scope") or "").strip() or "personal"
+    scope_changed = bool(row) and "scope" in clean and new_scope != old_scope
+
     if partial and "sort_order" not in clean:
+        if scope_changed:
+            # 只提交 scope 也要占住新归属内的唯一位置，否则会写出重复序号
+            clean["sort_order"] = _next_sort_order(conn, table, new_scope)
         return
     try:
         order = int(clean.get("sort_order"))
@@ -346,19 +394,17 @@ def _validate_sort_order(conn, table: str, clean: dict, partial: bool, item_id: 
     if order <= 0:
         raise HTTPException(400, "排序序号必须是正整数")
     clean["sort_order"] = order
-    scope = clean.get("scope") or ""
-    if not scope and item_id:
-        row = conn.execute(
-            f"SELECT {SCOPE_EXPR} AS s FROM {table} WHERE id=?", (item_id,)
-        ).fetchone()
-        scope = row["s"] if row else "personal"
+    scope = new_scope if "scope" in clean else old_scope
     dup = conn.execute(
         f"SELECT id FROM {table} WHERE {SCOPE_EXPR}=? "
         f"AND CAST(sort_order AS INTEGER)=? AND id<>? LIMIT 1",
-        (scope or "personal", order, item_id or ""),
+        (scope, order, item_id or ""),
     ).fetchone()
     if dup:
-        raise HTTPException(400, f"排序序号 {order} 已被占用，请换一个")
+        if scope_changed:
+            clean["sort_order"] = _next_sort_order(conn, table, new_scope)
+        else:
+            raise HTTPException(400, f"排序序号 {order} 已被占用，请换一个")
 
 
 # 通用列表的业务日期字段。updated_at 会被任何编辑/状态变更强制刷新（见
@@ -439,10 +485,10 @@ _SITE_PATH_MAX = 1000
 
 
 def _validate_local_path(raw) -> str:
-    """本地 HTML 路径只校验格式，不要求文件当下存在（打开时再给友好提示）。
+    """本地静态地址只校验格式，不要求文件当下存在，也不在服务端读取。
 
     从聊天/Finder 复制的路径常带中英文引号，这里统一剥离后再入库，
-    避免中文用户粘贴后保存被拒、或存进去一条永远打不开的路径。
+    避免中文用户粘贴后保存被拒、或存进去一条带引号的脏地址。
     """
     s = str(raw or "").strip().strip("\u201c\u201d\u2018\u2019\"'").strip()
     if not s:
@@ -527,40 +573,189 @@ def _decode(table: str, rows: list[dict]):
     return rows
 
 
+# 搜索字段与改造前各页面的本地搜索范围一致，避免筛选下推后行为变化；
+# 密码、图片引用、data_json 等不在白名单的列一律不参与模糊搜索。
+_SEARCH_COLS = {
+    "ideas": ("content", "tags"),
+    "servers": ("ip", "port", "username", "purpose", "note", "tags"),
+    "notes": ("title", "content"),
+    "sites": ("name", "url", "local_path", "username", "tags", "note"),
+    "deployments": ("title", "target", "version", "tags"),
+    "tasks": ("title",),
+    "todos": ("title",),
+    "mindmaps": ("title",),
+}
+# 与前端 parseTags 一致：中英文逗号 / 空白都是分隔符，按 token 精确匹配而非子串
+_TAG_TOKEN_EXPR = (
+    "(',' || replace(replace(replace(replace(replace(COALESCE(tags,''), "
+    "'，', ','), ' ', ','), char(9), ','), char(10), ','), char(13), ',') || ',')"
+)
+
+
+def _like_escape(s: str) -> str:
+    """转义 LIKE 通配符，用户输入里的 % / _ 不能被当成模式。"""
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def build_list_filter(table: str, params: dict, *, include_q=True, include_tag=True):
+    """列表 / 元数据 / 导出共用的 WHERE 子句（列白名单 + 全参数化）。
+
+    未知 query 参数静默忽略；元数据接口可关闭 q / tag，只保留维度筛选，
+    这样标签计数不会因为搜索词或当前选中标签而收缩。
+    """
+    cols = (
+        [c.strip() for c in _FILE_PUBLIC_COLS.split(",")] if table == "files" else _columns(table)
+    )
+    where, values = [], []
+    q = str(params.get("q") or "").strip()
+    if include_q and q and table in _SEARCH_COLS:
+        usable = [c for c in _SEARCH_COLS[table] if c in cols]
+        if usable:
+            needle = f"%{_like_escape(q.lower())}%"
+            where.append(
+                "(" + " OR ".join(
+                    f"LOWER(COALESCE({c}, '')) LIKE ? ESCAPE '\\'" for c in usable
+                ) + ")"
+            )
+            values.extend([needle] * len(usable))
+    tag = str(params.get("tag") or params.get("tags") or "").strip()
+    if include_tag and tag and "tags" in cols:
+        where.append(f"{_TAG_TOKEN_EXPR} LIKE ? ESCAPE '\\'")
+        values.append(f"%,{_like_escape(tag)},%")
+    scope = str(params.get("scope") or "").strip()
+    if scope in ("personal", "work"):
+        if "scope" in cols:
+            where.append(f"{SCOPE_EXPR}=?")
+            values.append(scope)
+        elif "tags" in cols:
+            # notes 没有 scope 列，归属由 personal / work 标签承载
+            where.append(f"{_TAG_TOKEN_EXPR} LIKE ? ESCAPE '\\'")
+            values.append(f"%,{scope},%")
+    if str(params.get("hide_done") or "") == "1" and "done_flag" in cols:
+        where.append("COALESCE(done_flag,'')<>'1'")
+    skip = {"q", "tag", "tags", "scope", "hide_done", "page", "size"}
+    for key, val in params.items():
+        if key in skip or key not in cols or val is None or val == "":
+            continue
+        where.append(f"{key}=?")
+        values.append(val)
+    return (" WHERE " + " AND ".join(where) if where else ""), values
+
+
+def list_order_by(table: str) -> str:
+    """列表排序表达式：导出等链路复用，保证与页面顺序一致。"""
+    return _order_by(table)
+
+
 @router.get("/{table}")
 def list_items(table: str, request: Request, _=Depends(require_auth)):
+    """真分页：筛选条件下推到 SQL，只取当前页，total 为筛选后的总数。"""
     table = _table(table)
     params = dict(request.query_params)
     try:
         page = max(1, int(params.pop("page", "1")))
-        size = min(max(1, int(params.pop("size", "200"))), 500)
+        # size 只是防异常大请求的护栏；列表按 page + size 取数，不再靠一次拉满全量
+        size = min(max(1, int(params.pop("size", "20"))), 200)
     except (TypeError, ValueError):
         raise HTTPException(400, "page/size 必须为正整数")
-    order = _order_by(table)
+    clause, values = build_list_filter(table, params)
     conn = connect()
     try:
-        query_cols = (
-            [c.strip() for c in _FILE_PUBLIC_COLS.split(",")] if table == "files" else _columns(table)
-        )
-        where, values = [], []
-        for key, val in params.items():
-            # `tag` 是 `tags` 的查询别名，必须在列白名单校验前归一化
-            col = "tags" if key == "tag" else key
-            if col in query_cols:
-                if col == "tags":
-                    where.append("tags LIKE ?")
-                    values.append(f"%{val}%")
-                else:
-                    where.append(f"{col}=?")
-                    values.append(val)
-        clause = " WHERE " + " AND ".join(where) if where else ""
         total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
         cols = _FILE_PUBLIC_COLS if table == "files" else "*"
         rows = conn.execute(
-            f"SELECT {cols} FROM {table}{clause} ORDER BY {order} LIMIT ? OFFSET ?",
+            f"SELECT {cols} FROM {table}{clause} ORDER BY {list_order_by(table)} LIMIT ? OFFSET ?",
             values + [size, (page - 1) * size],
         ).fetchall()
-        return {"total": total, "page": page, "items": _decode(table, rows_to_dicts(rows))}
+        return {
+            "total": total, "page": page, "size": size,
+            "items": _decode(table, rows_to_dicts(rows)),
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/{table}/meta")
+def list_meta(table: str, request: Request, _=Depends(require_auth)):
+    """列表侧栏 / 标签栏的轻量聚合：只扫描必要列，不返回正文或 data_json。
+
+    主列表已按页取数，页面不能再靠全量 items 统计标签、状态、归属与最大序号。
+    tags 为当前维度筛选下的计数，all_tags 是全表候选，供表单快填。
+    """
+    table = _table(table)
+    qp = dict(request.query_params)
+    clause, values = build_list_filter(table, qp, include_q=False, include_tag=False)
+    # 状态 / 环境 / 完成数按「归属维度」统计，但不跟随 hide_done 这类显示开关，
+    # 否则隐藏已成文时侧栏「已成文」也会变成 0。
+    scope_only = {"scope": qp["scope"]} if qp.get("scope") in ("personal", "work") else {}
+    scope_clause, scope_values = build_list_filter(
+        table, scope_only, include_q=False, include_tag=False
+    )
+    cols = (
+        [c.strip() for c in _FILE_PUBLIC_COLS.split(",")] if table == "files" else _columns(table)
+    )
+    conn = connect()
+    try:
+        total_all = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) FROM {table}{clause}", values).fetchone()[0]
+
+        def tokenize(raw):
+            return {t for t in re.split(r"[,，\s]+", raw or "") if t}
+
+        tags, all_tags, scopes = {}, set(), {}
+        if "tags" in cols:
+            for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}{clause}", values):
+                for t in tokenize(r["t"]):
+                    tags[t] = tags.get(t, 0) + 1
+                    if t in ("personal", "work"):
+                        scopes[t] = scopes.get(t, 0) + 1
+            for r in conn.execute(f"SELECT COALESCE(tags,'') AS t FROM {table}"):
+                all_tags |= tokenize(r["t"])
+        if "scope" in cols:
+            scopes = {
+                r["k"]: r["n"] for r in conn.execute(
+                    f"SELECT {SCOPE_EXPR} AS k, COUNT(*) AS n FROM {table} GROUP BY k"
+                )
+            }
+
+        def group_counts(col):
+            if col not in cols:
+                return {}
+            return {
+                str(r["k"] or ""): r["n"] for r in conn.execute(
+                    f"SELECT COALESCE({col},'') AS k, COUNT(*) AS n "
+                    f"FROM {table}{scope_clause} GROUP BY k", scope_values
+                )
+            }
+
+        max_order, sort_orders = {}, {}
+        if table in _SORT_ORDER_TABLES:
+            max_order = {
+                r["k"]: int(r["m"] or 0) for r in conn.execute(
+                    f"SELECT {SCOPE_EXPR} AS k, MAX(CAST(sort_order AS INTEGER)) AS m "
+                    f"FROM {table} GROUP BY k"
+                )
+            }
+            # 归属内已占用的序号 -> 记录名：分页后前端仍能即时提示「序号被谁占用」
+            name_col = "name" if "name" in cols else "title"
+            sort_orders = {
+                str(r["o"]): (r["n"] or "其它记录") for r in conn.execute(
+                    f"SELECT CAST(sort_order AS INTEGER) AS o, {name_col} AS n "
+                    f"FROM {table}{scope_clause}", scope_values
+                ) if r["o"] and r["o"] > 0
+            }
+        return {
+            "total": total,
+            "total_all": total_all,
+            "tags": tags,
+            "all_tags": sorted(all_tags),
+            "scopes": scopes,
+            "done": group_counts("done_flag"),
+            "statuses": group_counts("status"),
+            "envs": group_counts("env"),
+            "max_sort_order": max_order,
+            "sort_orders": sort_orders,
+        }
     finally:
         conn.close()
 
@@ -577,8 +772,6 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
         clean["updated_at"] = now_str
     if "id" in _columns(table):
         clean["id"] = uuid.uuid4().hex
-    cols = ", ".join(clean)
-    marks = ", ".join("?" for _ in clean)
     conn = connect()
     try:
         if table in _SORT_ORDER_TABLES:
@@ -586,6 +779,8 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
             conn.execute("BEGIN IMMEDIATE")
             _validate_sort_order(conn, table, clean, partial=False)
         _validate_relations(conn, table, clean)
+        cols = ", ".join(clean)
+        marks = ", ".join("?" for _ in clean)
         conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", list(clean.values()))
         conn.commit()
         row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (clean.get("id"),)).fetchone()
@@ -624,29 +819,41 @@ def reorder_tools(payload: dict, _=Depends(require_auth)):
 
 @router.post("/{table}/reorder")
 def reorder_items(table: str, payload: dict, _=Depends(require_auth)):
-    """卡片拖动排序：只重排指定归属，按提交顺序整体重写 1..N。
+    """卡片拖动排序：只重排指定归属，按最终顺序整体重写 1..N。
 
-    ids 必须是该归属的全部记录（不是搜索/筛选后的可见子集），避免漏掉的行
-    与新序号冲突；另一归属的数据完全不动。
+    列表已改为服务端分页，前端不可能再拿到「归属内全量 id」，因此主用局部移动：
+    只提交 moved_id / target_id，后端按当前顺序取出该归属全部 id 后重排。
+    仍兼容旧的 ordered_ids 全量模式，避免已有调用方失效。
     """
     table = _table(table)
     _assert_writable(table, "post")
     if table not in _SORT_ORDER_TABLES:
         raise HTTPException(400, "该数据不支持拖动排序")
-    ids = payload.get("ordered_ids")
     scope = payload.get("scope")
-    if scope not in ("personal", "work") or not isinstance(ids, list) or not ids:
+    if scope not in ("personal", "work"):
         raise HTTPException(400, "排序参数不合法")
-    if len(set(ids)) != len(ids) or not all(isinstance(x, str) for x in ids):
-        raise HTTPException(400, "排序列表含重复或非法项")
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         known = [r["id"] for r in conn.execute(
-            f"SELECT id FROM {table} WHERE {SCOPE_EXPR}=?", (scope,)
+            f"SELECT id FROM {table} WHERE {SCOPE_EXPR}=? ORDER BY {list_order_by(table)}",
+            (scope,),
         )]
-        if len(ids) != len(known) or set(ids) != set(known):
-            raise HTTPException(400, "排序列表与当前归属的数据不一致，请刷新后重试")
+        ordered = payload.get("ordered_ids")
+        if isinstance(ordered, list):
+            ids = ordered
+            if not ids or len(set(ids)) != len(ids) or not all(isinstance(x, str) for x in ids):
+                raise HTTPException(400, "排序列表含重复或非法项")
+            if len(ids) != len(known) or set(ids) != set(known):
+                raise HTTPException(400, "排序列表与当前归属的数据不一致，请刷新后重试")
+        else:
+            moved, target = payload.get("moved_id"), payload.get("target_id")
+            if moved not in known or target not in known or moved == target:
+                raise HTTPException(400, "排序目标不存在，请刷新后重试")
+            ids = list(known)
+            from_idx, to_idx = ids.index(moved), ids.index(target)
+            # 与前端落点一致：被拖项插入到目标原来的位置
+            ids.insert(to_idx, ids.pop(from_idx))
         for index, item_id in enumerate(ids, 1):
             conn.execute(f"UPDATE {table} SET sort_order=? WHERE id=?", (index, item_id))
         conn.commit()
@@ -664,13 +871,14 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
         clean["updated_at"] = now()
     if not clean:
         raise HTTPException(400, "无可更新字段")
-    sets = ", ".join(f"{k}=?" for k in clean)
     conn = connect()
     try:
         if table in _SORT_ORDER_TABLES:
             conn.execute("BEGIN IMMEDIATE")
             _validate_sort_order(conn, table, clean, partial=True, item_id=item_id)
         _validate_relations(conn, table, clean)
+        # 跨归属移动时序号校验会补写 sort_order，SQL 片段必须在校验之后生成
+        sets = ", ".join(f"{k}=?" for k in clean)
         cur = conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", list(clean.values()) + [item_id])
         if cur.rowcount == 0:
             raise HTTPException(404, "记录不存在")
