@@ -596,6 +596,32 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
         conn.close()
 
 
+@router.put("/tools/order")
+def reorder_tools(payload: dict, _=Depends(require_auth)):
+    """工具 tab 拖动排序：按提交顺序整体重写 ord=1..N。
+
+    必须提交 tools 表的全部 id（含隐藏项），避免序号空洞或并列；
+    单事务完成，避免前端逐条 PUT 产生中间态。
+    """
+    ids = payload.get("ordered_ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(x, str) and x for x in ids):
+        raise HTTPException(400, "排序参数不合法")
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "排序列表含重复项")
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        known = [r["id"] for r in conn.execute("SELECT id FROM tools")]
+        if len(ids) != len(known) or set(ids) != set(known):
+            raise HTTPException(400, "排序列表与工具列表不一致，请刷新后重试")
+        for index, tool_id in enumerate(ids, 1):
+            conn.execute("UPDATE tools SET ord=? WHERE id=?", (index, tool_id))
+        conn.commit()
+        return {"ok": True, "moved": len(ids)}
+    finally:
+        conn.close()
+
+
 @router.post("/{table}/reorder")
 def reorder_items(table: str, payload: dict, _=Depends(require_auth)):
     """卡片拖动排序：只重排指定归属，按提交顺序整体重写 1..N。

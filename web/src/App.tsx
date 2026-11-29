@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { flushSync } from 'react-dom'
 import { api } from './api'
 import type { Tool } from './types'
-import { toast, Modal, Field, Confirm, closeTop, hasLayer, hasPopover, useLayer, useSaving, safeStorage } from './components'
+import { toast, Modal, Confirm, closeTop, hasLayer, hasPopover, useLayer, safeStorage } from './components'
 import { Dashboard } from './tools/Dashboard'
 import { Servers } from './tools/Servers'
 import { Todos } from './tools/Todos'
@@ -128,7 +128,6 @@ function Shell() {
   const themeSeq = useRef(0)
   const [palette, setPalette] = useState(false)
   const [manage, setManage] = useState(false)
-  const [editTool, setEditTool] = useState<Tool | null>(null)
   const [confirmLogout, setConfirmLogout] = useState(false)
   const appRef = useRef<HTMLDivElement>(null)
 
@@ -356,15 +355,6 @@ function Shell() {
     if (!reduce) setReveal({ x, y, r, key: ++revealSeq.current })
   }
 
-  const { saving: toolSaving, run: runToolSave } = useSaving()
-  const saveTool = () => runToolSave(async () => {
-    if (!editTool) return
-    try {
-      await api.update('tools', editTool.id, { name: editTool.name, display_name: editTool.display_name, visible: editTool.visible, ord: editTool.ord })
-      setEditTool(null); await load(); toast('已保存')
-    } catch (e: any) { toast(e.message, 'error') }
-  })
-
   const onTabKey = (e: React.KeyboardEvent, t: Tool) => {
     const i = visible.findIndex(x => x.id === t.id)
     let n = -1
@@ -413,9 +403,8 @@ function Shell() {
             className={`tab ${active === t.id ? 'active' : ''}`}
             aria-current={active === t.id ? 'page' : undefined}
             tabIndex={active === t.id ? 0 : -1}
-            onClick={() => setActive(t.id)} onKeyDown={e => onTabKey(e, t)}
-            onContextMenu={e => { e.preventDefault(); setEditTool(t) }}>
-            <span className="tab-num" aria-hidden="true">{t.id}</span>{t.name}
+            onClick={() => setActive(t.id)} onKeyDown={e => onTabKey(e, t)}>
+            {t.name}
           </button>
         ))}
         <button className="tab tab-add" tabIndex={0} aria-label="添加或管理工具" onClick={() => setManage(true)}>
@@ -427,7 +416,7 @@ function Shell() {
       <main id="main-content" className="page-stack">
         {current && (
           <div className="page is-switched" key={current.view_type === 'canvas' ? 'canvas' : current.id}>
-            <div className="page-head" data-folio={current.id}>
+            <div className="page-head">
               <h1 className="page-title">{current.display_name}</h1>
               <span className="page-en" aria-hidden="true">{current.en_label}</span>
               <span className="spacer" />
@@ -445,13 +434,6 @@ function Shell() {
         window.dispatchEvent(new Event('wb-refresh')); toast('已捕获')
       }} />}
       {manage && <ManageTools onClose={() => setManage(false)} onChanged={load} />}
-      {editTool && <Modal title={`编辑 tab · ${editTool.name}`} onClose={() => setEditTool(null)}>
-        <Field label="Tab 精简名"><input className="input" value={editTool.name} onChange={e => setEditTool({ ...editTool, name: e.target.value })} /></Field>
-        <Field label="页面展示名"><input className="input" value={editTool.display_name} onChange={e => setEditTool({ ...editTool, display_name: e.target.value })} /></Field>
-        <Field label="序号"><input className="input" type="number" value={editTool.ord} onChange={e => setEditTool({ ...editTool, ord: Number(e.target.value) })} /></Field>
-        <Field label="显示"><input type="checkbox" checked={!!editTool.visible} onChange={e => setEditTool({ ...editTool, visible: e.target.checked ? 1 : 0 })} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEditTool(null)}>取消</button><button className="btn btn-primary" disabled={toolSaving} onClick={saveTool}>{toolSaving ? '保存中…' : '保存'}</button></div>
-      </Modal>}
       {confirmLogout && <Confirm text="确认退出登录？" confirmText="确认退出" onCancel={() => setConfirmLogout(false)} onConfirm={async () => { await api.logout(); location.reload() }} />}
       {reveal && <div key={reveal.key} className="theme-reveal" aria-hidden="true"
         style={{ '--reveal-x': `${reveal.x}px`, '--reveal-y': `${reveal.y}px`, '--reveal-r': `${reveal.r}px` } as React.CSSProperties}
@@ -590,19 +572,76 @@ function CapturePalette({ onClose, onSaved }: { onClose: () => void; onSaved: ()
 
 function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
   const [tools, setTools] = useState<Tool[]>([])
-  useEffect(() => { api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items)) }, [])
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  const loadTools = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items))
+  useEffect(() => { void loadTools() }, [])
+
   const toggle = async (t: Tool) => {
-    await api.update('tools', t.id, { visible: t.visible ? 0 : 1 })
-    setTools(ts => ts.map(x => x.id === t.id ? { ...x, visible: x.visible ? 0 : 1 } : x))
-    onChanged()
+    try {
+      await api.update('tools', t.id, { visible: t.visible ? 0 : 1 })
+      setTools(ts => ts.map(x => x.id === t.id ? { ...x, visible: x.visible ? 0 : 1 } : x))
+      onChanged()
+    } catch (e: any) { toast(e.message, 'error') }
   }
+
+  /** 失焦 / 回车即保存单个名称；空名称拒绝并回滚到服务端值 */
+  const rename = async (t: Tool, field: 'name' | 'display_name', value: string) => {
+    const next = value.trim()
+    if (!next) { toast('名称不能为空', 'error'); await loadTools(); return }
+    try {
+      await api.update('tools', t.id, { [field]: next })
+      setTools(ts => ts.map(x => x.id === t.id ? { ...x, [field]: next } : x))
+      onChanged()
+    } catch (e: any) { toast(e.message, 'error'); await loadTools() }
+  }
+
+  /** 提交全部工具 id（含隐藏项），后端单事务重写 ord */
+  const dropTool = async (targetId: string) => {
+    if (!dragId || dragId === targetId) return
+    const ids = tools.map(t => t.id)
+    const from = ids.indexOf(dragId), to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    try {
+      await api.reorderTools(ids)
+      await loadTools(); onChanged(); toast('顺序已更新')
+    } catch (e: any) { toast(e.message, 'error'); await loadTools() }
+    finally { setDragId(null); setDragOver(null) }
+  }
+
+  const nameField = (t: Tool, field: 'name' | 'display_name', label: string, wide = false) => (
+    <label className={`tool-manage-field ${wide ? 'is-wide' : ''}`}>
+      <span>{label}</span>
+      <input className="input" value={t[field] || ''}
+        onChange={e => setTools(ts => ts.map(x => x.id === t.id ? { ...x, [field]: e.target.value } : x))}
+        onFocus={e => { e.currentTarget.dataset.origin = e.currentTarget.value }}
+        onBlur={e => {
+          const v = e.target.value
+          if (v.trim() !== (e.target.dataset.origin || '').trim()) void rename(t, field, v)
+        }}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+    </label>
+  )
+
   return (
     <Modal title="工具管理" onClose={onClose}>
-      {tools.map(t => <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' }}>
-        <span className="mono" style={{ color: 'var(--cinnabar)' }}>{t.id}</span>
-        <span style={{ flex: 1 }}>{t.name} · {t.display_name}</span>
-        <button className="btn btn-sm" onClick={() => toggle(t)}>{t.visible ? '隐藏' : '显示'}</button>
-      </div>)}
+      <div className="tool-manage-list">
+        {tools.map(t => (
+          <div key={t.id}
+            className={`tool-manage-row ${dragId === t.id ? 'is-dragging' : ''} ${dragOver === t.id ? 'is-dragover' : ''}`}
+            onDragOver={e => { if (dragId && dragId !== t.id) { e.preventDefault(); setDragOver(t.id) } }}
+            onDragLeave={() => setDragOver(v => v === t.id ? null : v)}
+            onDrop={e => { e.preventDefault(); void dropTool(t.id) }}>
+            <span className="sort-handle tool-manage-handle" draggable title="按住拖动排序" aria-label="拖动排序"
+              onDragStart={e => { e.stopPropagation(); setDragId(t.id) }}
+              onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
+            {nameField(t, 'name', '精简名')}
+            {nameField(t, 'display_name', '页面展示名', true)}
+            <button type="button" className="btn btn-sm" onClick={() => void toggle(t)}>{t.visible ? '隐藏' : '显示'}</button>
+          </div>
+        ))}
+      </div>
       <div className="modal-foot"><button className="btn btn-primary" onClick={onClose}>完成</button></div>
     </Modal>
   )

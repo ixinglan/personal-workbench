@@ -24,9 +24,9 @@ function hostOf(url: string): string {
   try { return new URL(url).host } catch { return url }
 }
 
-/** 本地 HTML 走后端只读代理（浏览器不允许从 http 页面打开 file://）；远程仍走协议白名单 */
+/** 本地静态地址不提供跳转（卡片给复制按钮，由用户自行打开）；远程仍走协议白名单 */
 function siteHref(it: any): string {
-  if (String(it.local_path || '').trim()) return `/api/sites/${encodeURIComponent(it.id)}/local`
+  if (String(it.local_path || '').trim()) return ''
   return safeUrl(it.url)
 }
 
@@ -37,6 +37,14 @@ function siteSubtitle(it: any): string {
     return `本地 · ${parts[parts.length - 1] || local}`
   }
   return hostOf(safeUrl(it.url))
+}
+
+/** 复制登记的原始静态地址，由用户自行在本机打开 */
+async function copyAddress(path: string) {
+  try {
+    await navigator.clipboard.writeText(path)
+    toast('静态地址已复制')
+  } catch { toast('复制失败，请检查浏览器剪贴板权限', 'error') }
 }
 
 function initialOf(name: string): string {
@@ -178,7 +186,8 @@ export function Sites() {
           <div className="scroll-list site-grid">
             {shown.map(it => {
               const href = siteHref(it)
-              const isLocal = !!String(it.local_path || '').trim()
+              const localPath = String(it.local_path || '').trim()
+              const isLocal = !!localPath
               const tagsOf = parseTags(it.tags)
               const isReveal = !!reveal[it.id!]
               return (
@@ -199,11 +208,20 @@ export function Sites() {
                       <span className={`site-logo tone-${toneOf(it.name)}`} aria-hidden="true">{initialOf(it.name)}</span>
                       <span className="site-card-info">
                         <strong className="site-name">{it.name}</strong>
-                        <span className={`site-host mono ${isLocal ? 'is-local' : ''}`}
-                          title={isLocal ? String(it.local_path || '') : href}>{siteSubtitle(it)}</span>
+                        <span className="site-host mono" title={href}>{siteSubtitle(it)}</span>
                       </span>
                       <span className="site-external" aria-hidden="true">↗</span>
                     </a>
+                  ) : isLocal ? (
+                    <div className="site-card-main is-local-file">
+                      <span className={`site-logo tone-${toneOf(it.name)}`} aria-hidden="true">{initialOf(it.name)}</span>
+                      <span className="site-card-info">
+                        <strong className="site-name">{it.name}</strong>
+                        <span className="site-host mono is-local" title={localPath}>{siteSubtitle(it)}</span>
+                      </span>
+                      <button type="button" className="btn btn-sm site-copy-address"
+                        title="复制配置的静态地址" onClick={() => void copyAddress(localPath)}>复制地址</button>
+                    </div>
                   ) : (
                     <div className="site-card-main is-invalid">
                       <span className="site-logo" aria-hidden="true">!</span>
@@ -276,13 +294,13 @@ export function Sites() {
             onChange={e => setEdit({ ...edit, url: e.target.value })} />
           {!!edit.url && !safeUrl(edit.url) &&
             <div className="field-error">当前链接不可用，请重新输入完整的 http/https 地址</div>}
-          <div className="paste-hint">与「本地 HTML 路径」至少填一个；同时填写时以本地路径为准。</div>
+          <div className="paste-hint">与「本地静态地址」至少填一个；同时填写时以本地地址为准。</div>
         </Field>
-        <Field label="本地 HTML 路径">
+        <Field label="本地静态地址">
           <input className="input mono" value={edit.local_path || ''}
             placeholder="~/Sites/demo/index.html（或目录）"
             onChange={e => setEdit({ ...edit, local_path: e.target.value })} />
-          <div className="paste-hint">填 .html 文件或含 index.html 的目录，也支持 file:// 路径；相对 CSS / 图片由服务端代理加载。仅渲染静态内容（脚本不执行），请只打开自己信任的文件。</div>
+          <div className="paste-hint">填写本地 HTML 文件或目录地址，支持绝对路径、~ 开头或 file:// 形式；保存后卡片提供「复制地址」，由你手动打开。</div>
         </Field>
         <div className="form-grid">
           <Field label="用户名"><input className="input" value={edit.username || ''} placeholder="可留空"
