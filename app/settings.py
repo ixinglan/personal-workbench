@@ -17,7 +17,7 @@ PREVIEW_MIMES = {
     "image/svg+xml", "image/bmp", "image/avif", "image/tiff", "image/x-icon",
     "text/markdown", "text/plain", "text/html", "application/xhtml+xml",
 }
-MAX_UPLOAD = 50 * 1024 * 1024
+MAX_UPLOAD = 100 * 1024 * 1024
 
 
 def ensure_dirs():

@@ -110,7 +110,7 @@ async def upload(
             break
         buf += chunk
         if len(buf) > MAX_UPLOAD:
-            raise HTTPException(413, "文件超过 50MB")
+            raise HTTPException(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024}MB")
     if not buf:
         raise HTTPException(400, "空文件")
     if library_type not in ("library", "work_library", "vault"):
