@@ -1130,7 +1130,8 @@ export function usePagination(total: number, key: string, resetKeys: unknown[] =
 /** 列表分页条：总页数、页码窗口、每页条数、跳页（越界自动钳到最后一页）。 */
 export function Pager({ page, pageCount, pageSize, total, onPage, onPageSize, className = '' }: PagerProps) {
   const [jump, setJump] = useState('')
-  if (total <= 0) return null
+  // 不足一页时不显示分页条：既没有翻页需求，也不该让工具栏多出一行控件
+  if (total <= pageSize) return null
 
   const span = 5
   let start = Math.max(1, page - Math.floor(span / 2))
@@ -1171,14 +1172,14 @@ export function Pager({ page, pageCount, pageSize, total, onPage, onPageSize, cl
         <button type="button" className="pager-btn" disabled={page >= pageCount}
           aria-label="下一页" onClick={() => onPage(page + 1)}>›</button>
       </div>
-      <label className="pager-size">每页
-        <select className="input" value={pageSize} aria-label="每页条数"
+      <label className="pager-size">
+        <select className="pager-select" value={pageSize} aria-label="每页条数"
           onChange={e => onPageSize(Number(e.target.value))}>
-          {PAGER_SIZES.map(n => <option key={n} value={n}>{n} 条</option>)}
+          {PAGER_SIZES.map(n => <option key={n} value={n}>{n} 条 / 页</option>)}
         </select>
       </label>
       <div className="pager-jump">
-        <input className="input" inputMode="numeric" value={jump} placeholder="页码"
+        <input className="pager-input" inputMode="numeric" value={jump} placeholder="页码"
           aria-label="跳转到页码" onChange={e => setJump(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') doJump() }} />
         <button type="button" className="pager-btn" onClick={doJump}>跳转</button>

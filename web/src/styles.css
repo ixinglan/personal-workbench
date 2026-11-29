@@ -10,7 +10,7 @@
   --color-surface-2: #FAFAF5;
   --color-surface-3: #DEE1D6;
   --color-text: #1A1F1A;
-  --color-muted: #545E53;
+  --color-muted: #485047;
   --color-border: #C9CEC2;
   --color-border-strong: #7A8474;
   --color-accent: #4E5C00;
@@ -30,8 +30,8 @@
   --font-display-en: "Bodoni Moda Variable", Didot, Georgia, serif;
   --font-data: "IBM Plex Mono", "SF Mono", Menlo, monospace;
 
-  /* v4：整体上调一档，改善大屏阅读；硬编码 px 处已同步 */
-  --fs--1: 13px; --fs-0: 15px; --fs-1: 18px; --fs-2: 22px; --fs-3: 26px;
+  /* v5：正文与小字再各加 1px，配合默认字体平滑，长时间阅读更省力 */
+  --fs--1: 14px; --fs-0: 16px; --fs-1: 18px; --fs-2: 22px; --fs-3: 26px;
   --fs-4: 32px; --fs-5: 38px; --fs-folio: 112px;
   --lh-body: 1.75; --lh-tight: 1.05; --lh-mono: 1.5;
   --ls-body: .02em; --ls-display: -.03em; --ls-label: .16em;
@@ -61,7 +61,7 @@
      veil 与底色同色、且取值偏高 —— 像素风景只作隐约质感透出，
      保证「有背景图效果」但整体配色仍是原来那套纸绿/墨黑。 */
   --page-pixel: url('/assets/bg/pixel-light.png');
-  --page-veil: rgba(231, 233, 224, .82);
+  --page-veil: rgba(231, 233, 224, .92);
 
   /* 兼容别名：9 个工具页零 DOM 改动的前提 */
   --paper: var(--color-bg); --ink: var(--color-text);
@@ -77,7 +77,7 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --color-bg: #0F1210; --color-surface: #1C221E; --color-surface-2: #252D27;
-  --color-surface-3: #303A32; --color-text: #ECEDE4; --color-muted: #9AA49A;
+  --color-surface-3: #303A32; --color-text: #ECEDE4; --color-muted: #AEB8AD;
   --color-border: #333B34; --color-border-strong: #667166;
   --color-accent: #D8F24F;
   --color-accent-hi: var(--color-accent);
@@ -94,7 +94,7 @@
   --mm-branch-3: #D39A72; --mm-branch-4: #9FA6B2;
   --mm-registration: rgba(216, 242, 79, .30);
   --page-pixel: url('/assets/bg/pixel-dark.png');
-  --page-veil: rgba(15, 18, 16, .84);
+  --page-veil: rgba(15, 18, 16, .92);
 }
 
 /* ---------- base & atmosphere ---------- */
@@ -115,7 +115,9 @@ body {
   background-repeat: no-repeat, no-repeat;
   font-family: var(--font-body); font-size: var(--fs-0);
   line-height: var(--lh-body); letter-spacing: var(--ls-body);
-  -webkit-font-smoothing: antialiased;
+  /* 默认平滑：antialiased 会把中文笔画削细，长文阅读发虚 */
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   transition: background-color var(--dur-base), color var(--dur-base);
 }
 /* iOS Safari 对 background-attachment:fixed 支持不佳，会把像素块拉成大色块 */
@@ -130,6 +132,8 @@ body::before {
                     linear-gradient(to bottom, var(--mm-grid) 1px, transparent 1px);
   background-size: 32px 32px;
   mask-image: linear-gradient(to bottom, #000, transparent 72%);
+  /* 网格只作氛围：压淡后不再与正文抢视觉，长时间阅读更省力 */
+  opacity: .55;
 }
 /* 纸纹噪点 */
 body::after {
@@ -961,11 +965,15 @@ body.wb-layer-open { overflow: hidden; }
   color: var(--color-bg); font-weight: 600;
 }
 .pager-ellipsis { padding: 0 2px; }
-.pager-size select, .pager-jump input {
-  padding: 4px 7px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-  background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px;
+/* 与 .pager-btn 同为 30px：不用 .input 类，避免继承通用表单控件的 40px 最小高度 */
+.pager-select, .pager-input {
+  height: 30px; min-height: 30px; width: auto; padding: 0 8px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface); color: var(--color-text);
+  font: inherit; font-size: 12px; line-height: 1;
 }
-.pager-jump input { width: 58px; text-align: center; }
+.pager-select { padding-right: 4px; }
+.pager-input { width: 56px; text-align: center; }
 @media (max-width: 600px) {
   .pager { gap: 6px 8px; }
   .pager-info { width: 100%; margin-right: 0; }
@@ -1055,17 +1063,34 @@ body.wb-layer-open { overflow: hidden; }
   .modal.detail-modal { max-height: 92vh; }
 }
 
-/* ---- 私档分组树 ---- */
-.tree-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-3); align-items: start; }
-/* 分组变多时只滚动树面板，不再把整页无限拉长；与右侧 58vh 文件列表各自独立滚动 */
+/* ---- 资料库 / 私档：左右两列等高，各自内部滚动 ----
+   高度统一由 grid 行高决定（min-height 作稳定基准）；分组数、文件数变化只影响
+   各自内部滚动条，不会再出现「一边高一边低」的错位。 */
+.tree-layout {
+  display: grid; grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-3); align-items: stretch;
+  /* 必须是确定高度（而非 min-height）：flex 子项只有拿到确定容器高度才会收缩，
+     否则内容一多就把整行撑高，左右又变成「你高我低」。 */
+  height: 62vh; min-height: 340px;
+}
 .tree-panel {
-  position: relative; max-height: 58vh; overflow-y: auto; scrollbar-gutter: stable;
+  /* 交给 grid 的 stretch 拉伸到行高；min-height:0 + overflow 让它不把行撑高 */
+  position: relative; min-height: 0; max-height: none;
+  overflow-y: auto; scrollbar-gutter: stable;
   background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-md); padding: 10px;
 }
+/* 右列撑满同一行高：上传区 / 全选栏 / 分页固定，文件列表吃掉剩余空间 */
+.file-list-col { display: flex; flex-direction: column; min-height: 0; }
+.tree-layout .file-list-scroll {
+  flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto;
+}
+.file-list-col > .empty { flex: 1 1 auto; }
 @media (max-width: 720px) {
-  .tree-layout { grid-template-columns: 1fr; }
+  /* 单列时两列上下排列，无需等高；分组树单独限高，避免吃掉整屏 */
+  .tree-layout { grid-template-columns: 1fr; align-items: start; height: auto; min-height: 0; }
   .tree-panel { max-height: 34vh; }
+  .tree-layout .file-list-scroll { flex: 0 1 auto; max-height: 58vh; }
 }
 .tree-title { font-size: var(--fs--1); letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--color-muted); margin-bottom: 8px; }
 .tree-item {

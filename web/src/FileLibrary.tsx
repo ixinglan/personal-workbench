@@ -604,7 +604,7 @@ export function FileLibraryPanel({
             {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组，顶部可新建</div>}
           </div>
 
-          <div>
+          <div className="file-list-col">
             <div className={`card upload-drop ${dragFile ? 'is-dragging' : ''}`}
               onDragOver={e => { e.preventDefault(); setDragFile(true) }}
               onDragLeave={() => setDragFile(false)}
@@ -629,7 +629,7 @@ export function FileLibraryPanel({
             </div>}
 
             {loadedFor !== mode ? null : files.length === 0 ? <div className="empty">该分组暂无文件</div> : view === 'grid' ? (
-              <div className="scroll-list" key={page}><div className="thumb-grid">
+              <div className="scroll-list file-list-scroll" key={page}><div className="thumb-grid">
                 {pageRows.map(f => (
                   <div key={f.id} className="thumb">
                     <input type="checkbox" className="file-check" aria-label={`选择 ${f.original_name}`}
@@ -653,7 +653,7 @@ export function FileLibraryPanel({
                 ))}
               </div></div>
             ) : (
-              <div className="table-scroll scroll-list" key={page}><table className="table files-table">
+              <div className="table-scroll scroll-list file-list-scroll" key={page}><table className="table files-table">
                 <thead><tr><th>#</th><th>名称</th><th>类型</th><th>分组</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
                 <tbody>{pageRows.map((f, i) => (
                   <tr key={f.id}>
@@ -679,9 +679,10 @@ export function FileLibraryPanel({
                 ))}</tbody>
               </table></div>
             )}
-            {loadedFor === mode && <Pager {...pagerProps} />}
           </div>
         </div>
+        {/* 分页是整块内容区的控件：放在两列下方横跨，左树底边才能与列表区底边齐平 */}
+        {loadedFor === mode && <Pager {...pagerProps} />}
       </div>
       {rename && <Modal title="重命名分组" onClose={() => setRename(null)}>
         <Field label="分组名"><input className="input" value={renameValue} onChange={e => setRenameValue(e.target.value)} /></Field>
