@@ -10,7 +10,7 @@ services:
       - ./data:/app/data
       # 站点簿「本地 HTML」预览：宿主机文件不在容器里，需只读挂载进来。
       # 只想暴露某个子目录时，把两处 ${HOME} 一起改成如 ${HOME}/work_home/documents。
-      - ${HOME}:/host-home:ro
+      # - ${HOME}:/host-home:ro
     environment:
       - DATA_DIR=/app/data
       - TZ=Asia/Shanghai
