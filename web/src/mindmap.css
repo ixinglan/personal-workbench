@@ -253,7 +253,7 @@ body.mm-focus-open { overflow: hidden; }
 .mm-stage-wrap.is-focused .mm-minimap svg { width: 200px; height: 138px; }
 
 /* ---------- 快捷键帮助面板 ---------- */
-.modal.mm-help-modal { width: min(720px, 100%); }
+.modal.mm-help-modal { width: min(920px, 94vw); }
 .mm-help-intro {
   font-size: var(--fs--1); color: var(--color-muted);
   border-left: 2px solid var(--color-accent); padding-left: 10px; margin-bottom: 14px;

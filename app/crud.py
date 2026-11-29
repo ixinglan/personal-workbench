@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .auth import require_auth
 from .crypto import decrypt, encrypt, is_encrypted
-from .db import CASCADE, DATA_TABLES, SCHEMAS, connect, now, rows_to_dicts
+from .db import CASCADE, DATA_TABLES, SCHEMAS, SCOPE_EXPR, connect, now, rows_to_dicts
 from .settings import UPLOAD_DIR
 
 router = APIRouter(prefix="/api/data", tags=["data"])
@@ -34,9 +34,11 @@ _CONTENT_FIELDS = {
 
 # 服务端生成/只读列：客户端提交的整条记录快照不能覆盖它们，否则可伪造时间、
 # 篡改完成统计，甚至把 files.path 指向任意文件。
+# sort_order 不在此列：groups 由 /api/files 专用接口维护（_PROTECTED_TABLES 已拦截通用写入），
+# tasks / sites 的序号需要由客户端表单提交。
 _SERVER_COLUMNS = {
     "id", "created_at", "updated_at", "uploaded_at", "completed_at",
-    "path", "stored_name", "size", "sort_order",
+    "path", "stored_name", "size",
 }
 # 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）
 _PROTECTED_TABLES = {"files", "groups", "settings", "sessions"}
@@ -304,6 +306,42 @@ def _validate_relations(conn, table: str, clean: dict):
             raise HTTPException(400, "所属部署记录不存在")
 
 
+# 需要手动排序的表：序号在归属内唯一，正序（越小越靠前）
+_SORT_ORDER_TABLES = {"tasks", "sites"}
+
+
+def _validate_sort_order(conn, table: str, clean: dict, partial: bool, item_id: str = ""):
+    """新建必填、编辑仅在该字段出现时校验。
+
+    Tasks 的快捷更新只提交 status/progress，partial 时必须直接放行；
+    查重按归属内唯一，避免个人/工作两个视图互相挤占序号。
+    """
+    if table not in _SORT_ORDER_TABLES:
+        return
+    if partial and "sort_order" not in clean:
+        return
+    try:
+        order = int(clean.get("sort_order"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "排序序号必须是正整数")
+    if order <= 0:
+        raise HTTPException(400, "排序序号必须是正整数")
+    clean["sort_order"] = order
+    scope = clean.get("scope") or ""
+    if not scope and item_id:
+        row = conn.execute(
+            f"SELECT {SCOPE_EXPR} AS s FROM {table} WHERE id=?", (item_id,)
+        ).fetchone()
+        scope = row["s"] if row else "personal"
+    dup = conn.execute(
+        f"SELECT id FROM {table} WHERE {SCOPE_EXPR}=? "
+        f"AND CAST(sort_order AS INTEGER)=? AND id<>? LIMIT 1",
+        (scope or "personal", order, item_id or ""),
+    ).fetchone()
+    if dup:
+        raise HTTPException(400, f"排序序号 {order} 已被占用，请换一个")
+
+
 # 通用列表的业务日期字段。updated_at 会被任何编辑/状态变更强制刷新（见
 # update_item），拿它排序等于「改一个字就置顶」，用户无法预期；它已被列为
 # 服务端只读列，语义上也不该决定展示顺序。因此统一以创建时间为次级排序，
@@ -327,6 +365,11 @@ def _order_by(table: str) -> str:
         return "seq ASC"
     if table in _LEGACY_ORDER_TABLES:
         return "COALESCE(updated_at, '') DESC, COALESCE(created_at, '') DESC, rowid DESC"
+    if table in _SORT_ORDER_TABLES:
+        # CAST 保证 10 排在 2 之后；无效序号（历史脏数据）沉底，同序号按创建时间倒序兜底
+        return ("CASE WHEN CAST(sort_order AS INTEGER) > 0 "
+                "THEN CAST(sort_order AS INTEGER) ELSE 999999 END ASC, "
+                "COALESCE(created_at, '') DESC, rowid DESC")
     cols = _columns(table)
     parts = []
     # 部署记录常先建后补执行时间：空执行时间用创建时间兜底；同日按执行时分排序，
@@ -482,6 +525,10 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
     marks = ", ".join("?" for _ in clean)
     conn = connect()
     try:
+        if table in _SORT_ORDER_TABLES:
+            # 查重与插入串行，避免并发创建占用同一序号
+            conn.execute("BEGIN IMMEDIATE")
+            _validate_sort_order(conn, table, clean, partial=False)
         _validate_relations(conn, table, clean)
         conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", list(clean.values()))
         conn.commit()
@@ -489,6 +536,39 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
         return _decode(table, [dict(row)])[0] if row else clean
     except sqlite3.IntegrityError as e:
         raise HTTPException(400, f"数据不满足约束：{e}")
+    finally:
+        conn.close()
+
+
+@router.post("/{table}/reorder")
+def reorder_items(table: str, payload: dict, _=Depends(require_auth)):
+    """卡片拖动排序：只重排指定归属，按提交顺序整体重写 1..N。
+
+    ids 必须是该归属的全部记录（不是搜索/筛选后的可见子集），避免漏掉的行
+    与新序号冲突；另一归属的数据完全不动。
+    """
+    table = _table(table)
+    _assert_writable(table, "post")
+    if table not in _SORT_ORDER_TABLES:
+        raise HTTPException(400, "该数据不支持拖动排序")
+    ids = payload.get("ordered_ids")
+    scope = payload.get("scope")
+    if scope not in ("personal", "work") or not isinstance(ids, list) or not ids:
+        raise HTTPException(400, "排序参数不合法")
+    if len(set(ids)) != len(ids) or not all(isinstance(x, str) for x in ids):
+        raise HTTPException(400, "排序列表含重复或非法项")
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        known = [r["id"] for r in conn.execute(
+            f"SELECT id FROM {table} WHERE {SCOPE_EXPR}=?", (scope,)
+        )]
+        if len(ids) != len(known) or set(ids) != set(known):
+            raise HTTPException(400, "排序列表与当前归属的数据不一致，请刷新后重试")
+        for index, item_id in enumerate(ids, 1):
+            conn.execute(f"UPDATE {table} SET sort_order=? WHERE id=?", (index, item_id))
+        conn.commit()
+        return {"ok": True, "moved": len(ids)}
     finally:
         conn.close()
 
@@ -505,6 +585,9 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
     sets = ", ".join(f"{k}=?" for k in clean)
     conn = connect()
     try:
+        if table in _SORT_ORDER_TABLES:
+            conn.execute("BEGIN IMMEDIATE")
+            _validate_sort_order(conn, table, clean, partial=True, item_id=item_id)
         _validate_relations(conn, table, clean)
         cur = conn.execute(f"UPDATE {table} SET {sets} WHERE id=?", list(clean.values()) + [item_id])
         if cur.rowcount == 0:

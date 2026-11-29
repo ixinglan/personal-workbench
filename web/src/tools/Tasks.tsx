@@ -5,7 +5,7 @@ import { Modal, Field, Confirm, Subtabs, PasteTextarea, RichText, contentSummary
 const STATUSES = ['进行中', '运行中', '已完成', '暂停', '搁置', '待确认']
 const STATUS_OPTS = STATUSES.map(s => ({ value: s, label: s }))
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
-const EMPTY = { title: '', description: '', status: '进行中', scope: 'personal', directory: '', priority: '中', progress: '0', due_date: '', next_step: '', note: '' }
+const EMPTY = { title: '', description: '', status: '进行中', scope: 'personal', directory: '', priority: '中', progress: '0', due_date: '', next_step: '', note: '', sort_order: '' }
 
 function ProgressInput({ value, onCommit }: { value: any; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(String(value ?? 0))
@@ -23,6 +23,8 @@ export function Tasks() {
   const [edit, setEdit] = useState<any>(null)
   const [detail, setDetail] = useState<any>(null)
   const [confirm, setConfirm] = useState<any>(null)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
   const [filterStatus, setFilterStatus] = usePersistedState('wb.ui.v1.tasks.filterStatus', '', persistedValue.oneOf('', ...STATUSES))
   const [q, setQ] = usePersistedState('wb.ui.v1.tasks.q', '', persistedValue.text())
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「该视图暂无任务」
@@ -46,10 +48,11 @@ export function Tasks() {
   const { saving, run } = useSaving()
   const save = () => run(async () => {
     if (!edit.title?.trim()) { toast('任务名不能为空'); return }
+    if (orderError) { toast(orderError, 'error'); return }
     try {
       const changed = edit.status === '已完成' && Number(edit.progress) < 100 ? 'status' : 'progress'
       const { progress, status } = normProgress(edit.progress, edit.status, changed)
-      const data = { ...edit, progress, status }
+      const data = { ...edit, progress, status, sort_order: Number(edit.sort_order) }
       if (edit.id) await api.update('tasks', edit.id, data)
       else await api.create('tasks', data)
       setEdit(null); await load(); toast('已保存')
@@ -72,10 +75,38 @@ export function Tasks() {
   }
 
   // 统计口径固定为「当前归属下的全部任务」：筛选标签 / 侧栏计数不随选中的状态或搜索词变化
-  const scoped = items.filter(i => i.scope === scope)
+  // 空归属与后端 SCOPE_EXPR 一致归到个人，拖动重排时才不会漏行
+  const scoped = items.filter(i => (i.scope || 'personal') === scope)
   const filtered = scoped.filter(i => (!filterStatus || i.status === filterStatus) && (i.title || '').toLowerCase().includes(q.toLowerCase()))
   const byStatus = (s: string) => scoped.filter(i => i.status === s)
   const progressOf = (it: any) => Math.min(100, Number(it.progress) || 0)
+
+  // 序号在归属内唯一：给出建议值、列出已用值，输入冲突即时提示
+  const maxOrder = scoped.reduce((n, i) => Math.max(n, Number(i.sort_order) || 0), 0)
+  const suggested = maxOrder + 1
+  const usedOrders = scoped.map(i => Number(i.sort_order) || 0).filter(n => n > 0).sort((a, b) => a - b)
+  const orderRaw = String(edit?.sort_order ?? '').trim()
+  const orderNum = Number(orderRaw)
+  const orderConflict = edit && /^\d+$/.test(orderRaw) && orderNum > 0
+    ? items.find(i => i.id !== edit.id && (i.scope || 'personal') === (edit.scope || 'personal') && Number(i.sort_order) === orderNum)
+    : null
+  const orderError = !edit ? '' : !/^\d+$/.test(orderRaw) || orderNum <= 0
+    ? '请输入正整数排序序号'
+    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict.title || '其它任务'}」占用` : ''
+
+  /** 按住手柄拖动卡片：提交当前归属的全部 id，后端整体重写 1..N */
+  const dropCard = async (targetId: string) => {
+    if (!dragId || dragId === targetId) return
+    const ids = scoped.map(i => i.id)
+    const from = ids.indexOf(dragId), to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    try {
+      await api.reorderItems('tasks', ids, scope)
+      await load(); toast('排序已更新')
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setDragId(null); setDragOver(null) }
+  }
 
   return (
     <div className="layout">
@@ -96,7 +127,18 @@ export function Tasks() {
             const p = progressOf(it)
             const isDone = it.status === '已完成'
             return (
-              <div key={it.id} className="card task-card" style={{ borderLeft: '3px solid var(--cinnabar)' }}>
+              <div key={it.id}
+                className={`card task-card sortable-card ${dragId === it.id ? 'is-dragging' : ''} ${dragOver === it.id ? 'is-dragover' : ''}`}
+                style={{ borderLeft: '3px solid var(--cinnabar)' }}
+                onDragOver={e => { if (dragId && dragId !== it.id) { e.preventDefault(); setDragOver(it.id) } }}
+                onDragLeave={() => setDragOver(v => v === it.id ? null : v)}
+                onDrop={e => { e.preventDefault(); void dropCard(it.id) }}>
+                <div className="sortable-bar">
+                  <span className="sort-handle" draggable title="按住拖动排序" aria-label="拖动排序"
+                    onDragStart={e => { e.stopPropagation(); setDragId(it.id) }}
+                    onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
+                  <span className="sort-order">#{it.sort_order ?? '—'}</span>
+                </div>
                 <div className="task-card-head">
                   <strong style={{ flex: 1, minWidth: 0 }}>{it.title}</strong>
                   <Select value={it.status} options={STATUS_OPTS} onChange={v => quickUpdate(it, { status: v })} className="task-status-sel" />
@@ -127,10 +169,20 @@ export function Tasks() {
         <SideCard label="任务总数" value={scoped.length} hint={scope === 'personal' ? '个人' : '工作'} />
         <SideCard label="进行中" value={byStatus('进行中').length + byStatus('运行中').length} hint="含运行中" />
         <SideCard label="已完成" value={byStatus('已完成').length} hint="进度 100 自动完成" />
+        <div className="paste-hint">卡片按排序序号正序排列；新建时填写序号，之后可按住卡片上的 ⠿ 拖动调整顺序。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑任务' : '新增任务'} onClose={() => setEdit(null)}>
         <Field label="任务名"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>
+        <Field label="排序序号">
+          <input className="input" type="number" min="1" step="1" value={edit.sort_order ?? ''}
+            placeholder={`建议填 ${suggested}`} aria-invalid={orderError ? true : undefined}
+            onChange={e => setEdit({ ...edit, sort_order: e.target.value })} />
+          <div className="paste-hint">
+            当前归属已用序号：{usedOrders.length ? usedOrders.join('、') : '暂无'}；建议填 {suggested}（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
+          </div>
+          {orderError && <div className="field-error">{orderError}</div>}
+        </Field>
         <Field label="描述"><PasteTextarea value={edit.description || ''} onChange={v => setEdit({ ...edit, description: v })} rows={7} /></Field>
         <div className="form-grid">
           <Field label="状态"><Select value={edit.status || '进行中'} options={STATUS_OPTS} onChange={v => setEdit({ ...edit, status: v })} /></Field>
@@ -144,7 +196,7 @@ export function Tasks() {
         </div>
         <Field label="目录路径"><input className="input mono" value={edit.directory || ''} onChange={e => setEdit({ ...edit, directory: e.target.value })} placeholder="/Users/.../项目目录" /></Field>
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={4} /></Field>
-        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
+        <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving || !!orderError} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {detail && <DetailModal title={`任务详情 · ${detail.title}`} onClose={() => setDetail(null)}
         meta={[

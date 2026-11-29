@@ -3,7 +3,7 @@ import { api } from '../api'
 import type { Item } from '../types'
 import { Modal, Field, Confirm, Subtabs, SideCard, PasteTextarea, Select, CopyBtn, EyeIcon, toast, useSaving, usePersistedState, persistedValue } from '../components'
 
-const EMPTY = { name: '', url: '', username: '', password: '', scope: 'personal', tags: '', note: '' }
+const EMPTY = { name: '', url: '', username: '', password: '', scope: 'personal', tags: '', note: '', sort_order: '' }
 const SCOPE_TABS = [{ key: 'personal', label: '个人' }, { key: 'work', label: '工作' }]
 const SCOPE_OPTS = [{ value: 'personal', label: '个人' }, { value: 'work', label: '工作' }]
 const parseTags = (s?: string) => (s || '').split(/[,，\s]+/).filter(Boolean)
@@ -43,6 +43,8 @@ export function Sites() {
   const [edit, setEdit] = useState<any>(null)
   const [confirm, setConfirm] = useState<Item | null>(null)
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
   const [clearPassword, setClearPassword] = useState(false)
   // 弹窗打开时原记录是否存过密码：勾选「清除」会清空密码框，不能再用它判断是否显示该选项
   const [editHadPassword, setEditHadPassword] = useState(false)
@@ -73,7 +75,8 @@ export function Sites() {
         : '链接需是完整的 http:// 或 https:// 地址', 'error')
       return
     }
-    const payload: any = { ...edit, name, url, scope: edit.scope || 'personal' }
+    if (orderError) { toast(orderError, 'error'); return }
+    const payload: any = { ...edit, name, url, scope: edit.scope || 'personal', sort_order: Number(edit.sort_order) }
     // 勾选清除时密码框已禁用并清空；再兜一层，避免状态不同步把刚输入的新密码清掉
     if (edit.id && clearPassword && !String(edit.password || '').trim()) {
       payload.password = ''
@@ -107,6 +110,33 @@ export function Sites() {
     return hitTag && hitQ
   })
 
+  // 序号在归属内唯一：给出建议值、列出已用值，输入冲突即时提示
+  const maxOrder = scoped.reduce((n, it) => Math.max(n, Number(it.sort_order) || 0), 0)
+  const suggested = maxOrder + 1
+  const usedOrders = scoped.map(it => Number(it.sort_order) || 0).filter(n => n > 0).sort((a, b) => a - b)
+  const orderRaw = String(edit?.sort_order ?? '').trim()
+  const orderNum = Number(orderRaw)
+  const orderConflict = edit && /^\d+$/.test(orderRaw) && orderNum > 0
+    ? items.find(it => it.id !== edit.id && (it.scope || 'personal') === (edit.scope || 'personal') && Number(it.sort_order) === orderNum)
+    : null
+  const orderError = !edit ? '' : !/^\d+$/.test(orderRaw) || orderNum <= 0
+    ? '请输入正整数排序序号'
+    : orderConflict ? `序号 ${orderNum} 已被「${orderConflict.name || '其它站点'}」占用` : ''
+
+  /** 按住手柄拖动卡片：提交当前归属的全部 id（不是筛选后的可见子集） */
+  const dropCard = async (targetId: string) => {
+    if (!dragId || dragId === targetId) return
+    const ids = scoped.map(it => it.id!)
+    const from = ids.indexOf(dragId), to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    ids.splice(to, 0, ids.splice(from, 1)[0])
+    try {
+      await api.reorderItems('sites', ids, scope)
+      await load(); toast('排序已更新')
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setDragId(null); setDragOver(null) }
+  }
+
   return (
     <div className="layout">
       <div className="main-col">
@@ -139,7 +169,17 @@ export function Sites() {
               const tagsOf = parseTags(it.tags)
               const isReveal = !!reveal[it.id!]
               return (
-                <div className="card site-card" key={it.id}>
+                <div className={`card site-card sortable-card ${dragId === it.id! ? 'is-dragging' : ''} ${dragOver === it.id! ? 'is-dragover' : ''}`}
+                  key={it.id}
+                  onDragOver={e => { if (dragId && dragId !== it.id) { e.preventDefault(); setDragOver(it.id!) } }}
+                  onDragLeave={() => setDragOver(v => v === it.id! ? null : v)}
+                  onDrop={e => { e.preventDefault(); void dropCard(it.id!) }}>
+                  <div className="sortable-bar">
+                    <span className="sort-handle" draggable title="按住拖动排序" aria-label="拖动排序"
+                      onDragStart={e => { e.stopPropagation(); setDragId(it.id!) }}
+                      onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
+                    <span className="sort-order">#{it.sort_order ?? '—'}</span>
+                  </div>
                   {url ? (
                     <a className="site-card-main" href={url} target="_blank" rel="noopener noreferrer"
                       title={`在新标签页打开 ${it.name}`}>
@@ -198,7 +238,7 @@ export function Sites() {
             {o.label} · {items.filter(it => (it.scope || 'personal') === o.key).length}
           </div>)}
         </div>
-        <div className="paste-hint">点击卡片空白处会在新标签页打开站点；账号密码加密存储，默认掩码显示，点眼睛可查看、可复制。标签点一下即可筛选。</div>
+        <div className="paste-hint">点击卡片空白处会在新标签页打开站点；账号密码加密存储，默认掩码显示，点眼睛可查看、可复制。标签点一下即可筛选；卡片按排序序号正序排列，按住 ⠿ 可拖动调整。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑站点' : '新增站点'} onClose={() => setEdit(null)}>
@@ -208,6 +248,15 @@ export function Sites() {
           <Field label="归属"><Select value={edit.scope || 'personal'} options={SCOPE_OPTS}
             onChange={v => setEdit({ ...edit, scope: v })} /></Field>
         </div>
+        <Field label="排序序号">
+          <input className="input" type="number" min="1" step="1" value={edit.sort_order ?? ''}
+            placeholder={`建议填 ${suggested}`} aria-invalid={orderError ? true : undefined}
+            onChange={e => setEdit({ ...edit, sort_order: e.target.value })} />
+          <div className="paste-hint">
+            当前归属已用序号：{usedOrders.length ? usedOrders.join('、') : '暂无'}；建议填 {suggested}（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
+          </div>
+          {orderError && <div className="field-error">{orderError}</div>}
+        </Field>
         <Field label="链接">
           <input className="input mono" value={edit.url || ''} placeholder="https://ixinglan.com"
             aria-invalid={!!edit.url && !safeUrl(edit.url) ? true : undefined}
@@ -238,7 +287,7 @@ export function Sites() {
           onChange={v => setEdit({ ...edit, note: v })} /></Field>
         <div className="modal-foot">
           <button className="btn" onClick={() => setEdit(null)}>取消</button>
-          <button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button>
+          <button className="btn btn-primary" disabled={saving || !!orderError} onClick={save}>{saving ? '保存中…' : '保存'}</button>
         </div>
       </Modal>}
       {confirm && <Confirm text={`确定删除站点「${confirm.name}」？`} onCancel={() => setConfirm(null)}

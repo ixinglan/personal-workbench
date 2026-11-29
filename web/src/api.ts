@@ -118,6 +118,11 @@ export const api = {
   renameGroup: (id: string, name: string, lib: string) => request<any>(`/files/groups/${id}`, { method: 'PATCH', body: JSON.stringify({ name, library_type: lib }) }),
   deleteGroup: (id: string) => request<any>(`/files/groups/${id}`, { method: 'DELETE' }),
   reorderGroups: (lib: string, orderedIds: string[]) => request<any>('/files/groups/order', { method: 'PUT', body: JSON.stringify({ library_type: lib, ordered_ids: orderedIds }) }),
+  /** 任务 / 站点簿卡片拖动排序：提交当前归属的全部 id（非筛选后的可见子集） */
+  reorderItems: (table: string, orderedIds: string[], scope: string) =>
+    request<any>(`/data/${table}/reorder`, {
+      method: 'POST', body: JSON.stringify({ ordered_ids: orderedIds, scope }),
+    }),
   moveFile: (id: string, groupId: string) => request<any>(`/files/${id}/group`, { method: 'PATCH', body: JSON.stringify({ group_id: groupId }) }),
   moveFiles: (ids: string[], groupId: string) => request<any>('/files/move', { method: 'POST', body: JSON.stringify({ file_ids: ids, group_id: groupId }) }),
   /** 下载导出：不打开新标签页，直接以 blob 触发浏览器下载，文件名来自后端 Content-Disposition */

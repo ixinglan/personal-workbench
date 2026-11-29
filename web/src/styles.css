@@ -634,7 +634,7 @@ body.wb-layer-open { overflow: hidden; }
 /* ---- 详情预览弹窗：头尾固定，只有正文区滚动 ---- */
 .modal.detail-modal {
   display: flex; flex-direction: column; overflow: hidden;
-  width: min(720px, 100%); max-height: min(86vh, 820px);
+  width: min(1080px, 94vw); max-height: min(92vh, 1000px);
 }
 .detail-modal > h3 { flex: none; margin-bottom: 10px; }
 .detail-meta {
@@ -645,7 +645,7 @@ body.wb-layer-open { overflow: hidden; }
 .detail-meta-label { color: var(--color-muted); letter-spacing: var(--ls-label); }
 .detail-meta-value { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 .detail-scroll {
-  flex: 1 1 auto; min-height: 0; margin-top: 12px; padding: 14px 16px;
+  flex: 1 1 auto; min-height: 0; margin-top: 12px; padding: 18px 22px;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
   background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
 }
@@ -653,7 +653,7 @@ body.wb-layer-open { overflow: hidden; }
 .detail-scroll::-webkit-scrollbar { width: 8px; }
 .detail-scroll::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 4px; }
 .detail-content { line-height: var(--lh-body); }
-.detail-scroll .rich-thumb img { max-height: min(48vh, 420px); }
+.detail-scroll .rich-thumb img { max-height: min(70vh, 720px); }
 .detail-foot { position: static; flex: none; margin-top: 12px; background: transparent; }
 
 .modal.palette { width: min(600px, 100%); border-top: 2px solid var(--color-accent); }
@@ -994,7 +994,7 @@ body.wb-layer-open { overflow: hidden; }
 @media (max-width: 640px), (pointer: coarse) {
   .data-row { height: 52px; min-height: 52px; }
   .data-row-date, .data-row-tags { display: none; }
-  .modal.detail-modal { max-height: 82vh; }
+  .modal.detail-modal { max-height: 92vh; }
 }
 
 /* ---- 私档分组树 ---- */
@@ -1109,13 +1109,13 @@ body.wb-layer-open { overflow: hidden; }
   background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
 }
 .danger-list ul { margin: 6px 0 0; padding-left: 18px; font-family: var(--font-data); font-size: var(--fs--1); line-height: 1.7; }
-.file-preview-modal { width: min(900px, 94vw); }
+.file-preview-modal { width: min(1120px, 94vw); max-height: min(94vh, 1040px); }
 .file-preview-body {
-  min-height: 240px; max-height: 66vh; overflow: auto; padding: 12px;
+  min-height: 240px; max-height: 76vh; overflow: auto; padding: 12px;
   background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md);
 }
 .file-preview-img { display: block; max-width: 100%; margin: auto; }
-.file-preview-frame { width: 100%; height: 58vh; border: 0; }
+.file-preview-frame { width: 100%; height: 72vh; border: 0; }
 .file-preview-text { margin: 0; tab-size: 2; white-space: pre-wrap; word-break: break-word; font-family: var(--font-data); font-size: var(--fs--1); line-height: 1.6; }
 
 /* ---- Markdown 预览：源码 / 排版切换与阅读式排版 ---- */
@@ -1213,7 +1213,7 @@ body.wb-layer-open { overflow: hidden; }
 /* ---- 部署预览：Markdown / PDF 两种形式，头尾固定、正文区滚动 ---- */
 .modal.deployment-preview-modal {
   display: flex; flex-direction: column; overflow: hidden;
-  width: min(1000px, 94vw); max-height: min(90vh, 900px);
+  width: min(1160px, 94vw); max-height: min(94vh, 1040px);
 }
 .deployment-preview-modal > h3 { flex: none; }
 .deployment-preview-modal .file-preview-toolbar { flex: none; }
@@ -1236,6 +1236,23 @@ body.wb-layer-open { overflow: hidden; }
   .modal.deployment-preview-modal { width: 100%; max-height: 94vh; }
   .deployment-preview-frame { min-height: 60vh; }
 }
+
+/* ---- 手动排序：任务 / 站点簿共用的序号与拖动手柄 ---- */
+.sortable-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sort-handle {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 22px; flex-shrink: 0;
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  color: var(--color-muted); font-size: 13px; line-height: 1;
+  cursor: grab; user-select: none;
+  transition: color var(--dur-micro), border-color var(--dur-micro), background-color var(--dur-micro);
+}
+.sort-handle:hover { color: var(--color-accent); border-color: var(--color-accent); background: var(--color-accent-soft); }
+.sort-handle:active { cursor: grabbing; }
+.sort-order { font-family: var(--font-data); font-size: 11px; color: var(--color-muted); }
+.sortable-card { transition: opacity var(--dur-micro), box-shadow var(--dur-micro); }
+.sortable-card.is-dragging { opacity: .42; }
+.sortable-card.is-dragover { outline: 2px dashed var(--color-accent); outline-offset: 2px; }
 
 /* ---- 站点簿：卡片即入口，stretched link 覆盖整卡，交互元素抬到上层 ---- */
 .site-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
@@ -1281,7 +1298,7 @@ body.wb-layer-open { overflow: hidden; }
 .mm-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .mm-card { display: flex; flex-direction: column; min-height: 132px; }
 .mm-card .row-actions { margin-top: auto; padding-top: 8px; }
-.mm-preview-modal { width: min(1120px, 94vw) !important; }
+.mm-preview-modal { width: min(1280px, 96vw) !important; max-height: min(94vh, 1100px); }
 .mm-preview-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 10px; }
 .mm-preview-bar .mm-zoom-value {
   min-width: 54px; text-align: center; font-family: var(--font-data);
@@ -1289,7 +1306,7 @@ body.wb-layer-open { overflow: hidden; }
 }
 .mm-preview-bar .paste-hint { margin-left: auto; }
 .mm-preview {
-  width: 100%; height: min(68vh, 720px); overflow: auto; padding: 24px;
+  width: 100%; height: min(76vh, 860px); overflow: auto; padding: 24px;
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
   background: var(--color-bg);
 }

@@ -35,7 +35,8 @@ SCHEMAS = {
     "sites": {"columns": {
         "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "url": "TEXT NOT NULL",
         "username": "TEXT", "password": "TEXT", "scope": "TEXT", "tags": "TEXT",
-        "note": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        "note": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT", "updated_at": "TEXT",
     }, "encrypted": ["password"]},
     "todos": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
@@ -56,7 +57,8 @@ SCHEMAS = {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
         "status": "TEXT", "scope": "TEXT", "directory": "TEXT", "priority": "TEXT",
         "progress": "TEXT", "due_date": "TEXT", "next_step": "TEXT", "note": "TEXT",
-        "last_active": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        "last_active": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT", "updated_at": "TEXT",
     }},
     "deployments": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "env_type": "TEXT",
@@ -118,6 +120,37 @@ def connect():
     return conn
 
 
+# 归属归一化：空值视作个人；排序、查重、历史回填统一用这一个口径
+SCOPE_EXPR = "CASE WHEN scope IS NULL OR scope='' THEN 'personal' ELSE scope END"
+_SORT_ORDER_TABLES = ("tasks", "sites")
+
+
+def _backfill_sort_orders(conn):
+    """老库补列后给历史数据编号：每个归属内按插入时间倒序（最新为 1）依次 1..N。
+
+    只处理还没有有效序号的行，重复启动不会打乱用户后来手动调整过的顺序。
+    """
+    for table in _SORT_ORDER_TABLES:
+        rows = conn.execute(
+            f"SELECT id, {SCOPE_EXPR} AS s FROM {table} "
+            f"WHERE sort_order IS NULL OR CAST(sort_order AS INTEGER) <= 0 "
+            f"ORDER BY s, COALESCE(created_at, '') DESC, rowid DESC"
+        ).fetchall()
+        if not rows:
+            continue
+        used = {
+            r["s"]: (r["m"] or 0)
+            for r in conn.execute(
+                f"SELECT {SCOPE_EXPR} AS s, MAX(CAST(sort_order AS INTEGER)) AS m "
+                f"FROM {table} GROUP BY s"
+            )
+        }
+        for row in rows:
+            scope = row["s"]
+            used[scope] = used.get(scope, 0) + 1
+            conn.execute(f"UPDATE {table} SET sort_order=? WHERE id=?", (used[scope], row["id"]))
+
+
 def init_db():
     ensure_dirs()
     conn = connect()
@@ -153,6 +186,7 @@ def init_db():
                 "INSERT OR IGNORE INTO tools (id,name,display_name,en_label,ord,visible,view_type,scope_enabled,created_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?)", row + (now(),),
             )
+        _backfill_sort_orders(conn)
         conn.commit()
     finally:
         conn.close()
