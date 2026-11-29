@@ -50,7 +50,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (connError) return (
     <div className="login-wrap">
-      <div className="brand-mark" aria-hidden="true">▮▮</div>
+      <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
       <h1>个人工作台</h1>
       <div className="field-error" role="alert">无法连接本地服务（{connError}）。请确认服务已启动</div>
       <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
@@ -88,7 +88,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="login-wrap">
-      <div className="brand-mark" aria-hidden="true">▮▮</div>
+      <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
       <h1>{needsSetup ? '设置访问口令' : '个人工作台'}</h1>
       <p className="login-lead">{needsSetup ? '首次启动，请设置一个至少 6 位的口令' : '请输入访问口令'}</p>
       <input ref={inputRef} className={`input${fieldText ? ' is-invalid' : ''}`} type="password" placeholder="口令" value={password}
@@ -382,7 +382,7 @@ function Shell() {
     <div className="app" ref={appRef}>
       <a className="skip-link" href="#main-content">跳到主内容</a>
       <header className="brandbar">
-        <span className="brand-mark" aria-hidden="true">▮▮</span>
+        <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
         <span className="brand-name">个人工作台</span>
         <span className="brand-ver">LIVING PROOF</span>
         <div className="brand-actions">

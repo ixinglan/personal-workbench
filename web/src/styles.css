@@ -183,8 +183,8 @@ h1, h2, h3 { margin: 0; }
   animation: wb-deco-in var(--dur-base) var(--ease-out) both;
 }
 .brand-mark {
-  font-family: var(--font-data); color: var(--color-accent);
-  font-size: 18px; letter-spacing: -3px;
+  display: block; width: 30px; height: 30px; flex-shrink: 0;
+  border-radius: 8px;
 }
 .brand-name {
   font-family: var(--font-display-cn); font-weight: 600;
@@ -724,10 +724,9 @@ body.wb-layer-open { overflow: hidden; }
 .toast.is-error::before { content: "! "; }
 
 .login-wrap { max-width: 380px; margin: 14vh auto; position: relative; padding-left: 56px; }
-.login-wrap::before {
-  content: "▮▮"; position: absolute; left: -8px; top: -6px;
-  font-family: var(--font-data); font-size: var(--fs-5); letter-spacing: -8px;
-  color: transparent; -webkit-text-stroke: 1px var(--color-accent);
+/* 登录页把同一枚图标放大，作为左侧视觉锚点（取代原来的空心 ▮▮ 装饰） */
+.login-wrap > .brand-mark {
+  position: absolute; left: -6px; top: -10px; width: 44px; height: 44px;
 }
 .login-wrap h1 { font-family: var(--font-display-cn); font-size: var(--fs-3); font-weight: 600; margin-bottom: 8px; }
 .login-wrap .input { width: 100%; margin: 12px 0; }
@@ -815,7 +814,7 @@ body.wb-layer-open { overflow: hidden; }
   .wb-ghost.is-leaving > .modal:not(.palette) { animation: wb-drawer-down var(--dur-micro) var(--ease-out) both !important; }
   .wb-ghost.is-leaving > .modal.palette { animation: wb-palette-up var(--dur-micro) var(--ease-out) both !important; }
   .login-wrap { padding-left: 0; margin: 10vh auto; }
-  .login-wrap::before { display: none; }
+  .login-wrap > .brand-mark { position: static; width: 36px; height: 36px; margin-bottom: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, backup, crud, export, files, site_files
@@ -28,6 +28,45 @@ app.include_router(site_files.router)
 @app.get("/api/health")
 def health():
     return {"ok": True, "version": "1.0.0"}
+
+
+# 站点图标在 dist 根目录，必须显式放行：否则会落进下面的 SPA fallback，
+# 浏览器请求 /favicon.svg 拿到的却是 index.html。
+_ICON_TYPES = {
+    "favicon.svg": "image/svg+xml",
+    "favicon-32.png": "image/png",
+    "favicon.ico": "image/x-icon",
+    "apple-touch-icon.png": "image/png",
+}
+
+
+def _serve_icon(name: str):
+    path = WEB_DIST / name
+    if not path.is_file():
+        # 前端尚未构建时静默，避免 SPA fallback 把 HTML 当成图标返回
+        return Response(status_code=204)
+    return FileResponse(path, media_type=_ICON_TYPES[name],
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+def icon_svg():
+    return _serve_icon("favicon.svg")
+
+
+@app.get("/favicon-32.png", include_in_schema=False)
+def icon_png():
+    return _serve_icon("favicon-32.png")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def icon_ico():
+    return _serve_icon("favicon.ico")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+def icon_touch():
+    return _serve_icon("apple-touch-icon.png")
 
 
 @app.exception_handler(404)
