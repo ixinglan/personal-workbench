@@ -216,6 +216,7 @@ h1, h2, h3 { margin: 0; }
   color: var(--color-text); font-family: var(--font-display-cn); font-weight: 600;
   background: var(--color-accent-soft);
 }
+.tab-num { font-family: var(--font-data); font-size: var(--fs--1); opacity: .55; }
 .tab-add { border-left: 1px dashed var(--color-border); border-right: 1px dashed var(--color-border); }
 .tab-add span { display: inline-block; transition: transform var(--dur-micro); }
 .tab-add:hover span { transform: rotate(90deg); }
@@ -238,6 +239,14 @@ h1, h2, h3 { margin: 0; }
   position: relative; display: flex; align-items: flex-end; gap: 12px;
   margin: var(--space-4) 0 var(--space-3);
   animation: wb-shift-in var(--dur-base) var(--ease-out) calc(var(--enter-shift) + 0ms) both;
+}
+.page-head::before {
+  content: attr(data-folio); position: absolute; left: -72px; bottom: -18px;
+  font-family: var(--font-display-en); font-size: var(--fs-folio);
+  line-height: .8; font-style: italic; color: transparent;
+  -webkit-text-stroke: 1px var(--color-border-strong);
+  pointer-events: none; z-index: -1;
+  animation: wb-deco-in var(--dur-base) var(--ease-out) calc(var(--enter-shift) + 0ms) both;
 }
 .page-title {
   font-family: var(--font-display-cn); font-weight: 600;

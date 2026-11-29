@@ -158,6 +158,9 @@ function Shell() {
 
   const visible = tools.filter(t => t.visible).sort((a, b) => a.ord - b.ord)
   const current = visible.find(t => t.id === active) || visible[0] || tools[0]
+  // 序号只按「当前可见 tab 的排序位置」动态生成：用户不再手工维护序号，
+  // 在工具管理里拖动 / 改名 / 显隐后，tab 编号与页面装饰数字都会自动跟着变。
+  const folio = String(Math.max(0, visible.findIndex(t => t.id === current?.id)) + 1).padStart(2, '0')
   // localStorage 里残留隐藏/失效的 tab id 时，自动回到第一个可见工具
   useEffect(() => {
     if (!tools.length) return
@@ -398,13 +401,13 @@ function Shell() {
       </header>
 
       <nav className="tabs" aria-label="工具页">
-        {visible.map(t => (
+        {visible.map((t, i) => (
           <button key={t.id} data-id={t.id}
             className={`tab ${active === t.id ? 'active' : ''}`}
             aria-current={active === t.id ? 'page' : undefined}
             tabIndex={active === t.id ? 0 : -1}
             onClick={() => setActive(t.id)} onKeyDown={e => onTabKey(e, t)}>
-            {t.name}
+            <span className="tab-num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>{t.name}
           </button>
         ))}
         <button className="tab tab-add" tabIndex={0} aria-label="添加或管理工具" onClick={() => setManage(true)}>
@@ -416,7 +419,7 @@ function Shell() {
       <main id="main-content" className="page-stack">
         {current && (
           <div className="page is-switched" key={current.view_type === 'canvas' ? 'canvas' : current.id}>
-            <div className="page-head">
+            <div className="page-head" data-folio={folio}>
               <h1 className="page-title">{current.display_name}</h1>
               <span className="page-en" aria-hidden="true">{current.en_label}</span>
               <span className="spacer" />
