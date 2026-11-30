@@ -9,6 +9,11 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <style>
+      /* 首屏壁纸：与 blog-site 同一张默认图。写进 CSS 而不是靠 JS 赋值，
+         内联脚本被拦 / 抛错时背景也不会退化成一片纯色。 */
+      :root { --wb-bg-url: url('/assets/bg/wallpaper-default.jpg'); }
+    </style>
     <script>
       /* 首屏主题：React 挂载前定好 data-theme，避免暗色用户刷新时「先亮后暗」闪烁。
          未手动选择过则跟随系统；localStorage 在隐私模式下抛错时也要能读系统偏好。 */
@@ -20,6 +25,57 @@
         document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
         var meta = document.querySelector('meta[name="theme-color"]')
         if (meta) meta.setAttribute('content', dark ? '#0F1210' : '#E7E9E0')
+      })()
+    </script>
+    <script>
+      /* 背景壁纸：默认本地图零请求；点「换一张」才走与 blog-site 相同的上游接口
+         （经本站 /api/bg 同源代理，绕开上游的 Origin 白名单）。seed 存 sessionStorage，
+         同一次浏览内换页保持同一张图，关标签页回到默认图。 */
+      (function () {
+        var BASE = '/api/bg/image?v=2'
+        var DEFAULT = "url('/assets/bg/wallpaper-default.jpg')"
+        var MODE_KEY = 'wb.bg.mode'
+        var root = document.documentElement
+        var preload = null
+
+        function readMode() {
+          try { return localStorage.getItem(MODE_KEY) === 'solid' ? 'solid' : 'wallpaper' } catch (e) { return 'wallpaper' }
+        }
+        window.wbBgUrlFor = function (seed) {
+          return BASE + '&seed=' + encodeURIComponent(seed)
+        }
+        window.wbBgSetMode = function (mode) {
+          var solid = mode === 'solid'
+          try { localStorage.setItem(MODE_KEY, solid ? 'solid' : 'wallpaper') } catch (e) {}
+          root.classList.toggle('wb-bg-solid', solid)
+          root.classList.toggle('wb-bg-wallpaper', !solid)
+          if (solid) { root.style.setProperty('--wb-bg-url', 'none'); return }
+          var seed = null
+          try { seed = sessionStorage.getItem('bingBgSeed') } catch (e) {}
+          root.style.setProperty('--wb-bg-url', seed ? "url('" + window.wbBgUrlFor(seed) + "')" : DEFAULT)
+        }
+        window.wbBgSet = function (seed) {
+          var url = window.wbBgUrlFor(seed)
+          try { sessionStorage.setItem('bingBgSeed', seed) } catch (e) {}
+          if (!preload) {
+            preload = document.createElement('link')
+            preload.rel = 'preload'
+            preload.as = 'image'
+            preload.setAttribute('fetchpriority', 'high')
+          }
+          /* 先设 href 再插入 DOM，否则浏览器会判定 preload href 无效 */
+          preload.href = url
+          if (!preload.parentNode) document.head.appendChild(preload)
+          root.style.setProperty('--wb-bg-url', "url('" + url + "')")
+          window.wbBgSetMode('wallpaper')
+          return url
+        }
+        window.wbBgReset = function () {
+          try { sessionStorage.removeItem('bingBgSeed') } catch (e) {}
+          if (preload && preload.parentNode) preload.parentNode.removeChild(preload)
+          window.wbBgSetMode('wallpaper')
+        }
+        try { window.wbBgSetMode(readMode()) } catch (e) {}
       })()
     </script>
     <meta name="description" content="个人工具工作台 · 活字校样 / Living Proof：把服务器登记、待办、灵感、随记、任务、部署记录与思维导图收拢进一份每天重排的个人刊物。" />

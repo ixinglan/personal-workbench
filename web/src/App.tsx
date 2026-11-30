@@ -14,6 +14,7 @@ import { Mindmaps } from './tools/Mindmaps'
 import { Vault } from './tools/Vault'
 import { Reports } from './tools/Reports'
 import { Sites } from './tools/Sites'
+import { refreshWallpaper, resetWallpaper, setWallpaperMode, wallpaperMode } from './wallpaper'
 
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
@@ -52,6 +53,30 @@ function LoginMark() {
   return <span className="login-mark" aria-hidden="true">
     <img className="brand-mark" src="/favicon.svg" alt="" />
   </span>
+}
+
+/** 左下角「换一张壁纸」胶囊：与 blog-site 同一交互，失败时保留当前背景。 */
+function WallpaperFab() {
+  const [busy, setBusy] = useState(false)
+  const change = async () => {
+    if (busy) return
+    setBusy(true)
+    const ok = await refreshWallpaper()
+    setBusy(false)
+    toast(ok ? '已换一张壁纸' : '换壁纸失败，已保留当前背景', ok ? 'ok' : 'error')
+  }
+  return (
+    <button type="button" className={`wallpaper-fab${busy ? ' is-busy' : ''}`}
+      disabled={busy} onClick={() => void change()} aria-label="换一张壁纸" title="换一张壁纸">
+      <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <path d="M16 7a6.5 6.5 0 1 0 .35 4.6" fill="none" stroke="currentColor"
+          strokeWidth="1.6" strokeLinecap="round" />
+        <path d="M16 3.6V7h-3.4" fill="none" stroke="currentColor"
+          strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>{busy ? '换图中…' : '换一张壁纸'}</span>
+    </button>
+  )
 }
 
 function AuthGate({ children }: { children: (entering: boolean) => React.ReactNode }) {
@@ -150,11 +175,11 @@ function applyThemeAttr(t: string) {
 
 function Shell({ entering = false }: { entering?: boolean }) {
   const [tools, setTools] = useState<Tool[]>([])
-  // 幕布只用于入场那一次；动画跑完就卸载，不留在 DOM 里挡层级
+  // 幕布只用于入场那一次；等最长的一段（幕布 + 光晕）跑完再卸载，不留在 DOM 里挡层级
   const [showEnterVeil, setShowEnterVeil] = useState(entering)
   useEffect(() => {
     if (!showEnterVeil) return
-    const timer = window.setTimeout(() => setShowEnterVeil(false), 900)
+    const timer = window.setTimeout(() => setShowEnterVeil(false), 1700)
     return () => window.clearTimeout(timer)
   }, [showEnterVeil])
   const [active, setActive] = useState<string>(() => safeStorage.get('wb.active') || '01')
@@ -418,7 +443,11 @@ function Shell({ entering = false }: { entering?: boolean }) {
 
   return (
     <div className={`app${entering ? ' is-entering' : ''}`} ref={appRef}>
-      {showEnterVeil && <div className="app-enter" aria-hidden="true"><i className="app-enter-seam" /></div>}
+      {showEnterVeil && <div className="app-enter" aria-hidden="true">
+        <i className="app-enter-glow" />
+        <i className="app-enter-valance" />
+        <i className="app-enter-seam" />
+      </div>}
       <a className="skip-link" href="#main-content">跳到主内容</a>
       <header className="brandbar">
         <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
@@ -487,6 +516,7 @@ function Shell({ entering = false }: { entering?: boolean }) {
       {reveal && <div key={reveal.key} className="theme-reveal" aria-hidden="true"
         style={{ '--reveal-x': `${reveal.x}px`, '--reveal-y': `${reveal.y}px`, '--reveal-r': `${reveal.r}px` } as React.CSSProperties}
         onAnimationEnd={() => setReveal(null)} />}
+      <WallpaperFab />
     </div>
   )
 }
@@ -626,6 +656,8 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
   const [motto, setMotto] = useState('')
   const [mottoSaved, setMottoSaved] = useState('')
   const [mottoBusy, setMottoBusy] = useState(false)
+  const [bgMode, setBgMode] = useState(() => wallpaperMode())
+  const [bgBusy, setBgBusy] = useState(false)
   const loadTools = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items))
   useEffect(() => {
     void loadTools()
@@ -644,6 +676,24 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
       window.dispatchEvent(new Event('wb-refresh'))
     } catch (e: any) { toast(e.message, 'error') }
     finally { setMottoBusy(false) }
+  }
+
+  /** 背景：换图 / 恢复默认 / 纯色切换，全部走 index.html 里同一套早初始化逻辑 */
+  const changeBg = async () => {
+    if (bgBusy) return
+    setBgBusy(true)
+    const ok = await refreshWallpaper()
+    setBgBusy(false)
+    if (ok) { setBgMode('wallpaper'); toast('已换一张壁纸') }
+    else toast('换壁纸失败，已保留当前背景', 'error')
+  }
+  const useDefaultBg = () => {
+    resetWallpaper(); setBgMode('wallpaper'); toast('已恢复默认壁纸')
+  }
+  const toggleBg = () => {
+    const next = bgMode === 'solid' ? 'wallpaper' : 'solid'
+    setWallpaperMode(next); setBgMode(next)
+    toast(next === 'solid' ? '已切换为纯色背景' : '已恢复壁纸背景')
   }
 
   const toggle = async (t: Tool) => {
@@ -715,6 +765,26 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
         <div className="tool-manage-motto-foot">
           <span>最多 6 句 · 共 240 字 · ⌘/Ctrl Enter 保存</span>
           <span>{motto.length}/240{motto !== mottoSaved ? ' · 未保存' : ''}</span>
+        </div>
+      </section>
+      <section className="tool-manage-bg">
+        <div className="tool-manage-bg-head">
+          <div>
+            <h3>背景</h3>
+            <p>默认与博客同一张本地壁纸；换图调用同一个壁纸接口，随机结果只在本次浏览内保留。</p>
+          </div>
+          <span className={`tool-manage-bg-state${bgMode === 'solid' ? ' is-solid' : ''}`}>
+            {bgMode === 'solid' ? '纯色' : '壁纸'}
+          </span>
+        </div>
+        <div className="tool-manage-bg-actions">
+          <button type="button" className="btn btn-sm btn-primary" disabled={bgBusy} onClick={() => void changeBg()}>
+            {bgBusy ? '换图中…' : '换一张'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={useDefaultBg}>恢复默认</button>
+          <button type="button" className="btn btn-sm" onClick={toggleBg}>
+            {bgMode === 'solid' ? '用壁纸' : '用纯色'}
+          </button>
         </div>
       </section>
       <div className="tool-manage-list">

@@ -59,17 +59,28 @@
   --mm-node: var(--color-surface);
   --mm-registration: rgba(78, 92, 0, .35);
 
-  /* v4 像素背景层：限色板 + Bayer 抖动烘焙的静态 PNG（scripts/bake_pixel_bg.py）。
-     veil 与底色同色、且取值偏高 —— 像素风景只作隐约质感透出，
-     保证「有背景图效果」但整体配色仍是原来那套纸绿/墨黑。 */
+  /* 壁纸层：默认本地图由 index.html 写入 --wb-bg-url；像素风景作为纯色模式的质感兜底。
+     veil 改成上浅下深的渐变：顶部让壁纸透出来，底部压暗保证正文可读。 */
+  --wb-bg-url: url('/assets/bg/wallpaper-default.jpg');
   --page-pixel: url('/assets/bg/pixel-light.png');
-  --page-veil: rgba(231, 233, 224, .96);
+  --page-veil: linear-gradient(180deg,
+    rgba(231, 233, 224, .52) 0%, rgba(231, 233, 224, .74) 55%, rgba(231, 233, 224, .86) 100%);
 
-  /* 抬升层：内容面板统一用「实底 + 细边 + 轻阴影」与背景拉开距离，
-     与登录卡同一套语言，颜色随主题变量自动切换 */
-  --surface-glass: color-mix(in srgb, var(--color-surface-2) 92%, transparent);
-  --surface-panel: color-mix(in srgb, var(--color-surface) 96%, transparent);
+  /* 毛玻璃抬升层：半透明实底 + 背景模糊 + 细边 + 双层投影。
+     照片壁纸上靠 blur 把内容从背景里「抠」出来，配色仍沿用纸绿 / 墨黑。 */
+  --surface-glass: color-mix(in srgb, var(--color-surface-2) 90%, transparent);
+  --surface-panel: color-mix(in srgb, var(--color-surface-2) 94%, transparent);
+  --surface-solid: var(--color-surface-2);
+  --surface-blur: blur(22px) saturate(1.25);
+  --edge-hi: rgba(255, 255, 255, .6);
+  --shadow-elevated: 0 2px 6px rgba(28, 36, 24, .16), 0 16px 40px rgba(28, 36, 24, .20);
   --shadow-inset: inset 0 1px 3px color-mix(in srgb, var(--color-text) 7%, transparent);
+  --grid-opacity: .16;
+
+  /* 舞台幕布：深橄榄天鹅绒 + 中缝高光 */
+  --curtain-1: #46520F;
+  --curtain-2: #1B2207;
+  --curtain-edge: rgba(216, 242, 79, .55);
 
   /* 兼容别名：9 个工具页零 DOM 改动的前提 */
   --paper: var(--color-bg); --ink: var(--color-text);
@@ -102,8 +113,19 @@
   --mm-branch-3: #D39A72; --mm-branch-4: #9FA6B2;
   --mm-registration: rgba(216, 242, 79, .30);
   --page-pixel: url('/assets/bg/pixel-dark.png');
-  --page-veil: rgba(15, 18, 16, .95);
+  --page-veil: linear-gradient(180deg,
+    rgba(15, 18, 16, .62) 0%, rgba(15, 18, 16, .78) 55%, rgba(15, 18, 16, .88) 100%);
+  --edge-hi: rgba(255, 255, 255, .08);
+  --shadow-elevated: 0 2px 6px rgba(0, 0, 0, .48), 0 16px 40px rgba(0, 0, 0, .58);
+  --grid-opacity: .10;
+  --curtain-1: #2C3510;
+  --curtain-2: #0A0E04;
+  --curtain-edge: rgba(216, 242, 79, .62);
 }
+
+/* 纯色模式：把壁纸层关掉，网格恢复到原来的强度 */
+html.wb-bg-solid { --grid-opacity: .34; }
+html.wb-bg-solid[data-theme="dark"] { --grid-opacity: .18; }
 
 /* ---------- base & atmosphere ---------- */
 * { box-sizing: border-box; }
@@ -114,13 +136,13 @@ html { scroll-behavior: smooth; scrollbar-gutter: stable; }
 body {
   margin: 0; color: var(--color-text);
   background-color: var(--color-bg);
-  /* 两层叠放：第一层同色 veil 压淡像素图，第二层烘焙好的静态风景。
-     硬像素边已写进 PNG，不依赖 image-rendering / Canvas / blur。 */
-  background-image: linear-gradient(var(--page-veil), var(--page-veil)), var(--page-pixel);
-  background-size: auto, cover;
-  background-position: center, center;
-  background-attachment: fixed, fixed;
-  background-repeat: no-repeat, no-repeat;
+  /* 三层叠放：① 上浅下深的主题 veil ② 壁纸（默认本地图 / 接口随机图）
+     ③ 像素风景兜底。纯色模式下 ② 为 none，③ 自然透出，保留原来的纸感。 */
+  background-image: var(--page-veil), var(--wb-bg-url), var(--page-pixel);
+  background-size: auto, cover, cover;
+  background-position: center, center, center;
+  background-attachment: fixed, fixed, fixed;
+  background-repeat: no-repeat, no-repeat, no-repeat;
   font-family: var(--font-body); font-size: var(--fs-0);
   line-height: var(--lh-body); letter-spacing: var(--ls-body);
   /* 默认平滑：antialiased 会把中文笔画削细，长文阅读发虚 */
@@ -130,7 +152,7 @@ body {
 }
 /* iOS Safari 对 background-attachment:fixed 支持不佳，会把像素块拉成大色块 */
 @supports (-webkit-touch-callout: none) {
-  body { background-attachment: scroll, scroll; }
+  body { background-attachment: scroll, scroll, scroll; }
 }
 /* 校样网格 */
 body::before {
@@ -140,8 +162,8 @@ body::before {
                     linear-gradient(to bottom, var(--mm-grid) 1px, transparent 1px);
   background-size: 32px 32px;
   mask-image: linear-gradient(to bottom, #000, transparent 82%);
-  /* 网格只作氛围：减弱线感，避免与卡片 / 表格 / 菜单的边界互相干扰 */
-  opacity: .34;
+  /* 网格只作氛围：壁纸模式下压得更淡，避免与卡片 / 表格 / 菜单的边界互相干扰 */
+  opacity: var(--grid-opacity);
 }
 /* 纸纹噪点 */
 body::after {
@@ -338,6 +360,8 @@ h1, h2, h3 { margin: 0; }
 .table td { border-bottom: 1px solid var(--color-border); line-height: 1.5; }
 .table tr:last-child td { border-bottom: 0; }
 .table tbody td { transition: background-color var(--dur-micro); }
+/* 斑马纹给数据行一个稳定的「层」，比只靠细分隔线更容易读 */
+.table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--color-surface-3) 42%, transparent); }
 .table tbody tr:hover td { background: var(--color-accent-soft); }
 .table .rownum {
   font-family: var(--font-data); color: var(--color-accent); width: 34px;
@@ -380,9 +404,10 @@ h1, h2, h3 { margin: 0; }
 /* ---------- buttons / inputs ---------- */
 .btn {
   position: relative; overflow: hidden; white-space: nowrap; flex-shrink: 0;
-  background: var(--surface-panel); border: 1px solid var(--color-border-strong);
+  /* 次按钮用不透明实底：壁纸上不会和背景糊在一起 */
+  background: var(--surface-solid); border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm); padding: 8px 14px; min-height: 40px;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 8%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-text) 14%, transparent);
   transition: border-color var(--dur-micro), background-color var(--dur-micro), transform 90ms;
 }
 .btn:hover { border-color: var(--color-accent); }
@@ -550,7 +575,7 @@ html.wb-theme-revealing::view-transition-group(root) { pointer-events: none; }
 .tag-cell { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .tag-chip {
   padding: 2px 8px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill);
-  background: var(--surface-panel); color: var(--color-muted); font-size: 12px; cursor: pointer;
+  background: var(--surface-solid); color: var(--color-muted); font-size: 12px; cursor: pointer;
   transition: transform 90ms;
 }
 .tag-chip:hover { color: var(--color-accent); border-color: var(--color-accent); }
@@ -561,7 +586,7 @@ html.wb-theme-revealing::view-transition-group(root) { pointer-events: none; }
 .tag-suggest-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-suggest-chip {
   padding: 3px 9px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-pill);
-  background: var(--surface-panel); color: var(--color-muted); font: inherit; font-size: 12px; cursor: pointer;
+  background: var(--surface-solid); color: var(--color-muted); font: inherit; font-size: 12px; cursor: pointer;
   transition: color var(--dur-micro), border-color var(--dur-micro), background-color var(--dur-micro);
 }
 .tag-suggest-chip:hover { border-style: solid; border-color: var(--color-accent); color: var(--color-accent); }
@@ -940,51 +965,116 @@ body.wb-layer-open { overflow: hidden; }
 .login-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .login-wrap > .btn-primary { margin-top: 12px; }
 
-/* ---------- 进入工作台：幕布 + 分区错峰 ----------
-   只在口令校验成功后播放：两片纸幕从中缝拉开，顶栏 / 标签 / 正文依次浮现。
-   is-entering 一直保留在 .app 上，避免动画属性来回切换导致二次播放。 */
+/* ---------- 进入工作台：真正的舞台幕布 ----------
+   口令校验成功后先给一帧「闭合的天鹅绒幕布」（檐幕 / 竖向褶皱 / 中缝高光），
+   短暂停顿再带透视地向两侧拉开，中央透出舞台光晕。内容全程保持清晰，
+   只在幕布开到位后做一次极轻的落位，不再用淡入把整页糊掉。
+   is-entering 常驻在 .app 上，避免动画属性来回切换导致二次播放。 */
 .app-enter {
-  position: fixed; inset: 0; z-index: var(--z-toast);
+  position: fixed; inset: 0; z-index: 79;
   pointer-events: none; overflow: hidden;
+  perspective: 1400px;
 }
 .app-enter::before, .app-enter::after {
-  content: ""; position: absolute; top: 0; bottom: 0; width: 50.2%;
-  background: var(--color-bg);
-  background-image: radial-gradient(circle at 50% 45%,
-    color-mix(in srgb, var(--color-accent) 12%, transparent), transparent 72%);
+  content: ""; position: absolute; top: 0; bottom: 0; width: 50.6%; z-index: 1;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, .42), transparent 14%,
+      rgba(255, 255, 255, .07) 48%, transparent 84%, rgba(0, 0, 0, .42)),
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, .18) 0 3px, transparent 3px 24px,
+      rgba(255, 255, 255, .05) 24px 27px, transparent 27px 48px),
+    linear-gradient(180deg, var(--curtain-1), var(--curtain-2));
+  backface-visibility: hidden;
 }
 .app-enter::before {
-  left: 0; box-shadow: 1px 0 0 var(--color-border);
-  animation: wb-enter-curtain-l 720ms var(--ease-out) both;
+  left: 0; transform-origin: left center;
+  border-right: 2px solid var(--curtain-edge);
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, .5),
+    inset -26px 0 46px color-mix(in srgb, var(--color-accent) 18%, transparent);
+  animation: wb-enter-curtain-l 1150ms cubic-bezier(.76, 0, .18, 1) both;
 }
 .app-enter::after {
-  right: 0; box-shadow: -1px 0 0 var(--color-border);
-  animation: wb-enter-curtain-r 720ms var(--ease-out) both;
+  right: 0; transform-origin: right center;
+  border-left: 2px solid var(--curtain-edge);
+  box-shadow: inset 0 0 90px rgba(0, 0, 0, .5),
+    inset 26px 0 46px color-mix(in srgb, var(--color-accent) 18%, transparent);
+  animation: wb-enter-curtain-r 1150ms cubic-bezier(.76, 0, .18, 1) both;
 }
+@keyframes wb-enter-curtain-l {
+  0%, 12% { transform: translateX(0) rotateY(0deg); }
+  100% { transform: translateX(-102%) rotateY(-17deg); }
+}
+@keyframes wb-enter-curtain-r {
+  0%, 12% { transform: translateX(0) rotateY(0deg); }
+  100% { transform: translateX(102%) rotateY(17deg); }
+}
+/* 舞台檐幕：下沿用重复径向蒙版切出扇贝形，比纯矩形更像「幕」 */
+.app-enter-valance {
+  position: absolute; left: 0; right: 0; top: 0; height: 92px; z-index: 3;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, .2) 0 3px, transparent 3px 24px,
+      rgba(255, 255, 255, .05) 24px 27px, transparent 27px 48px),
+    linear-gradient(180deg, var(--curtain-1), var(--curtain-2));
+  -webkit-mask-image: radial-gradient(circle at 18px 100%, transparent 17px, #000 18px);
+  mask-image: radial-gradient(circle at 18px 100%, transparent 17px, #000 18px);
+  -webkit-mask-size: 36px 100%;
+  mask-size: 36px 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .4);
+  animation: wb-enter-valance 1150ms cubic-bezier(.76, 0, .18, 1) both;
+}
+.app-enter-valance::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 20px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--curtain-edge) 30%,
+    var(--curtain-edge) 70%, transparent);
+  opacity: .65;
+}
+@keyframes wb-enter-valance {
+  0%, 12% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(-102%); opacity: 0; }
+}
+/* 中缝光带：先亮起，再随幕布拉开退场 */
 .app-enter-seam {
-  position: absolute; left: 50%; top: 0; bottom: 0; width: 2px;
-  background: var(--color-accent); transform: translateX(-50%);
-  animation: wb-enter-seam 560ms var(--ease-out) both;
+  position: absolute; left: 50%; top: 0; bottom: 0; width: 3px; margin-left: -1.5px;
+  z-index: 2;
+  background: linear-gradient(180deg, transparent, var(--curtain-edge) 16%,
+    #fff 50%, var(--curtain-edge) 84%, transparent);
+  box-shadow: 0 0 20px 5px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  animation: wb-enter-seam 900ms var(--ease-out) both;
 }
-@keyframes wb-enter-curtain-l { from { transform: translateX(0); } to { transform: translateX(-101%); } }
-@keyframes wb-enter-curtain-r { from { transform: translateX(0); } to { transform: translateX(101%); } }
 @keyframes wb-enter-seam {
-  from { opacity: .9; transform: translateX(-50%) scaleY(0); }
-  45% { opacity: .9; transform: translateX(-50%) scaleY(1); }
-  to { opacity: 0; transform: translateX(-50%) scaleY(1); }
+  0% { opacity: 0; transform: scaleY(.2); }
+  22% { opacity: 1; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(1); }
 }
-@keyframes wb-enter-rise {
-  from { opacity: 0; transform: translateY(16px) scale(.985); }
-  to { opacity: 1; transform: none; }
+/* 舞台光晕：只在两片幕布拉开后的中缝里透出来 */
+.app-enter-glow {
+  position: absolute; left: 50%; top: 46%; width: 120vmin; height: 120vmin;
+  z-index: 0;
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--color-accent) 26%, transparent) 0%, transparent 62%);
+  opacity: 0;
+  animation: wb-enter-glow 1350ms var(--ease-out) 180ms both;
 }
-.app.is-entering > .brandbar { animation: wb-enter-rise 620ms var(--ease-out) 120ms both; }
-.app.is-entering > .tabs { animation: wb-enter-rise 620ms var(--ease-out) 230ms both; }
-.app.is-entering > .page-stack { animation: wb-enter-rise 700ms var(--ease-out) 340ms both; }
+@keyframes wb-enter-glow {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.25); }
+  45% { opacity: .7; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.5); }
+}
+/* 内容不淡入：幕布开到位后只做一次轻微落位 + 页眉划线 */
+@keyframes wb-enter-settle {
+  from { transform: translateY(12px) scale(.992); }
+  to { transform: none; }
+}
+.app.is-entering > .brandbar { animation: wb-enter-settle 620ms var(--ease-out) 760ms both; }
+.app.is-entering > .tabs { animation: wb-enter-settle 620ms var(--ease-out) 840ms both; }
+.app.is-entering > .page-stack { animation: wb-enter-settle 700ms var(--ease-out) 920ms both; }
 .app.is-entering > .brandbar::after {
   content: ""; position: absolute; left: 0; bottom: -1px; width: 100%; height: 2px;
   background: linear-gradient(90deg, var(--color-accent), transparent 72%);
   transform: scaleX(0); transform-origin: left;
-  animation: wb-enter-line 700ms var(--ease-out) 420ms both;
+  animation: wb-enter-line 700ms var(--ease-out) 1040ms both;
 }
 @keyframes wb-enter-line { to { transform: scaleX(1); } }
 
@@ -1051,6 +1141,85 @@ body.wb-layer-open { overflow: hidden; }
   position: absolute; inset: 0; visibility: hidden; pointer-events: none;
 }
 .page-keepalive.is-active { position: relative; }
+
+/* ---------- 毛玻璃 / 数据层：壁纸适配 ----------
+   放在组件规则之后统一覆盖：所有承载数据 / 控件的面板都用
+   「半透明实底 + 背景模糊 + 强边框 + 双层投影 + 内高光」。
+   照片壁纸会透出一点颜色，但被 blur 压成柔和的底纹，内容边界始终清楚。 */
+.brandbar, .tabs, .card, .table, .data-rows, .toolbar, .mindmap-toolbar,
+.subtabs, .drawer, .empty, .tool-manage-motto, .tool-manage-bg {
+  -webkit-backdrop-filter: var(--surface-blur);
+  backdrop-filter: var(--surface-blur);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
+}
+.brandbar, .tabs { background-color: var(--surface-glass); }
+.card, .table, .data-rows, .toolbar, .mindmap-toolbar, .subtabs,
+.drawer, .empty, .tool-manage-motto, .tool-manage-bg { background-color: var(--surface-panel); }
+/* 登录卡与弹窗沿用更重的投影，保持「浮在最上层」的观感 */
+.login-wrap, .modal {
+  -webkit-backdrop-filter: var(--surface-blur);
+  backdrop-filter: var(--surface-blur);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-3), inset 0 1px 0 var(--edge-hi);
+}
+.login-wrap { background-color: var(--surface-panel); }
+.modal { background-color: var(--surface-glass); }
+
+/* ---------- 壁纸切换胶囊（左下角，与 blog-site 同一交互） ---------- */
+.wallpaper-fab {
+  position: fixed; left: 20px; bottom: 20px; z-index: var(--z-chrome);
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; min-height: 40px;
+  appearance: none; -webkit-appearance: none;
+  font-size: 13px; white-space: nowrap; color: var(--color-text);
+  background: var(--surface-glass); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  -webkit-backdrop-filter: var(--surface-blur);
+  backdrop-filter: var(--surface-blur);
+  box-shadow: var(--shadow-elevated);
+  transition: transform var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro), box-shadow var(--dur-micro);
+}
+.wallpaper-fab:hover {
+  transform: translateY(-2px); background: var(--surface-solid); box-shadow: var(--shadow-3);
+}
+.wallpaper-fab svg { width: 16px; height: 16px; flex: none; transition: transform var(--dur-base) var(--ease-out); }
+.wallpaper-fab:hover svg { transform: rotate(180deg); }
+.wallpaper-fab.is-busy svg { animation: wb-fab-spin .9s linear infinite; }
+@keyframes wb-fab-spin { to { transform: rotate(360deg); } }
+.wallpaper-fab:disabled { opacity: .7; cursor: wait; }
+
+/* ---------- 管理弹窗：背景设置 ---------- */
+.tool-manage-bg-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px;
+}
+.tool-manage-bg-head h3 {
+  font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0;
+}
+.tool-manage-bg-head p { margin: 4px 0 0; font-size: 12px; color: var(--color-muted); line-height: 1.6; }
+.tool-manage-bg-state {
+  flex: none; padding: 3px 10px; border-radius: var(--radius-pill);
+  font-size: 11px; letter-spacing: .1em;
+  background: var(--color-accent-soft); color: var(--color-accent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+.tool-manage-bg-state.is-solid {
+  background: var(--color-surface-3); color: var(--color-muted); border-color: var(--color-border);
+}
+.tool-manage-bg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 600px) {
+  .wallpaper-fab {
+    left: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 8px 12px; font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper-fab, .wallpaper-fab svg { transition: none !important; animation: none !important; }
+  .wallpaper-fab:hover { transform: none; }
+  .wallpaper-fab:hover svg { transform: none; }
+}
 
 /* ---------- responsive ---------- */
 @media (max-width: 1199px) {
@@ -1126,8 +1295,11 @@ body.wb-layer-open { overflow: hidden; }
   .login-orb { animation: none !important; opacity: .22; }
   .login-spark { animation: none !important; opacity: .5; }
   .login-wrap::after, .login-mark::before { display: none; }
-  /* 工作台入场幕布与标题划线直接停用；座右铭逐字动画落到静态最终态 */
+  /* 工作台入场幕布、落位与标题划线直接停用；座右铭逐字动画落到静态最终态 */
   .app-enter, .app.is-entering > .brandbar::after { display: none !important; }
+  .app.is-entering > .brandbar, .app.is-entering > .tabs, .app.is-entering > .page-stack {
+    animation: none !important; transform: none !important;
+  }
   .cockpit-motto-char { animation: none !important; opacity: 1; }
 }
 
@@ -1221,7 +1393,7 @@ body.wb-layer-open { overflow: hidden; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0;
-  background: var(--surface-panel); border: 1px solid var(--color-border-strong);
+  background: var(--surface-solid); border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm); color: var(--color-muted); cursor: pointer;
   transition: color var(--dur-micro), border-color var(--dur-micro), background-color var(--dur-micro), transform 90ms;
 }
@@ -1338,6 +1510,7 @@ body.wb-layer-open { overflow: hidden; }
   transition: background-color var(--dur-micro);
 }
 .data-row:last-child { border-bottom: 0; }
+.data-row:nth-child(even) { background: color-mix(in srgb, var(--color-surface-3) 34%, transparent); }
 .data-row:hover { background: var(--color-accent-soft); }
 .data-row-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .data-row-text strong { font-weight: 600; }
