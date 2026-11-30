@@ -102,7 +102,7 @@ export function Vault() {
   return (
     <div className="vault-view">
       <div className="vault-bar">
-        <span className="vault-bar-state"><LockIcon open /> 已解锁 · 空闲 5 分钟自动锁定</span>
+        <span className="vault-bar-state"><LockIcon open /> 已解锁</span>
         <div className="vault-bar-actions">
           <button type="button" className="btn btn-sm" onClick={() => setChangeOpen(true)}>修改口令</button>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => void doLock(false)}>
@@ -134,9 +134,10 @@ function VaultGate({ configured, onUnlocked }: { configured: boolean; onUnlocked
   }
   const title = mode === 'setup' ? '设置私档口令'
     : mode === 'reset' ? '重置私档口令' : '私档已锁定'
+  // 解锁态只留「私档已锁定」标题与输入框占位符，不再重复解释口令与锁定规则
   const lead = mode === 'setup' ? '设置一个独立于工作台的口令（至少 6 位，不能与工作台口令相同）'
     : mode === 'reset' ? '输入工作台访问口令重置；只清除口令，不会删除任何文件'
-      : '输入独立口令查看私档，其它工具仍可正常使用'
+      : ''
 
   const submit = async () => {
     if (busy) return
@@ -164,10 +165,10 @@ function VaultGate({ configured, onUnlocked }: { configured: boolean; onUnlocked
 
   return (
     <div className="vault-gate">
-      <div className="vault-gate-card card">
+      <div className={`vault-gate-card card${lead ? '' : ' no-lead'}`}>
         <div className="vault-gate-icon"><LockIcon /></div>
         <h2>{title}</h2>
-        <p className="login-lead">{lead}</p>
+        {lead && <p className="login-lead">{lead}</p>}
         <Field label={mode === 'reset' ? '工作台访问口令' : '私档口令'}>
           <div className="vault-input-row">
             <input ref={inputRef} className="input" type={reveal ? 'text' : 'password'}
@@ -197,7 +198,6 @@ function VaultGate({ configured, onUnlocked }: { configured: boolean; onUnlocked
           {mode !== 'unlock' && configuredNow &&
             <button type="button" className="link-btn" onClick={() => switchMode('unlock')}>返回解锁</button>}
         </div>
-        <p className="paste-hint">锁定时其它工具照常使用；空闲 5 分钟或手动锁定后需重新输入。</p>
       </div>
     </div>
   )

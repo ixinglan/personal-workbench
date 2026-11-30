@@ -30,6 +30,30 @@ function fetchFail(e: any): string {
   return raw || '连接失败，请检查服务是否运行'
 }
 
+/** 登录舞台：氛围层与卡片分层，入场动画只在首次挂载时播一次；装饰不吃事件、不进无障碍树。 */
+function LoginStage({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="login-stage">
+      <div className="login-atmos" aria-hidden="true">
+        <span className="login-orb login-orb-a" />
+        <span className="login-orb login-orb-b" />
+        <span className="login-orb login-orb-c" />
+        <span className="login-spark login-spark-a" />
+        <span className="login-spark login-spark-b" />
+        <span className="login-spark login-spark-c" />
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** 图标单独包一层：入场弹跳作用于容器，悬停的小幅歪头作用于图片，两条动画互不覆盖。 */
+function LoginMark() {
+  return <span className="login-mark" aria-hidden="true">
+    <img className="brand-mark" src="/favicon.svg" alt="" />
+  </span>
+}
+
 function AuthGate({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<any>(null)
   const [connError, setConnError] = useState('')
@@ -49,14 +73,16 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => { reload() }, [])
 
   if (connError) return (
-    <div className="login-wrap">
-      <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
-      <h1>个人工作台</h1>
-      <div className="field-error" role="alert">无法连接本地服务（{connError}）。请确认服务已启动</div>
-      <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
-    </div>
+    <LoginStage>
+      <div className="login-wrap">
+        <LoginMark />
+        <h1>个人工作台</h1>
+        <div className="field-error" role="alert">无法连接本地服务（{connError}）。请确认服务已启动</div>
+        <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
+      </div>
+    </LoginStage>
   )
-  if (!status) return <div className="login-loading" role="status">加载中…</div>
+  if (!status) return <LoginStage><div className="login-loading" role="status">加载中…</div></LoginStage>
   if (status.logged_in) return <>{children}</>
 
   const needsSetup = !!status.needs_setup
@@ -87,27 +113,28 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="login-wrap">
-      <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
-      <h1>{needsSetup ? '设置访问口令' : '个人工作台'}</h1>
-      <p className="login-lead">{needsSetup ? '首次启动，请设置一个至少 6 位的口令' : '请输入访问口令'}</p>
-      <input ref={inputRef} className={`input${fieldText ? ' is-invalid' : ''}`} type="password" placeholder="口令" value={password}
-        aria-invalid={!!fieldText} aria-describedby="auth-error" autoFocus
-        onChange={e => { setPassword(e.target.value); setError('') }}
-        onBlur={() => setTouched(true)}
-        onKeyDown={e => e.key === 'Enter' && submit()} />
-      <div id="auth-error" className="field-error" role="alert" hidden={!fieldText}>{fieldText}</div>
-      {fails >= 3 && <div className="field-error" role="alert">连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
-      {error && <div className="login-actions">
-        <button className="btn btn-sm" type="button" onClick={submit}>重试</button>
-        <button className="btn btn-sm" type="button" onClick={() => { setPassword(''); setError(''); inputRef.current?.focus() }}>清除输入</button>
-      </div>}
-      <button className="btn btn-primary login-submit" disabled={blocked}
-        data-busy={busy ? '' : undefined} aria-busy={busy} onClick={submit}>
-        {busy ? '⏳ 处理中…' : needsSetup ? '设置并进入' : '进入'}
-      </button>
-      <p className="paste-hint">口令保存在本地 SQLite，忘记需在运行目录重置</p>
-    </div>
+    <LoginStage>
+      <div className="login-wrap">
+        <LoginMark />
+        <h1>{needsSetup ? '设置访问口令' : '个人工作台'}</h1>
+        <p className="login-lead">{needsSetup ? '首次启动，请设置一个至少 6 位的口令' : '请输入访问口令'}</p>
+        <input ref={inputRef} className={`input${fieldText ? ' is-invalid' : ''}`} type="password" placeholder="口令" value={password}
+          aria-invalid={!!fieldText} aria-describedby="auth-error" autoFocus
+          onChange={e => { setPassword(e.target.value); setError('') }}
+          onBlur={() => setTouched(true)}
+          onKeyDown={e => e.key === 'Enter' && submit()} />
+        <div id="auth-error" className="field-error" role="alert" hidden={!fieldText}>{fieldText}</div>
+        {fails >= 3 && <div className="field-error" role="alert">连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
+        {error && <div className="login-actions">
+          <button className="btn btn-sm" type="button" onClick={submit}>重试</button>
+          <button className="btn btn-sm" type="button" onClick={() => { setPassword(''); setError(''); inputRef.current?.focus() }}>清除输入</button>
+        </div>}
+        <button className="btn btn-primary login-submit" disabled={blocked}
+          data-busy={busy ? '' : undefined} aria-busy={busy} onClick={submit}>
+          {busy ? '⏳ 处理中…' : needsSetup ? '设置并进入' : '进入'}
+        </button>
+      </div>
+    </LoginStage>
   )
 }
 

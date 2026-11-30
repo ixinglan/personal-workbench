@@ -742,16 +742,156 @@ body.wb-layer-open { overflow: hidden; }
 .toast.is-error { border-left-color: var(--color-danger); }
 .toast.is-error::before { content: "! "; }
 
-.login-wrap { max-width: 380px; margin: 14vh auto; position: relative; padding-left: 56px; }
-/* 登录页把同一枚图标放大，作为左侧视觉锚点（取代原来的空心 ▮▮ 装饰） */
-.login-wrap > .brand-mark {
-  position: absolute; left: -6px; top: -10px; width: 44px; height: 44px;
+/* ---------- 登录页：舞台 + 卡片 + 入场编排 ----------
+   节奏：柔光铺开 → 卡片模糊上浮 → 图标弹跳并扩散一圈光环 → 内容逐行错峰浮现 → 卡片掠过一道高光。
+   入场只播一次，之后仅保留极缓的光斑漂浮；颜色全部取自主题变量，亮 / 暗主题自动适配。 */
+.login-stage {
+  position: relative; z-index: var(--z-content); isolation: isolate;
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; place-items: center; padding: 32px 20px;
+  overflow: hidden;
 }
-.login-wrap h1 { font-family: var(--font-display-cn); font-size: var(--fs-3); font-weight: 600; margin-bottom: 8px; }
+.login-atmos { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.login-orb {
+  position: absolute; display: block; border-radius: 50%;
+  filter: blur(52px); opacity: 0;
+  animation: wb-orb-in 900ms var(--ease-out) both,
+             wb-orb-drift 22s ease-in-out 1000ms infinite alternate;
+}
+.login-orb-a {
+  width: 44vmin; height: 44vmin; left: -10vmin; top: 2vmin;
+  background: color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+.login-orb-b {
+  width: 38vmin; height: 38vmin; right: -8vmin; bottom: 0;
+  background: color-mix(in srgb, var(--color-danger) 32%, transparent);
+  animation-delay: 140ms, 1150ms;
+}
+.login-orb-c {
+  width: 30vmin; height: 30vmin; right: 18vmin; top: -12vmin;
+  background: color-mix(in srgb, var(--color-accent) 24%, transparent);
+  animation-delay: 260ms, 1300ms;
+}
+/* 四角星用矢量蒙版画出凹边，比 clip-path 的十字更像星芒；颜色仍由主题变量给 */
+.login-spark {
+  position: absolute; display: block; width: 15px; height: 15px; opacity: 0;
+  color: var(--color-accent); background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.8 7.2 16.8 11.2 24 12c-7.2.8-11.2 4.8-12 12C11.2 16.8 7.2 12.8 0 12 7.2 11.2 11.2 7.2 12 0Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.8 7.2 16.8 11.2 24 12c-7.2.8-11.2 4.8-12 12C11.2 16.8 7.2 12.8 0 12 7.2 11.2 11.2 7.2 12 0Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation: wb-spark-in 760ms cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.login-spark-a { left: 16%; top: 21%; animation-delay: 400ms; }
+.login-spark-b {
+  right: 17%; top: 29%; width: 10px; height: 10px;
+  color: var(--color-danger); --spark-op: .6; animation-delay: 520ms;
+}
+.login-spark-c {
+  left: 23%; bottom: 19%; width: 9px; height: 9px;
+  color: var(--color-text); --spark-op: .35; animation-delay: 620ms;
+}
+@keyframes wb-orb-in { from { opacity: 0; } to { opacity: .5; } }
+@keyframes wb-orb-drift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(3vmin, -2.5vmin, 0); }
+}
+@keyframes wb-spark-in {
+  from { opacity: 0; transform: scale(.2) rotate(-45deg); }
+  to { opacity: var(--spark-op, .75); transform: scale(1) rotate(0); }
+}
+
+.login-wrap {
+  position: relative; z-index: 1;
+  width: min(460px, 100%); margin: 0;
+  padding: 32px 30px 30px 104px;
+  border: 1px solid var(--color-border); border-radius: 18px;
+  background: color-mix(in srgb, var(--color-surface-2) 86%, transparent);
+  box-shadow: var(--shadow-3);
+  backdrop-filter: blur(16px) saturate(1.1);
+  overflow: hidden;
+  animation: wb-login-card 560ms var(--ease-out) both;
+}
+/* 一次性高光扫过卡面；停在画外，不会挡住内容或吃掉点击 */
+.login-wrap::after {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background: linear-gradient(108deg, transparent 38%, rgba(255, 255, 255, .16) 50%, transparent 62%);
+  transform: translateX(-110%);
+  animation: wb-login-sheen 1000ms var(--ease-out) 380ms both;
+}
+@keyframes wb-login-card {
+  from { opacity: 0; transform: translateY(22px) scale(.975); filter: blur(9px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+@keyframes wb-login-sheen {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(110%); }
+}
+
+/* 图标：弹簧式弹跳入场 + 一次性扩散光环；悬停时轻轻歪头 */
+.login-wrap > .login-mark {
+  /* span 默认 inline，静态定位时宽高会失效并把内部图标撑成整列宽；显式成块 */
+  display: block; position: absolute; left: 30px; top: 34px;
+  width: 52px; height: 52px;
+  animation: wb-login-pop 760ms cubic-bezier(.2, 1.35, .35, 1) 90ms both;
+}
+.login-mark .brand-mark {
+  width: 100%; height: 100%; border-radius: 15px;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.login-wrap:hover .login-mark .brand-mark { transform: rotate(-9deg) translateY(-2px); }
+.login-mark::before {
+  content: ""; position: absolute; inset: -6px; border-radius: 21px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 60%, transparent);
+  animation: wb-login-ring 820ms var(--ease-out) 300ms both;
+}
+@keyframes wb-login-pop {
+  from { opacity: 0; transform: scale(.35) rotate(-24deg); }
+  to { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes wb-login-ring {
+  from { opacity: .6; transform: scale(.65); }
+  to { opacity: 0; transform: scale(1.35); }
+}
+
+/* 内容逐行错峰：按 DOM 顺序给每个子元素一个递增的起始时间，隐藏的错误行不占视觉 */
+.login-wrap > *:not(.login-mark) {
+  animation: wb-login-rise 560ms var(--ease-out) both;
+  animation-delay: calc(140ms + var(--login-step, 0) * 65ms);
+}
+.login-wrap > :nth-child(2) { --login-step: 1; }
+.login-wrap > :nth-child(3) { --login-step: 2; }
+.login-wrap > :nth-child(4) { --login-step: 3; }
+.login-wrap > :nth-child(5) { --login-step: 4; }
+.login-wrap > :nth-child(6) { --login-step: 5; }
+.login-wrap > :nth-child(7) { --login-step: 6; }
+.login-wrap > :nth-child(8) { --login-step: 7; }
+.login-wrap > :nth-child(9) { --login-step: 8; }
+@keyframes wb-login-rise {
+  from { opacity: 0; transform: translateY(9px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+.login-wrap h1 {
+  position: relative; width: fit-content;
+  font-family: var(--font-display-cn); font-size: var(--fs-3); font-weight: 600;
+  margin-bottom: 14px;
+}
+/* 朱红短划线像校样上的一笔，随标题一起「写」出来 */
+.login-wrap h1::after {
+  content: ""; position: absolute; left: 0; bottom: 4px; width: 28px; height: 3px;
+  border-radius: 2px; background: var(--color-danger);
+  transform: scaleX(0); transform-origin: left;
+  animation: wb-login-underline 560ms var(--ease-out) 480ms both;
+}
+@keyframes wb-login-underline { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.login-lead { margin: 0 0 18px; color: var(--color-muted); font-size: var(--fs--1); }
 .login-wrap .input { width: 100%; margin: 12px 0; }
 .login-wrap .btn-primary { width: 100%; }
 /* 首屏「加载中」与失败后的「重试 / 清除输入」此前没有样式 */
-.login-loading { padding: 20vh 0; text-align: center; color: var(--color-muted); }
+.login-loading {
+  position: relative; z-index: 1; padding: 20vh 0;
+  text-align: center; color: var(--color-muted);
+  animation: wb-deco-in var(--dur-base) var(--ease-out) both;
+}
 .login-actions { display: flex; gap: 8px; margin-bottom: 12px; }
 .login-wrap > .btn-primary { margin-top: 12px; }
 
@@ -767,6 +907,8 @@ body.wb-layer-open { overflow: hidden; }
 .vault-gate-card h2 {
   font-family: var(--font-display-cn); font-size: var(--fs-2); font-weight: 600; margin-bottom: 8px;
 }
+/* 解锁态不再有说明行，标题自己补上原来由说明行撑开的间距 */
+.vault-gate-card.no-lead h2 { margin-bottom: 18px; }
 .vault-gate-card .login-lead { margin-bottom: 18px; }
 .vault-gate-card .field { margin-bottom: 12px; }
 .vault-input-row { display: flex; align-items: center; gap: 8px; }
@@ -778,7 +920,6 @@ body.wb-layer-open { overflow: hidden; }
   color: var(--color-accent); font-size: var(--fs--1);
 }
 .link-btn:hover { text-decoration: underline; }
-.vault-gate-card .paste-hint { margin-top: 14px; text-align: center; }
 .vault-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
@@ -870,8 +1011,10 @@ body.wb-layer-open { overflow: hidden; }
   /* 残影沿用抽屉的出场方向：普通弹窗下沉，捕获面板上收 */
   .wb-ghost.is-leaving > .modal:not(.palette) { animation: wb-drawer-down var(--dur-micro) var(--ease-out) both !important; }
   .wb-ghost.is-leaving > .modal.palette { animation: wb-palette-up var(--dur-micro) var(--ease-out) both !important; }
-  .login-wrap { padding-left: 0; margin: 10vh auto; }
-  .login-wrap > .brand-mark { position: static; width: 36px; height: 36px; margin-bottom: 12px; }
+  .login-wrap { padding: 26px 22px 24px; }
+  .login-wrap > .login-mark {
+    position: static; width: 44px; height: 44px; margin-bottom: 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -881,6 +1024,10 @@ body.wb-layer-open { overflow: hidden; }
   }
   .caret { transition: none !important; }
   .reveal { opacity: 1 !important; transform: none !important; }
+  /* 登录舞台降级为静态：关掉无限漂浮，避免 0.01ms 循环造成持续重绘 */
+  .login-orb { animation: none !important; opacity: .22; }
+  .login-spark { animation: none !important; opacity: .5; }
+  .login-wrap::after, .login-mark::before { display: none; }
 }
 
 /* ============================================================

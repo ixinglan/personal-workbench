@@ -1,35 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="wb-icon-title">
-  <title id="wb-icon-title">个人工作台 · 活字校样 / Living Proof</title>
+  <title id="wb-icon-title">工作台</title>
   <defs>
-    <linearGradient id="wb-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5B6A05"/>
-      <stop offset="1" stop-color="#394400"/>
+    <linearGradient id="wb-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7E9419"/>
+      <stop offset="1" stop-color="#43520A"/>
+    </linearGradient>
+    <linearGradient id="wb-paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F3F6E2"/>
     </linearGradient>
     <clipPath id="wb-clip">
-      <path d="M12 3H48L61 16V52A9 9 0 0 1 52 61H12A9 9 0 0 1 3 52V12A9 9 0 0 1 12 3Z"/>
+      <rect x="2" y="2" width="60" height="60" rx="19"/>
     </clipPath>
   </defs>
-  <!-- 切角深橄榄绿底 + 细网格：取自总览驾驶舱的纸面语言 -->
+
+  <!-- 圆润的深色底板，亮色 / 暗色标签栏里都站得住 -->
   <g clip-path="url(#wb-clip)">
-    <rect width="64" height="64" fill="url(#wb-bg)"/>
-    <path d="M0 16H64M0 32H64M0 48H64M16 0V64M32 0V64M48 0V64"
-          stroke="#FAFAF5" stroke-opacity=".08" stroke-width="1"/>
-    <path d="M45.5 5.5 58.5 18.5" stroke="#A83A26" stroke-width="2.5"
-          stroke-linecap="round" opacity=".95"/>
+    <rect x="2" y="2" width="60" height="60" fill="url(#wb-tile)"/>
+    <circle cx="12" cy="10" r="27" fill="#D8F24F" opacity=".14"/>
+    <circle cx="56" cy="58" r="24" fill="#A83A26" opacity=".16"/>
   </g>
-  <path d="M12 3H48L61 16V52A9 9 0 0 1 52 61H12A9 9 0 0 1 3 52V12A9 9 0 0 1 12 3Z"
-        fill="none" stroke="#2B3300" stroke-opacity=".45" stroke-width="1.5"/>
-  <!-- 校样纸：一张待批的活字校样 -->
-  <rect x="15" y="13" width="36" height="42" rx="4" fill="#101A0B" opacity=".18"/>
-  <rect x="14" y="11" width="36" height="42" rx="4" fill="#FAFAF5"/>
-  <rect x="14" y="11" width="36" height="42" rx="4" fill="none"
-        stroke="#1A1F1A" stroke-opacity=".10"/>
-  <g fill="#4E5C00">
-    <rect x="20" y="19" width="24" height="3" rx="1.5"/>
-    <rect x="20" y="26" width="24" height="3" rx="1.5" opacity=".72"/>
-    <rect x="20" y="33" width="16" height="3" rx="1.5" opacity=".42"/>
+  <rect x="2" y="2" width="60" height="60" rx="19" fill="none" stroke="#26310B" stroke-opacity=".55" stroke-width="2"/>
+
+  <!-- 歪着脑袋打招呼的校样纸：折角 + 眼睛 + 朱红对勾嘴 -->
+  <g transform="rotate(-8 32 32)">
+    <path d="M23 10H40L50 20V43A9 9 0 0 1 41 52H23A9 9 0 0 1 14 43V19A9 9 0 0 1 23 10Z"
+          fill="#14200A" opacity=".26" transform="translate(1.5 3)"/>
+    <path d="M23 10H40L50 20V43A9 9 0 0 1 41 52H23A9 9 0 0 1 14 43V19A9 9 0 0 1 23 10Z"
+          fill="url(#wb-paper)"/>
+    <path d="M40 10V20H50Z" fill="#D8F24F"/>
+    <path d="M40 10V20H50" fill="none" stroke="#B4CC33" stroke-width="1"/>
+    <ellipse cx="25.5" cy="30" rx="2.7" ry="3.5" fill="#26310B"/>
+    <ellipse cx="38.5" cy="30" rx="2.7" ry="3.5" fill="#26310B"/>
+    <circle cx="26.4" cy="28.9" r=".9" fill="#FFFFFF"/>
+    <circle cx="39.4" cy="28.9" r=".9" fill="#FFFFFF"/>
+    <circle cx="20.5" cy="38.5" r="2" fill="#F0A88E" opacity=".8"/>
+    <circle cx="43.5" cy="38.5" r="2" fill="#F0A88E" opacity=".8"/>
+    <path d="M24 38.5L28.5 43L40 31" fill="none" stroke="#A83A26" stroke-width="3.6"
+          stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <!-- 朱红校改勾：留给「Living Proof / 留下痕迹」的那一笔 -->
-  <path d="M21 43l6 6 17-19" fill="none" stroke="#A83A26" stroke-width="5"
-        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 两粒小星星：给静态图标留一点俏皮 -->
+  <path d="M10.5 8.5L12 12.4L15.9 13.9L12 15.4L10.5 19.3L9 15.4L5.1 13.9L9 12.4Z" fill="#D8F24F"/>
+  <path d="M54 46L55.1 48.9L58 50L55.1 51.1L54 54L52.9 51.1L50 50L52.9 48.9Z" fill="#FAFAF5" opacity=".9"/>
+  <circle cx="55" cy="12" r="1.8" fill="#FAFAF5" opacity=".75"/>
 </svg>
