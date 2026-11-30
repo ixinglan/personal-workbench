@@ -97,6 +97,10 @@ export const api = {
   vaultChange: (current: string, next: string) => request<any>('/auth/vault/change',
     { method: 'POST', body: JSON.stringify({ current_password: current, new_password: next }) }),
   vaultReset: (password: string) => request<any>('/auth/vault/reset', { method: 'POST', body: JSON.stringify({ password }) }),
+  /** 总览座右铭：走专用 settings 接口，settings 表不在通用 CRUD 白名单内 */
+  motto: () => request<{ value: string }>('/settings/motto'),
+  saveMotto: (value: string) => request<{ value: string }>('/settings/motto',
+    { method: 'PUT', body: JSON.stringify({ value }) }),
   list: <T = any>(table: string, params: Record<string, any> = {}) => {
     const qs = qsOf(params)
     return request<Page<T>>(`/data/${table}${qs ? '?' + qs : ''}`)

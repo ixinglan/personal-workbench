@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, backup, crud, export, files, vault
+from . import auth, backup, crud, export, files, site_settings, vault
 from .db import init_db
 from .settings import WEB_DIST
 
@@ -18,6 +18,8 @@ init_db()
 auth.seed_initial_password()
 
 app.include_router(auth.router)
+# /api/settings 独立于 /api/data，先注册以免与 crud 的 /{table}/{item_id} 通配路由混淆
+app.include_router(site_settings.router)
 app.include_router(crud.router)
 app.include_router(files.router)
 app.include_router(backup.router)

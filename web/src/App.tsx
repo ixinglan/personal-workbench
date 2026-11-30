@@ -54,8 +54,10 @@ function LoginMark() {
   </span>
 }
 
-function AuthGate({ children }: { children: React.ReactNode }) {
+function AuthGate({ children }: { children: (entering: boolean) => React.ReactNode }) {
   const [status, setStatus] = useState<any>(null)
+  // 只有刚通过口令校验才播工作台入场动画；刷新 / 已有会话直接打开时不重播
+  const [entering, setEntering] = useState(false)
   const [connError, setConnError] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -83,7 +85,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     </LoginStage>
   )
   if (!status) return <LoginStage><div className="login-loading" role="status">加载中…</div></LoginStage>
-  if (status.logged_in) return <>{children}</>
+  if (status.logged_in) return <>{children(entering)}</>
 
   const needsSetup = !!status.needs_setup
   const tooShort = needsSetup && password.length > 0 && password.length < 6
@@ -102,6 +104,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       if (status.needs_setup) { await api.setup(password); toast('口令已设置', 'ok') }
       else { await api.login(password); toast('已登录', 'ok') }
       setPassword(''); setFails(0)
+      setEntering(true)
       await reload()
     } catch (e: any) {
       const detail = fetchFail(e)
@@ -145,8 +148,15 @@ function applyThemeAttr(t: string) {
   if (meta) meta.content = t === 'dark' ? '#0F1210' : '#E7E9E0'
 }
 
-function Shell() {
+function Shell({ entering = false }: { entering?: boolean }) {
   const [tools, setTools] = useState<Tool[]>([])
+  // 幕布只用于入场那一次；动画跑完就卸载，不留在 DOM 里挡层级
+  const [showEnterVeil, setShowEnterVeil] = useState(entering)
+  useEffect(() => {
+    if (!showEnterVeil) return
+    const timer = window.setTimeout(() => setShowEnterVeil(false), 900)
+    return () => window.clearTimeout(timer)
+  }, [showEnterVeil])
   const [active, setActive] = useState<string>(() => safeStorage.get('wb.active') || '01')
   // 首屏主题由 index.html 的内联脚本决定（合并了手动选择 / 系统偏好），此处只读结果，避免两套逻辑漂移
   const [theme, setTheme] = useState<string>(() => document.documentElement.getAttribute('data-theme') || 'light')
@@ -407,7 +417,8 @@ function Shell() {
   }
 
   return (
-    <div className="app" ref={appRef}>
+    <div className={`app${entering ? ' is-entering' : ''}`} ref={appRef}>
+      {showEnterVeil && <div className="app-enter" aria-hidden="true"><i className="app-enter-seam" /></div>}
       <a className="skip-link" href="#main-content">跳到主内容</a>
       <header className="brandbar">
         <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
@@ -612,8 +623,28 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
   const [tools, setTools] = useState<Tool[]>([])
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
+  const [motto, setMotto] = useState('')
+  const [mottoSaved, setMottoSaved] = useState('')
+  const [mottoBusy, setMottoBusy] = useState(false)
   const loadTools = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items))
-  useEffect(() => { void loadTools() }, [])
+  useEffect(() => {
+    void loadTools()
+    api.motto().then(r => { setMotto(r.value || ''); setMottoSaved(r.value || '') }).catch(() => {})
+  }, [])
+
+  /** 座右铭保存后派发 wb-refresh，总览无论当前是否挂载都能同步 */
+  const saveMotto = async () => {
+    if (mottoBusy || motto === mottoSaved) return
+    setMottoBusy(true)
+    try {
+      const r = await api.saveMotto(motto)
+      const value = r.value || ''
+      setMotto(value); setMottoSaved(value)
+      toast('座右铭已更新')
+      window.dispatchEvent(new Event('wb-refresh'))
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setMottoBusy(false) }
+  }
 
   const toggle = async (t: Tool) => {
     try {
@@ -663,7 +694,29 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
   )
 
   return (
-    <Modal title="工具管理" onClose={onClose}>
+    <Modal title="工作台管理" onClose={onClose}>
+      <section className="tool-manage-motto">
+        <div className="tool-manage-motto-head">
+          <div>
+            <h3>总览座右铭</h3>
+            <p>每行一句，多句会在总览自动轮播；留空则显示引导语。</p>
+          </div>
+          <button type="button" className="btn btn-sm btn-primary"
+            disabled={mottoBusy || motto === mottoSaved} onClick={() => void saveMotto()}>
+            {mottoBusy ? '保存中…' : '保存'}
+          </button>
+        </div>
+        <textarea className="textarea" rows={3} maxLength={240} value={motto}
+          placeholder="把复杂的事做简单，把简单的事做久"
+          onChange={e => setMotto(e.target.value)}
+          onKeyDown={e => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void saveMotto() }
+          }} />
+        <div className="tool-manage-motto-foot">
+          <span>最多 6 句 · 共 240 字 · ⌘/Ctrl Enter 保存</span>
+          <span>{motto.length}/240{motto !== mottoSaved ? ' · 未保存' : ''}</span>
+        </div>
+      </section>
       <div className="tool-manage-list">
         {tools.map(t => (
           <div key={t.id}
@@ -686,5 +739,5 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
 }
 
 export default function App() {
-  return <AuthGate><Shell /></AuthGate>
+  return <AuthGate>{entering => <Shell entering={entering} />}</AuthGate>
 }

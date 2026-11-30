@@ -74,18 +74,37 @@ export function Dashboard() {
   const [data, setData] = useState<Overview | null>(null)
   const [tools, setTools] = useState<any[]>([])
   const [failed, setFailed] = useState(false)
+  const [motto, setMotto] = useState('')
+  const [mottoIndex, setMottoIndex] = useState(0)
 
   useEffect(() => {
     const load = () => {
       api.overview().then(r => { setData(r); setFailed(false) })
         .catch(() => { setData(null); setFailed(true) })
       api.list('tools', { size: 50 }).then(r => setTools(r.items || [])).catch(() => {})
+      // 「管理」里保存座右铭后会派发 wb-refresh，这里跟着刷新
+      api.motto().then(r => setMotto(r.value || '')).catch(() => {})
     }
     load()
     // ⌘K 捕获、tab 显隐变更后同步刷新总览数字
     window.addEventListener('wb-refresh', load)
     return () => window.removeEventListener('wb-refresh', load)
   }, [])
+
+  // 每行一句：多句时缓慢轮播；减少动态效果偏好下固定展示第一句
+  const mottoLines = motto.split('\n').map(s => s.trim()).filter(Boolean)
+  useEffect(() => {
+    const count = motto.split('\n').filter(s => s.trim()).length
+    const reduceMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (count < 2 || reduceMotion) {
+      setMottoIndex(0)
+      return
+    }
+    const timer = window.setInterval(() => setMottoIndex(i => (i + 1) % count), 8000)
+    return () => window.clearInterval(timer)
+  }, [motto])
+  const mottoAt = mottoLines.length ? mottoIndex % mottoLines.length : 0
 
   const d = data
   // 显示与计算统一用服务端日期，避免两端时区不一致
@@ -125,7 +144,6 @@ export function Dashboard() {
         <section className="dash-cockpit" aria-label="今日概览">
           <div className="cockpit-top">
             <div className="cockpit-date">
-              <span className="cockpit-kicker">WORKSPACE · DAILY BRIEF</span>
               <div className="cockpit-day">{String(day).padStart(2, '0')}</div>
               <div className="cockpit-meta">{year} / {MONTHS[month - 1]} · {weekday}</div>
             </div>
@@ -150,6 +168,25 @@ export function Dashboard() {
                   onClick={() => window.dispatchEvent(new Event('wb-refresh'))}>重试</button>}
               </div>
             </div>
+          </div>
+          <div className="cockpit-motto" aria-label="座右铭">
+            <span className="cockpit-motto-quote" aria-hidden="true">“</span>
+            <div className="cockpit-motto-main">
+              <span className="cockpit-motto-label">MOTTO · 座右铭</span>
+              {mottoLines.length ? (
+                <p className="cockpit-motto-text" key={`${motto}-${mottoAt}`}>
+                  {Array.from(mottoLines[mottoAt]).map((ch, i) => (
+                    <span className="cockpit-motto-char" key={i}
+                      style={{ '--i': i } as React.CSSProperties}>{ch === ' ' ? '\u00A0' : ch}</span>
+                  ))}
+                </p>
+              ) : (
+                <p className="cockpit-motto-text is-empty">在「管理」里写一句今天想记住的话</p>
+              )}
+            </div>
+            {mottoLines.length > 1 && <div className="cockpit-motto-dots" aria-hidden="true">
+              {mottoLines.map((_, i) => <i key={i} className={i === mottoAt ? 'is-active' : ''} />)}
+            </div>}
           </div>
           <div className="cockpit-metrics">
             <div className="cockpit-metric is-danger"><span>超期待办</span><strong>{d?.overdue ?? '—'}</strong><small>优先处理</small></div>
