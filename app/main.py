@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (auth, background, backup, crud, drafts, export, files,
+from . import (auth, background, backup, crud, drafts, export, files, notebook,
                site_settings, vault, vault_credentials)
 from .db import init_db
 from .settings import WEB_DIST
@@ -26,6 +26,8 @@ app.include_router(background.router)
 # 草稿转正 / 密码本都独立于 /api/data，同样先于通配 CRUD 注册
 app.include_router(drafts.router)
 app.include_router(vault_credentials.router)
+# 笔记本目录 / 笔记 / 图片检索独立于 /api/data，同样先于通配 CRUD 注册
+app.include_router(notebook.router)
 app.include_router(crud.router)
 app.include_router(files.router)
 app.include_router(backup.router)

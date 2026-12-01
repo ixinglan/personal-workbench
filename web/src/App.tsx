@@ -14,12 +14,13 @@ import { Mindmaps } from './tools/Mindmaps'
 import { Vault } from './tools/Vault'
 import { Reports } from './tools/Reports'
 import { Sites } from './tools/Sites'
+import { Notebook } from './tools/Notebook'
 import { refreshWallpaper, resetWallpaper, setWallpaperMode, wallpaperMode } from './wallpaper'
 
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
   composite: Notes, board: Tasks, timeline: Deployments, vault: Vault,
-  report: Reports, sites: Sites,
+  report: Reports, sites: Sites, notebook: Notebook,
 }
 
 /** 网络/服务失败统一文案；业务错误保留后端 detail。 */

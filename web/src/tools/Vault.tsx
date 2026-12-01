@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { EyeIcon, Field, LockIcon, Modal, Subtabs, toast } from '../components'
+import { EyeIcon, Field, LockIcon, Modal, Subtabs, toast, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
 import { VaultPasswords } from './VaultPasswords'
 
@@ -27,8 +27,10 @@ export function Vault() {
   const [state, setState] = useState<State>('checking')
   const [configured, setConfigured] = useState(true)
   const [changeOpen, setChangeOpen] = useState(false)
-  // 文件 / 密码本共用解锁门禁；锁定态整块卸载，明文不留在内存里
-  const [tab, setTab] = useState<'files' | 'passwords'>('files')
+  // 文件 / 密码本共用解锁门禁；锁定态整块卸载，明文不留在内存里。
+  // 子标签与其它工具页一样持久化：刷新或切走再回来仍停在用户上次选择的那一项
+  const [tab, setTab] = usePersistedState<'files' | 'passwords'>(
+    'wb.ui.v1.vault.tab', 'files', persistedValue.oneOf('files', 'passwords'))
 
   const apply = useCallback((unlocked: boolean) => {
     setState(unlocked ? 'unlocked' : 'locked')

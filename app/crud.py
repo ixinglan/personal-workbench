@@ -31,6 +31,8 @@ _CONTENT_FIELDS = {
     "deployment_steps": ["command", "expected", "actual", "note", "images"],
     "work_reports": ["content"],
     "week_reports": ["content"],
+    # 笔记本正文里的内嵌图片同样受引用保护，避免被孤儿回收误删
+    "notebook_notes": ["content"],
 }
 
 # 服务端生成/只读列：客户端提交的整条记录快照不能覆盖它们，否则可伪造时间、
@@ -43,7 +45,8 @@ _SERVER_COLUMNS = {
 }
 # 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）；
 # 密码本只能通过 app/vault_credentials.py，且已不在 DATA_TABLES 中（这里是纵深防御）
-_PROTECTED_TABLES = {"files", "groups", "settings", "sessions", "vault_sessions", "vault_credentials"}
+_PROTECTED_TABLES = {"files", "groups", "settings", "sessions", "vault_sessions",
+                     "vault_credentials", "notebook_folders", "notebook_notes"}
 _FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
 # 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
 _IMG_GRACE_HOURS = 24
@@ -253,10 +256,12 @@ def overview(request: Request, _=Depends(require_auth)):
 
 @router.get("/todos/view/{scope}")
 def todos_view(scope: str, request: Request, _=Depends(require_auth)):
-    """按 7 日窗口划分 recent / history，并按当前 tab 在服务端分页。
+    """按 7 日窗口划分 recent / history，并按当前 tab + 标签在服务端分页。
 
     排序口径与改造前的本地分桶一致：未完成按逾期 → 今天 → 未来 → 无截止日，
     桶内截止日正序、同日创建时间倒序；已完成按完成时间倒序。
+    标签按 token 精确匹配；各维度计数都排除自身筛选：tab 计数带 q / tag，
+    标签计数带 tab 但不带 q / tag（与其它工具 meta 的口径一致）。
     """
     if scope not in ("personal", "work"):
         raise HTTPException(400, "归属不合法")
@@ -270,18 +275,26 @@ def todos_view(scope: str, request: Request, _=Depends(require_auth)):
     if tab not in ("open", "recent", "history"):
         raise HTTPException(400, "未知的待办分类")
     q = str(params.pop("q", "") or "").strip()
+    tag = str(params.pop("tag", "") or "").strip()
     cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
     today = date.today().isoformat()
     # cutoff / today 由服务端按固定格式生成，写进 SQL 字面量没有注入风险
-    base_where = [f"{SCOPE_EXPR}=?"]
-    base_values = [scope]
+    scope_where, scope_values = [f"{SCOPE_EXPR}=?"], [scope]
+    # tab 计数口径：归属 + 搜索词 + 选中标签，唯独不含 tab 自身
+    dim_where, dim_values = list(scope_where), list(scope_values)
     if q:
-        base_where.append("LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\'")
-        base_values.append(f"%{_like_escape(q.lower())}%")
+        needle = f"%{_like_escape(q.lower())}%"
+        dim_where.append(
+            "(LOWER(COALESCE(title,'')) LIKE ? ESCAPE '\\' "
+            "OR LOWER(COALESCE(tags,'')) LIKE ? ESCAPE '\\')"
+        )
+        dim_values.extend([needle, needle])
+    if tag:
+        dim_where.append(f"{_TAG_TOKEN_EXPR} LIKE ? ESCAPE '\\'")
+        dim_values.append(f"%,{_like_escape(tag)},%")
 
-    where, values = list(base_where), list(base_values)
     if tab == "open":
-        where.append("status!='done'")
+        tab_where, tab_values = ["status!='done'"], []
         order = (
             f"CASE WHEN COALESCE(due_date,'')='' THEN 3 "
             f"WHEN substr(due_date,1,10)<'{today}' THEN 0 "
@@ -291,11 +304,21 @@ def todos_view(scope: str, request: Request, _=Depends(require_auth)):
         )
     else:
         cmp = ">=" if tab == "recent" else "<"
-        where.append(f"status='done' AND COALESCE(completed_at,''){cmp}?")
-        values.append(cutoff)
+        tab_where = [f"status='done' AND COALESCE(completed_at,''){cmp}?"]
+        tab_values = [cutoff]
         order = "COALESCE(completed_at,'') DESC, COALESCE(created_at,'') DESC, rowid DESC"
-    clause = " WHERE " + " AND ".join(where)
-    base_clause = " WHERE " + " AND ".join(base_where)
+
+    list_where, list_values = dim_where + tab_where, dim_values + tab_values
+    clause = " WHERE " + " AND ".join(list_where)
+    dim_clause = " WHERE " + " AND ".join(dim_where)
+    # 标签栏维度：归属 + 当前 tab；不受搜索词与选中标签影响，选中标签后仍能看清其它标签
+    facet_where, facet_values = scope_where + tab_where, scope_values + tab_values
+    facet_clause = " WHERE " + " AND ".join(facet_where)
+    scope_clause = " WHERE " + " AND ".join(scope_where)
+
+    def tag_tokens(raw):
+        return {t for t in re.split(r"[,，\s]+", raw or "") if t}
+
     conn = connect()
     try:
         counts = conn.execute(
@@ -304,14 +327,27 @@ def todos_view(scope: str, request: Request, _=Depends(require_auth)):
             f"SUM(CASE WHEN status='done' AND COALESCE(completed_at,'')>='{cutoff}' "
             "THEN 1 ELSE 0 END) AS recent, "
             f"SUM(CASE WHEN status='done' AND COALESCE(completed_at,'')<'{cutoff}' "
-            f"THEN 1 ELSE 0 END) AS history FROM todos{base_clause}",
-            base_values,
+            f"THEN 1 ELSE 0 END) AS history FROM todos{dim_clause}",
+            dim_values,
         ).fetchone()
-        total = conn.execute(f"SELECT COUNT(*) FROM todos{clause}", values).fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) FROM todos{clause}", list_values).fetchone()[0]
         rows = conn.execute(
             f"SELECT * FROM todos{clause} ORDER BY {order} LIMIT ? OFFSET ?",
-            values + [size, (page - 1) * size],
+            list_values + [size, (page - 1) * size],
         ).fetchall()
+        # 标签计数随 tab 动态变化；候选库按归属维护（个人 / 工作互不串标签）
+        facet_rows = conn.execute(
+            f"SELECT COALESCE(tags,'') AS t FROM todos{facet_clause}", facet_values
+        ).fetchall()
+        tags = {}
+        for r in facet_rows:
+            for t in tag_tokens(r["t"]):
+                tags[t] = tags.get(t, 0) + 1
+        all_tags = set()
+        for r in conn.execute(
+            f"SELECT COALESCE(tags,'') AS t FROM todos{scope_clause}", scope_values
+        ):
+            all_tags |= tag_tokens(r["t"])
         return {
             "items": rows_to_dicts(rows),
             "total": total,
@@ -324,6 +360,10 @@ def todos_view(scope: str, request: Request, _=Depends(require_auth)):
                 "recent": int(counts["recent"] or 0),
                 "history": int(counts["history"] or 0),
             },
+            "tags": tags,
+            "all_tags": sorted(all_tags),
+            # 标签栏「全部」的计数：当前 tab 下的总条数（不含搜索词 / 标签）
+            "tag_total": len(facet_rows),
         }
     finally:
         conn.close()
@@ -588,7 +628,7 @@ _SEARCH_COLS = {
     "sites": ("name", "url", "local_path", "username", "tags", "note"),
     "deployments": ("title", "target", "version", "tags"),
     "tasks": ("title",),
-    "todos": ("title",),
+    "todos": ("title", "tags"),
     "mindmaps": ("title",),
 }
 # 与前端 parseTags 一致：中英文逗号 / 空白都是分隔符，按 token 精确匹配而非子串

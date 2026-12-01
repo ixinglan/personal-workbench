@@ -130,9 +130,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   }
 
   return (
-    <div className={`layout${tab === 'excerpt' ? ' layout--drafts' : ''}`}>
-      {/* 速记草稿只在「未整理」出现：转正后直接复用这里的 reload 刷新摘录列表 */}
-      {tab === 'excerpt' && <DraftPanel onPromote={reload} />}
+    <div className="layout">
       <div className="main-col">
         <div className="toolbar">
           <input className="input" placeholder="搜索摘录" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
@@ -148,6 +146,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
               <button type="button" className="sel-item" onClick={() => void runExport('pdf')}>PDF</button>
             </Popover>}
           </div>
+          {/* 速记草稿只在「未整理」出现：常驻只有一个工具栏按钮，面板悬浮不占列表；
+              转正后直接复用这里的 reload 刷新摘录列表 */}
+          {tab === 'excerpt' && <DraftPanel onPromote={reload} />}
           <button className="btn btn-primary" aria-label="新建摘录" title="新建摘录" onClick={openNew}>＋ 新建</button>
         </div>
         <TagTabs key={scope} tags={scopeTabTags} counts={tagCounts} total={meta.total} active={activeTag}

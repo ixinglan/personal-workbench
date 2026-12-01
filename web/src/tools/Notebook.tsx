@@ -1,0 +1,1044 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Confirm, Field, Modal, MoreMenu, Select, toast, usePersistedState, persistedValue } from '../components'
+import { renderMarkdown } from '../FileLibrary'
+import {
+  notebookApi, type NbFolder, type NbImage, type NbNote, type NbNoteDetail,
+} from '../notebookApi'
+import '../notebook.css'
+
+/* 三栏笔记本。UI 选择全部按 wb.ui.v1.notebook.* 记忆：目录、选中笔记、排序、
+ * 搜索词、折叠、列宽、查看模式，刷新与切走再回来都恢复原样。 */
+
+const ALL = 'all'
+const NONE = '__none__'
+const RECENT = '__recent__'
+const RECENT_LIMIT = 20
+const DEFAULT_WIDTHS = { folders: 216, list: 300 }
+const FOLDER_LIMIT = { min: 168, max: 360 }
+const LIST_LIMIT = { min: 220, max: 460 }
+
+type SortKey = 'created' | 'updated' | 'title' | 'custom'
+type SortDir = 'asc' | 'desc'
+type Mode = 'source' | 'rendered'
+type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
+type Draft = { id: string; title: string; content: string }
+type DropMark = { id: string; position: 'before' | 'after' } | null
+type ConfirmSpec = { text: string; confirmText?: string; action: () => Promise<void> }
+type FolderForm = { id?: string; name: string; parentId: string }
+
+const SORT_OPTIONS = [
+  { value: 'updated', label: '更新时间' },
+  { value: 'created', label: '创建时间' },
+  { value: 'title', label: '名称' },
+  { value: 'custom', label: '自定义' },
+]
+
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n))
+const shortTime = (s?: string) => (s || '').slice(5, 16).replace('T', ' ')
+const fullTime = (s?: string) => (s || '').slice(0, 16).replace('T', ' ') || '—'
+const noteTitle = (n?: { title?: string } | null) => n?.title?.trim() || '无标题笔记'
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+const mdAlt = (name: string) => name.replace(/[\[\]()\r\n]/g, ' ').trim().slice(0, 80) || '图片'
+
+/** 分隔条：指针拖拽（含触屏）、双击复位、方向键微调；宽度按像素持久化。 */
+function Splitter({ label, value, min, max, defaultValue, onChange }: {
+  label: string
+  value: number
+  min: number
+  max: number
+  defaultValue: number
+  onChange: (v: number) => void
+}) {
+  const [active, setActive] = useState(false)
+  const dragging = useRef(false)
+  const origin = useRef({ x: 0, v: 0 })
+  const finish = () => {
+    if (!dragging.current) return
+    dragging.current = false
+    setActive(false)
+    document.body.classList.remove('nb-resizing')
+  }
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label={label}
+      aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} tabIndex={0}
+      className={`nb-splitter ${active ? 'is-active' : ''}`}
+      title="拖动调整宽度 · 双击恢复默认 · 方向键微调"
+      onPointerDown={e => {
+        if (e.button !== 0) return
+        dragging.current = true
+        origin.current = { x: e.clientX, v: value }
+        e.currentTarget.setPointerCapture(e.pointerId)
+        setActive(true)
+        document.body.classList.add('nb-resizing')
+      }}
+      onPointerMove={e => {
+        if (!dragging.current) return
+        onChange(clamp(origin.current.v + e.clientX - origin.current.x, min, max))
+      }}
+      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onDoubleClick={() => onChange(defaultValue)}
+      onKeyDown={e => {
+        const step = e.shiftKey ? 40 : 12
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault()
+          onChange(clamp(value + (e.key === 'ArrowLeft' ? -step : step), min, max))
+        } else if (e.key === 'Home' || e.key === 'Enter') {
+          e.preventDefault()
+          onChange(defaultValue)
+        }
+      }} />
+  )
+}
+
+/** 排版视图：复用资料库那套 marked + DOMPurify 清洗后的渲染结果。 */
+function MarkdownView({ src }: { src: string }) {
+  const [html, setHtml] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    setError('')
+    renderMarkdown(src)
+      .then(h => { if (alive) setHtml(h) })
+      .catch(() => { if (alive) setError('预览渲染失败，请切回源码查看') })
+    return () => { alive = false }
+  }, [src])
+  if (error) return <div className="nb-empty"><strong>预览不可用</strong><span className="nb-empty-hint">{error}</span></div>
+  return <article className="markdown-preview" dangerouslySetInnerHTML={{ __html: html }} />
+}
+
+/** 从资料库插入已有图片：名称检索由服务端模糊匹配，私档在 SQL 层硬排除。 */
+function ImagePicker({ onClose, onPick }: {
+  onClose: () => void
+  onPick: (img: NbImage) => void
+}) {
+  const [q, setQ] = useState('')
+  const [items, setItems] = useState<NbImage[]>([])
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let alive = true
+    setLoading(true)
+    const timer = window.setTimeout(() => {
+      notebookApi.images(q)
+        .then(list => { if (alive) { setItems(list); setLoading(false) } })
+        .catch((e: any) => { if (alive) { setLoading(false); toast(e?.message || '检索失败', 'error') } })
+    }, 180)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [q])
+  return (
+    <Modal title="插入资料库图片" onClose={onClose} className="nb-picker-modal">
+      <p className="nb-picker-note">只检索资料库与工作资料库的图片，私档不可引用；输入名称可快速定位，点击图片即插入当前笔记。</p>
+      <div className="nb-search" style={{ marginBottom: 10 }}>
+        <input className="input" placeholder="按名称检索图片…" value={q}
+          onChange={e => setQ(e.target.value)} aria-label="按名称检索图片" />
+        {q && <button type="button" className="nb-search-clear" aria-label="清空检索"
+          onClick={() => setQ('')}>✕</button>}
+      </div>
+      <div className="nb-picker-grid">
+        {loading ? <div className="nb-picker-loading">正在检索…</div>
+          : items.length === 0 ? <div className="nb-picker-empty">没有匹配的图片</div>
+            : items.map(im => (
+              <button type="button" key={im.id} className="nb-picker-item" title={im.name}
+                onClick={() => { onPick(im); onClose() }}>
+                <img src={im.url} alt={im.alt} loading="lazy" />
+                <span className="nb-picker-name">{im.name}</span>
+                <span className="nb-picker-lib">{im.library_type === 'work_library' ? '工作资料库' : '资料库'}</span>
+              </button>
+            ))}
+      </div>
+      <div className="modal-foot"><button className="btn" onClick={onClose}>关闭</button></div>
+    </Modal>
+  )
+}
+
+export function Notebook() {
+  /* ---------- 需要记住的 UI 状态 ---------- */
+  const [folderKey, setFolderKey] = usePersistedState('wb.ui.v1.notebook.folder', ALL, persistedValue.text(80))
+  const [selectedId, setSelectedId] = usePersistedState('wb.ui.v1.notebook.note', '', persistedValue.text(80))
+  const [sortKey, setSortKey] = usePersistedState<SortKey>('wb.ui.v1.notebook.sort', 'updated',
+    persistedValue.oneOf('created', 'updated', 'title', 'custom'))
+  const [sortDir, setSortDir] = usePersistedState<SortDir>('wb.ui.v1.notebook.sortDir', 'desc',
+    persistedValue.oneOf('asc', 'desc'))
+  const [q, setQ] = usePersistedState('wb.ui.v1.notebook.q', '', persistedValue.text(200))
+  const [mode, setMode] = usePersistedState<Mode>('wb.ui.v1.notebook.mode', 'source',
+    persistedValue.oneOf('source', 'rendered'))
+  const [collapsed, setCollapsed] = usePersistedState<Record<string, boolean>>(
+    'wb.ui.v1.notebook.collapsed', {},
+    v => isRecord(v) && Object.values(v).every(x => typeof x === 'boolean'))
+  const [widths, setWidths] = usePersistedState('wb.ui.v1.notebook.widths', DEFAULT_WIDTHS,
+    v => isRecord(v) && typeof v.folders === 'number' && typeof v.list === 'number'
+      && Number.isFinite(v.folders) && Number.isFinite(v.list)
+      && v.folders >= 100 && v.folders <= 600 && v.list >= 120 && v.list <= 700)
+
+  /* ---------- 数据 ---------- */
+  const [folders, setFolders] = useState<NbFolder[]>([])
+  const [notes, setNotes] = useState<NbNote[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [loadErr, setLoadErr] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [detail, setDetail] = useState<NbNoteDetail | null>(null)
+  const [noteLoading, setNoteLoading] = useState(false)
+  const [saveState, setSaveState] = useState<SaveState>('idle')
+  const [lastSavedAt, setLastSavedAt] = useState('')
+  const [uploading, setUploading] = useState('')
+  const [dragFiles, setDragFiles] = useState(false)
+
+  /* ---------- 弹窗与拖拽态 ---------- */
+  const [confirm, setConfirm] = useState<ConfirmSpec | null>(null)
+  const [folderForm, setFolderForm] = useState<FolderForm | null>(null)
+  const [moveId, setMoveId] = useState<string | null>(null)
+  const [picker, setPicker] = useState(false)
+  const [dragFolder, setDragFolder] = useState<string | null>(null)
+  const [dropFolder, setDropFolder] = useState<DropMark>(null)
+  const [dragNote, setDragNote] = useState<string | null>(null)
+  const [dropNote, setDropNote] = useState<DropMark>(null)
+
+  const titleRef = useRef<HTMLInputElement>(null)
+  const sourceRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const draftRef = useRef<Draft | null>(null)
+  const savedRef = useRef<Draft | null>(null)
+  const savingRef = useRef(false)
+  const pendingRef = useRef(false)
+  const timerRef = useRef<number | undefined>(undefined)
+  const firstDirtyRef = useRef(0)
+  const aliveRef = useRef(true)
+  const openSeqRef = useRef(0)
+  const focusTitleRef = useRef(false)
+  const flushRef = useRef<() => Promise<void>>(async () => {})
+  const errorNotifiedRef = useRef(false)
+  // 已删除的笔记：作废所有在途 / 待重试的自动保存，不再对不存在的记录发请求
+  const deletedRef = useRef<Set<string>>(new Set())
+  // 快速连点两篇笔记时，只有最后一次切换生效
+  const switchSeqRef = useRef(0)
+  // 结构写操作后重新拉全量，旧响应不得覆盖新数据
+  const stateReqRef = useRef(0)
+
+  const loadState = useCallback(async () => {
+    const req = ++stateReqRef.current
+    try {
+      const s = await notebookApi.state()
+      if (!aliveRef.current || req !== stateReqRef.current) return
+      setFolders(s.folders)
+      // 这次请求可能早于刚完成的自动保存：本地时间戳更新时保留新标题 / 摘要，
+      // 但不在此恢复服务端已删除的笔记（只遍历服务端返回的列表）。
+      setNotes(prev => {
+        const local = new Map(prev.map(n => [n.id, n]))
+        return s.notes.map(n => {
+          const cur = local.get(n.id)
+          return cur && String(cur.updated_at) > String(n.updated_at)
+            ? {
+              ...n, title: cur.title, summary: cur.summary, updated_at: cur.updated_at,
+              folder_id: cur.folder_id, sort_order: cur.sort_order,
+            }
+            : n
+        })
+      })
+      setLoadErr('')
+    } catch (e: any) {
+      if (aliveRef.current && req === stateReqRef.current) setLoadErr(e?.message || '笔记本加载失败')
+    } finally {
+      if (aliveRef.current && req === stateReqRef.current) setLoaded(true)
+    }
+  }, [])
+  useEffect(() => { void loadState() }, [loadState])
+  useEffect(() => {
+    window.addEventListener('wb-refresh', loadState)
+    return () => window.removeEventListener('wb-refresh', loadState)
+  }, [loadState])
+
+  /* ---------- 实时保存：防抖 650ms、连续输入最长约 3.2s 强制落盘、串行不覆盖 ---------- */
+  const flush = useCallback(async (): Promise<void> => {
+    if (savingRef.current) { pendingRef.current = true; return }
+    const initial = draftRef.current
+    if (!initial?.id) return
+    savingRef.current = true
+    pendingRef.current = false
+    try {
+      // 一次请求在途时用户继续输入：循环用最新内容再存一次，旧响应不会覆盖新内容
+      for (let guard = 0; guard < 50; guard++) {
+        const cur = draftRef.current
+        if (!cur || cur.id !== initial.id || deletedRef.current.has(cur.id)) break
+        if (savedRef.current?.id === cur.id
+          && savedRef.current.title === cur.title && savedRef.current.content === cur.content) break
+        if (aliveRef.current) setSaveState('saving')
+        const res = await notebookApi.saveNote(cur.id, { title: cur.title, content: cur.content })
+        savedRef.current = cur
+        errorNotifiedRef.current = false
+        if (aliveRef.current) {
+          // 以服务端返回值为准：别处移动过笔记时，归属与序号也能一起对齐
+          setNotes(prev => prev.map(n => n.id === cur.id
+            ? {
+              ...n, title: res.title, folder_id: res.folder_id, sort_order: res.sort_order,
+              updated_at: res.updated_at, summary: res.summary,
+            } : n))
+          setDetail(prev => prev && prev.id === cur.id
+            ? {
+              ...prev, title: res.title, content: cur.content, folder_id: res.folder_id,
+              sort_order: res.sort_order, updated_at: res.updated_at,
+            } : prev)
+          setLastSavedAt(res.updated_at)
+        }
+        const latest = draftRef.current
+        if (!latest || latest.id !== cur.id
+          || (latest.title === cur.title && latest.content === cur.content)) break
+      }
+      if (aliveRef.current) setSaveState(prev => prev === 'saving' ? 'saved' : prev)
+    } catch (e: any) {
+      if (aliveRef.current) {
+        // 与删除并发时 PATCH 可能晚于 DELETE 返回 404：笔记已不存在，静默收场
+        if (deletedRef.current.has(initial.id)) {
+          setSaveState('idle')
+        } else {
+          setSaveState('error')
+          if (!errorNotifiedRef.current) {
+            errorNotifiedRef.current = true
+            toast('自动保存失败：' + (e?.message || '稍后会自动重试'), 'error')
+          }
+          window.clearTimeout(timerRef.current)
+          timerRef.current = window.setTimeout(() => void flushRef.current(), 3000)
+        }
+      }
+    } finally {
+      savingRef.current = false
+      if (pendingRef.current && draftRef.current?.id) {
+        pendingRef.current = false
+        window.setTimeout(() => void flushRef.current(), 0)
+      }
+    }
+  }, [])
+  flushRef.current = flush
+
+  const scheduleSave = useCallback(() => {
+    const id = draftRef.current?.id
+    if (!id || deletedRef.current.has(id)) return
+    const stamp = Date.now()
+    if (!firstDirtyRef.current) firstDirtyRef.current = stamp
+    window.clearTimeout(timerRef.current)
+    const delay = stamp - firstDirtyRef.current >= 3200 ? 0 : 650
+    timerRef.current = window.setTimeout(() => {
+      firstDirtyRef.current = 0
+      void flushRef.current()
+    }, delay)
+  }, [])
+
+  const changeDraft = useCallback((patch: Partial<Pick<Draft, 'title' | 'content'>>) => {
+    const cur = draftRef.current
+    if (!cur || deletedRef.current.has(cur.id)) return
+    const next = { ...cur, ...patch }
+    draftRef.current = next
+    setDraft(next)
+    setSaveState('dirty')
+    scheduleSave()
+  }, [scheduleSave])
+
+  /* 卸载 / 切到隐藏标签页时兜底保存；⌘/Ctrl+S 立即保存 */
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      window.clearTimeout(timerRef.current)
+      void flushRef.current()
+    }
+  }, [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        window.clearTimeout(timerRef.current)
+        firstDirtyRef.current = 0
+        void flushRef.current()
+      }
+    }
+    const onHide = () => { if (document.visibilityState === 'hidden') void flushRef.current() }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [])
+
+  /* 选中笔记变化：拉正文。切笔记前先落盘，详情只认最后一次请求，避免竞态覆盖编辑内容 */
+  useEffect(() => {
+    if (!loaded) return
+    if (!selectedId) {
+      setDraft(null); setDetail(null); draftRef.current = null; savedRef.current = null
+      setNoteLoading(false)
+      return
+    }
+    let cancelled = false
+    const seq = ++openSeqRef.current
+    setNoteLoading(true)
+    notebookApi.note(selectedId)
+      .then(d => {
+        if (cancelled || seq !== openSeqRef.current || !aliveRef.current) return
+        const next: Draft = { id: d.id, title: d.title || '', content: d.content || '' }
+        draftRef.current = next
+        savedRef.current = { ...next }
+        setDraft(next)
+        setDetail(d)
+        setLastSavedAt('')
+        setSaveState('idle')
+        setNoteLoading(false)
+        if (focusTitleRef.current) {
+          focusTitleRef.current = false
+          window.setTimeout(() => titleRef.current?.focus(), 0)
+        }
+      })
+      .catch((e: any) => {
+        if (cancelled || !aliveRef.current) return
+        setNoteLoading(false)
+        setDraft(null); setDetail(null); draftRef.current = null; savedRef.current = null
+        setSelectedId('')
+        if (/不存在/.test(String(e?.message || ''))) {
+          void loadState()
+          toast('笔记已在别处删除，列表已刷新')
+        } else {
+          toast('笔记加载失败：' + (e?.message || '未知错误'), 'error')
+        }
+      })
+    return () => { cancelled = true }
+  }, [loaded, selectedId, setSelectedId, loadState])
+
+  const selectNote = useCallback(async (id: string) => {
+    if (id === selectedId || deletedRef.current.has(id)) return
+    const seq = ++switchSeqRef.current
+    window.clearTimeout(timerRef.current)
+    firstDirtyRef.current = 0
+    // 先把旧笔记的未保存内容落盘，再清空编辑态：切换期间不会把 A 的正文误当成 B 显示
+    await flushRef.current()
+    // 期间又点了别的笔记时放弃本次，避免旧切换清空新笔记的草稿
+    if (seq !== switchSeqRef.current || !aliveRef.current) return
+    draftRef.current = null
+    savedRef.current = null
+    setDraft(null)
+    setDetail(null)
+    setLastSavedAt('')
+    setSaveState('idle')
+    setSelectedId(id)
+  }, [selectedId, setSelectedId])
+
+  /* 恢复的目录 / 笔记可能已被删除，回到安全视图而不是留一片空白 */
+  useEffect(() => {
+    if (!loaded) return
+    if (![ALL, NONE, RECENT].includes(folderKey) && !folders.some(f => f.id === folderKey)) setFolderKey(ALL)
+  }, [loaded, folders, folderKey, setFolderKey])
+  useEffect(() => {
+    if (!loaded || !selectedId) return
+    if (!notes.some(n => n.id === selectedId)) setSelectedId('')
+  }, [loaded, notes, selectedId, setSelectedId])
+
+  /* ---------- 派生数据 ---------- */
+  const roots = useMemo(() => folders.filter(f => !f.parent_id)
+    .sort((a, b) => a.sort_order - b.sort_order), [folders])
+  const childrenOf = useCallback((id: string) => folders.filter(f => f.parent_id === id)
+    .sort((a, b) => a.sort_order - b.sort_order), [folders])
+  const folderName = useCallback((id: string) => folders.find(f => f.id === id)?.name || '', [folders])
+  const isOrphan = useCallback((n: NbNote) => !n.folder_id || !folders.some(f => f.id === n.folder_id), [folders])
+  const recentSet = useMemo(() => new Set(
+    [...notes].sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+      .slice(0, RECENT_LIMIT).map(n => n.id),
+  ), [notes])
+  const countOf = useCallback((key: string) => {
+    if (key === ALL) return notes.length
+    if (key === NONE) return notes.filter(isOrphan).length
+    if (key === RECENT) return Math.min(RECENT_LIMIT, notes.length)
+    const ids = [key, ...childrenOf(key).map(c => c.id)]
+    return notes.filter(n => ids.includes(n.folder_id)).length
+  }, [notes, isOrphan, childrenOf])
+
+  const visibleNotes = useMemo(() => {
+    const kw = q.trim().toLowerCase()
+    let list = notes.filter(n => {
+      if (folderKey === ALL) return true
+      if (folderKey === NONE) return isOrphan(n)
+      if (folderKey === RECENT) return recentSet.has(n.id)
+      return [folderKey, ...childrenOf(folderKey).map(c => c.id)].includes(n.folder_id)
+    })
+    if (kw) list = list.filter(n => `${n.title} ${n.summary}`.toLowerCase().includes(kw))
+    const sorted = [...list]
+    if (sortKey === 'custom') {
+      sorted.sort((a, b) => (a.sort_order - b.sort_order)
+        || String(b.updated_at).localeCompare(String(a.updated_at)))
+    } else if (sortKey === 'title') {
+      sorted.sort((a, b) => noteTitle(a).localeCompare(noteTitle(b), 'zh-CN'))
+    } else {
+      const field = sortKey === 'created' ? 'created_at' : 'updated_at'
+      sorted.sort((a, b) => String(a[field] || '').localeCompare(String(b[field] || '')))
+    }
+    if (sortKey !== 'custom' && sortDir === 'desc') sorted.reverse()
+    return sorted
+  }, [notes, folderKey, q, sortKey, sortDir, isOrphan, recentSet, childrenOf])
+
+  /* ---------- 图片插入 ---------- */
+  const insertRefs = useCallback((refs: string[], at?: { start: number; end: number }) => {
+    const cur = draftRef.current
+    if (!cur || !refs.length) return
+    const el = sourceRef.current
+    const current = el?.value ?? cur.content
+    const dirty = current !== cur.content
+    const start = Math.min(dirty ? (el?.selectionStart ?? current.length)
+      : (at?.start ?? el?.selectionStart ?? current.length), current.length)
+    const end = Math.min(dirty ? (el?.selectionEnd ?? current.length)
+      : (at?.end ?? el?.selectionEnd ?? current.length), current.length)
+    const lead = current.slice(0, start).trim() ? '\n\n' : ''
+    const tail = current.slice(end).trim() ? '\n\n' : '\n'
+    const insertion = refs.join('\n\n')
+    changeDraft({ content: current.slice(0, start) + lead + insertion + tail + current.slice(end) })
+    const caret = start + lead.length + insertion.length
+    window.setTimeout(() => {
+      if (!el) return
+      el.focus()
+      try { el.selectionStart = el.selectionEnd = Math.min(caret, el.value.length) } catch { /* 元素已卸载 */ }
+    }, 0)
+    if (!el) toast('已插入到文末，切回源码可调整位置')
+  }, [changeDraft])
+
+  const uploadAndInsert = useCallback(async (files: File[], at?: { start: number; end: number }) => {
+    const images = files.filter(f => f.type.startsWith('image/'))
+    const targetId = draftRef.current?.id
+    if (!images.length || !targetId) return
+    setUploading('正在上传图片…')
+    try {
+      const refs: string[] = []
+      for (const file of images) {
+        const res = await notebookApi.uploadImage(file)
+        refs.push(`![${mdAlt(file.name || '截图')}](${res.url})`)
+      }
+      // 上传是异步的：期间切走或删掉笔记时，绝不把图片写进另一篇正文
+      if (draftRef.current?.id !== targetId || deletedRef.current.has(targetId)) {
+        toast('图片已上传，但笔记已切换或删除，未插入正文', 'error')
+        return
+      }
+      insertRefs(refs, at)
+      toast(`已插入 ${refs.length} 张图片`)
+    } catch (e: any) {
+      toast('图片上传失败：' + (e?.message || '未知错误'), 'error')
+    } finally {
+      setUploading('')
+    }
+  }, [insertRefs])
+
+  const onSourcePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.items)
+      .filter(i => i.type.startsWith('image/'))
+      .map(i => i.getAsFile())
+      .filter((f): f is File => !!f)
+    if (!files.length) return
+    e.preventDefault()
+    void uploadAndInsert(files, { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd })
+  }
+
+  /* ---------- 目录操作 ---------- */
+  const submitFolderForm = async () => {
+    const form = folderForm
+    if (!form) return
+    const name = form.name.trim()
+    if (!name) { toast('目录名不能为空', 'error'); return }
+    try {
+      if (form.id) {
+        await notebookApi.renameFolder(form.id, name)
+        setFolders(prev => prev.map(f => f.id === form.id ? { ...f, name } : f))
+      } else {
+        const created = await notebookApi.createFolder(name, form.parentId)
+        setFolders(prev => [...prev, created])
+        if (form.parentId) setCollapsed(m => ({ ...m, [form.parentId]: false }))
+        setFolderKey(created.id)
+      }
+      setFolderForm(null)
+      void loadState()
+      toast(form.id ? '目录已重命名' : '目录已创建')
+    } catch (e: any) {
+      if (/不存在/.test(String(e?.message || ''))) {
+        setFolderForm(null)
+        void loadState()
+        toast('目录已在别处删除，列表已刷新')
+        return
+      }
+      toast(e?.message || '操作失败', 'error')
+    }
+  }
+
+  const removeFolder = (f: NbFolder) => {
+    const kids = childrenOf(f.id)
+    setConfirm({
+      text: kids.length
+        ? `删除目录「${f.name}」及其 ${kids.length} 个子目录？其中的笔记会保留并移入未分类。`
+        : `删除目录「${f.name}」？其中的笔记会保留并移入未分类。`,
+      action: async () => {
+        await notebookApi.deleteFolder(f.id)
+        const removed = new Set([f.id, ...kids.map(k => k.id)])
+        setFolders(prev => prev.filter(x => !removed.has(x.id)))
+        setNotes(prev => prev.map(n => removed.has(n.folder_id) ? { ...n, folder_id: '' } : n))
+        setDetail(prev => prev && removed.has(prev.folder_id) ? { ...prev, folder_id: '' } : prev)
+        if (removed.has(folderKey)) setFolderKey(ALL)
+        // 以服务端为准：确认弹窗打开期间新增的子目录、迁移笔记的新序号都一并校准
+        void loadState()
+        toast('目录已删除，笔记已移入未分类')
+      },
+    })
+  }
+
+  const dropOnFolder = async (target: NbFolder, position: 'before' | 'after') => {
+    const moved = dragFolder
+    setDragFolder(null); setDropFolder(null)
+    if (!moved || moved === target.id) return
+    const parentId = target.parent_id
+    if (folders.find(f => f.id === moved)?.parent_id !== parentId) return
+    const ids = (parentId ? childrenOf(parentId) : roots).map(f => f.id)
+    const from = ids.indexOf(moved), to = ids.indexOf(target.id)
+    if (from < 0 || to < 0) return
+    const [movedId] = ids.splice(from, 1)
+    const insertAt = to + (position === 'after' ? 1 : 0) - (from < to ? 1 : 0)
+    ids.splice(insertAt, 0, movedId)
+    try {
+      await notebookApi.reorderFolders(parentId, ids)
+      const order = new Map(ids.map((id, i) => [id, i]))
+      setFolders(prev => prev.map(f => order.has(f.id) ? { ...f, sort_order: order.get(f.id)! } : f))
+      void loadState()
+    } catch (e: any) { toast(e?.message || '排序失败', 'error') }
+  }
+
+  const folderDropMark = (e: React.DragEvent, f: NbFolder): DropMark => {
+    if (!dragFolder || dragFolder === f.id) return null
+    if (folders.find(x => x.id === dragFolder)?.parent_id !== f.parent_id) return null
+    const rect = e.currentTarget.getBoundingClientRect()
+    return { id: f.id, position: e.clientY < rect.top + rect.height / 2 ? 'before' : 'after' }
+  }
+
+  /* ---------- 笔记操作 ---------- */
+  const createNote = async () => {
+    const target = [ALL, NONE, RECENT].includes(folderKey) ? '' : folderKey
+    try {
+      const d = await notebookApi.createNote(target)
+      const meta: NbNote = {
+        id: d.id, folder_id: d.folder_id, title: d.title, summary: '',
+        sort_order: d.sort_order, created_at: d.created_at, updated_at: d.updated_at,
+      }
+      setNotes(prev => [meta, ...prev])
+      focusTitleRef.current = true
+      void selectNote(d.id)
+      void loadState()
+    } catch (e: any) { toast(e?.message || '新建失败', 'error') }
+  }
+
+  const removeNote = (n: NbNote) => setConfirm({
+    text: `删除笔记「${noteTitle(n)}」？正文会一并删除，此操作不可撤销。`,
+    action: async () => {
+      const isCurrent = selectedId === n.id || draftRef.current?.id === n.id
+      // 先暂停这篇笔记的自动保存，避免 DELETE 与 PATCH 并发；
+      // 编辑态保留到删除成功才清空，请求失败时不会丢掉未保存的正文。
+      deletedRef.current.add(n.id)
+      window.clearTimeout(timerRef.current)
+      firstDirtyRef.current = 0
+      pendingRef.current = false
+      try {
+        await notebookApi.deleteNote(n.id)
+      } catch (e: any) {
+        deletedRef.current.delete(n.id)
+        if (isCurrent && draftRef.current?.id === n.id) scheduleSave()
+        throw e
+      }
+      switchSeqRef.current += 1
+      if (isCurrent) {
+        errorNotifiedRef.current = false
+        draftRef.current = null
+        savedRef.current = null
+        setDraft(null)
+        setDetail(null)
+        setLastSavedAt('')
+        setSaveState('idle')
+        setNoteLoading(false)
+        setSelectedId('')
+      }
+      setNotes(prev => prev.filter(x => x.id !== n.id))
+      void loadState()
+      toast('笔记已删除')
+    },
+  })
+
+  const dropOnNote = async (target: NbNote, position: 'before' | 'after') => {
+    const moved = dragNote
+    setDragNote(null); setDropNote(null)
+    if (!moved || moved === target.id || sortKey !== 'custom') return
+    const src = notes.find(n => n.id === moved)
+    if (!src || src.folder_id !== target.folder_id) return
+    try {
+      const res = await notebookApi.reorderNotes({
+        folder_id: target.folder_id, moved_id: moved, target_id: target.id, position,
+      })
+      const order = new Map(res.items.map(i => [i.id, i.sort_order]))
+      setNotes(prev => prev.map(n => order.has(n.id) ? { ...n, sort_order: order.get(n.id)! } : n))
+      void loadState()
+    } catch (e: any) { toast(e?.message || '排序失败', 'error') }
+  }
+
+  const noteDropMark = (e: React.DragEvent, n: NbNote): DropMark => {
+    if (!dragNote || dragNote === n.id || sortKey !== 'custom') return null
+    if (notes.find(x => x.id === dragNote)?.folder_id !== n.folder_id) return null
+    const rect = e.currentTarget.getBoundingClientRect()
+    return { id: n.id, position: e.clientY < rect.top + rect.height / 2 ? 'before' : 'after' }
+  }
+
+  const moveNote = async (target: string) => {
+    if (!moveId) return
+    try {
+      const res = await notebookApi.saveNote(moveId, { folder_id: target })
+      setNotes(prev => prev.map(n => n.id === moveId
+        ? { ...n, folder_id: target, sort_order: res.sort_order, updated_at: res.updated_at } : n))
+      setDetail(prev => prev && prev.id === moveId
+        ? { ...prev, folder_id: target, sort_order: res.sort_order, updated_at: res.updated_at } : prev)
+      setMoveId(null)
+      void loadState()
+      toast(target ? '笔记已移动到目录' : '笔记已移出目录')
+    } catch (e: any) {
+      if (/不存在/.test(String(e?.message || ''))) {
+        setMoveId(null)
+        void loadState()
+        toast('笔记或目录已在别处删除，列表已刷新')
+        return
+      }
+      toast(e?.message || '移动失败', 'error')
+    }
+  }
+
+  /** 删除确认统一收口：只有真正成功才关弹窗，失败留在原地供重试；
+   *  服务端返回「不存在」说明别处已删除，按成功处理并刷新列表，不再弹二次错误。 */
+  const runConfirm = async (spec: ConfirmSpec) => {
+    try {
+      await spec.action()
+      setConfirm(null)
+    } catch (e: any) {
+      if (/不存在/.test(String(e?.message || ''))) {
+        void loadState()
+        setConfirm(null)
+        toast('该条目已不存在，列表已刷新')
+        return
+      }
+      throw e
+    }
+  }
+
+  /* ---------- 渲染小部件 ---------- */
+  const renderFolderRow = (f: NbFolder, child = false) => {
+    const kids = child ? [] : childrenOf(f.id)
+    const open = !collapsed[f.id]
+    const mark = dropFolder && dropFolder.id === f.id ? dropFolder.position : null
+    return (
+      <React.Fragment key={f.id}>
+        <div role="button" tabIndex={0} draggable
+          className={`nb-tree-item ${child ? 'nb-tree-child' : ''} ${folderKey === f.id ? 'is-active' : ''} ${dragFolder === f.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
+          aria-current={folderKey === f.id ? 'true' : undefined}
+          title={`${f.name} · 点击筛选，拖动调整顺序`}
+          onClick={() => setFolderKey(f.id)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFolderKey(f.id) } }}
+          onDragStart={e => {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/plain', f.id)
+            setDragFolder(f.id)
+          }}
+          onDragEnd={() => { setDragFolder(null); setDropFolder(null) }}
+          onDragOver={e => {
+            const m = folderDropMark(e, f)
+            if (m) { e.preventDefault(); setDropFolder(m) }
+          }}
+          onDragLeave={() => setDropFolder(m => m?.id === f.id ? null : m)}
+          onDrop={e => {
+            const m = folderDropMark(e, f)
+            if (!m) return
+            e.preventDefault()
+            void dropOnFolder(f, m.position)
+          }}>
+          <button type="button" className={`nb-tree-caret ${kids.length ? '' : 'is-empty'}`}
+            aria-label={open ? `折叠 ${f.name}` : `展开 ${f.name}`}
+            aria-expanded={kids.length ? open : undefined}
+            onClick={e => {
+              e.stopPropagation()
+              if (kids.length) setCollapsed(m => ({ ...m, [f.id]: !m[f.id] }))
+            }}>{kids.length ? (open ? '▾' : '▸') : '·'}</button>
+          <span className="nb-tree-grip" aria-hidden="true">⠿</span>
+          <span className="nb-tree-name">{f.name}</span>
+          <span className="nb-tree-count">{countOf(f.id)}</span>
+          <span className="nb-tree-ops">
+            {!child && <button type="button" className="nb-icon-btn" title="新建子目录" aria-label={`在 ${f.name} 下新建子目录`}
+              onClick={e => { e.stopPropagation(); setFolderForm({ name: '', parentId: f.id }) }}>＋</button>}
+            <button type="button" className="nb-icon-btn" title="重命名" aria-label={`重命名 ${f.name}`}
+              onClick={e => { e.stopPropagation(); setFolderForm({ id: f.id, name: f.name, parentId: f.parent_id }) }}>✎</button>
+            <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${f.name}`}
+              onClick={e => { e.stopPropagation(); removeFolder(f) }}>✕</button>
+          </span>
+        </div>
+        {kids.length > 0 && open && kids.map(k => renderFolderRow(k, true))}
+      </React.Fragment>
+    )
+  }
+
+  const saveLabel = saveState === 'saving' ? '正在保存…'
+    : saveState === 'dirty' ? '有未保存的修改'
+      : saveState === 'error' ? '保存失败，稍后自动重试'
+        : `已保存 · ${shortTime(lastSavedAt || detail?.updated_at) || '刚刚'}`
+  const saveDotClass = saveState === 'saving' ? 'is-saving'
+    : saveState === 'dirty' ? 'is-dirty' : saveState === 'error' ? 'is-error' : ''
+
+  return (
+    <div className="nb-shell" style={{
+      '--nb-folder-w': `${widths.folders}px`,
+      '--nb-list-w': `${widths.list}px`,
+    } as React.CSSProperties}>
+
+      {/* 01 目录 */}
+      <section className="nb-pane nb-folder-pane" aria-label="笔记本目录">
+        <div className="nb-pane-head">
+          <h2 className="nb-pane-title">目录</h2>
+          <span className="nb-pane-sub">{roots.length} 个笔记本</span>
+          <div className="nb-head-actions">
+            <button type="button" className="nb-icon-btn is-primary" title="新建目录" aria-label="新建目录"
+              onClick={() => setFolderForm({ name: '', parentId: '' })}>＋</button>
+          </div>
+        </div>
+        <div className="nb-scroll nb-tree">
+          <div className="nb-tree-label">智能分类</div>
+          {[
+            { key: ALL, label: '全部笔记', icon: '◈' },
+            { key: RECENT, label: '最近编辑', icon: '◷' },
+            { key: NONE, label: '未分类', icon: '◇' },
+          ].map(s => (
+            <div key={s.key} role="button" tabIndex={0}
+              className={`nb-tree-item ${folderKey === s.key ? 'is-active' : ''}`}
+              aria-current={folderKey === s.key ? 'true' : undefined}
+              onClick={() => setFolderKey(s.key)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFolderKey(s.key) } }}>
+              <span className="nb-tree-caret" aria-hidden="true">{s.icon}</span>
+              <span className="nb-tree-name">{s.label}</span>
+              <span className="nb-tree-count">{countOf(s.key)}</span>
+            </div>
+          ))}
+          <div className="nb-tree-label">笔记本</div>
+          {roots.length === 0
+            ? <div className="nb-tree-empty">还没有目录，点右上角 ＋ 新建一个</div>
+            : roots.map(f => renderFolderRow(f))}
+        </div>
+      </section>
+
+      <Splitter label="调整目录栏宽度" value={widths.folders}
+        min={FOLDER_LIMIT.min} max={FOLDER_LIMIT.max} defaultValue={DEFAULT_WIDTHS.folders}
+        onChange={v => setWidths(m => ({ ...m, folders: v }))} />
+
+      {/* 02 笔记列表 */}
+      <section className="nb-pane nb-list-pane" aria-label="笔记列表">
+        <div className="nb-pane-head">
+          <h2 className="nb-pane-title">
+            {folderKey === ALL ? '全部笔记' : folderKey === RECENT ? '最近编辑'
+              : folderKey === NONE ? '未分类' : folderName(folderKey) || '笔记'}
+          </h2>
+          <span className="nb-pane-sub">{visibleNotes.length} 篇</span>
+          <div className="nb-head-actions">
+            <button type="button" className="nb-icon-btn is-primary" title="新建笔记" aria-label="新建笔记"
+              onClick={() => void createNote()}>＋</button>
+          </div>
+        </div>
+        <div className="nb-toolbar">
+          <div className="nb-search">
+            <input className="input" placeholder="搜索标题与摘要" value={q}
+              onChange={e => setQ(e.target.value)} aria-label="搜索笔记" />
+            {q && <button type="button" className="nb-search-clear" aria-label="清空搜索" onClick={() => setQ('')}>✕</button>}
+          </div>
+          <Select value={sortKey} options={SORT_OPTIONS} className="nb-sort-select"
+            onChange={v => setSortKey(v as SortKey)} />
+          <button type="button" className="nb-icon-btn" disabled={sortKey === 'custom'}
+            title={sortKey === 'custom' ? '自定义顺序不支持升降序' : sortDir === 'desc' ? '当前降序，点击切为升序' : '当前升序，点击切为降序'}
+            aria-label={sortDir === 'desc' ? '切换为升序' : '切换为降序'}
+            onClick={() => setSortDir(d => d === 'desc' ? 'asc' : 'desc')}>
+            {sortKey === 'custom' ? '⇅' : sortDir === 'desc' ? '↓' : '↑'}
+          </button>
+        </div>
+        <div className="nb-scroll">
+          {!loaded ? null : loadErr && notes.length === 0
+            ? <div className="nb-empty"><strong>加载失败</strong><span className="nb-empty-hint">{loadErr}</span></div>
+            : visibleNotes.length === 0
+              ? <div className="nb-empty">
+                <strong>{q ? '没有匹配的笔记' : '这里还没有笔记'}</strong>
+                <span className="nb-empty-hint">{q ? '换个关键词，或清空搜索看看' : '点右上角 ＋ 新建一篇，正文会自动保存'}</span>
+                {!q && <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>}
+              </div>
+              : visibleNotes.map(n => {
+                const mark = dropNote && dropNote.id === n.id ? dropNote.position : null
+                return (
+                  <div key={n.id} role="button" tabIndex={0}
+                    draggable={sortKey === 'custom'}
+                    className={`nb-note-item ${selectedId === n.id ? 'is-active' : ''} ${dragNote === n.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
+                    aria-current={selectedId === n.id ? 'true' : undefined}
+                    title={sortKey === 'custom' ? '拖动可调整顺序' : noteTitle(n)}
+                    onClick={() => selectNote(n.id)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNote(n.id) } }}
+                    onDragStart={e => {
+                      if (sortKey !== 'custom') return
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', n.id)
+                      setDragNote(n.id)
+                    }}
+                    onDragEnd={() => { setDragNote(null); setDropNote(null) }}
+                    onDragOver={e => {
+                      const m = noteDropMark(e, n)
+                      if (m) { e.preventDefault(); setDropNote(m) }
+                    }}
+                    onDragLeave={() => setDropNote(m => m?.id === n.id ? null : m)}
+                    onDrop={e => {
+                      const m = noteDropMark(e, n)
+                      if (!m) return
+                      e.preventDefault()
+                      void dropOnNote(n, m.position)
+                    }}>
+                    <div className="nb-note-top">
+                      <span className="nb-note-title">{noteTitle(n)}</span>
+                      <span className="nb-note-time">{shortTime(sortKey === 'created' ? n.created_at : n.updated_at)}</span>
+                    </div>
+                    <div className="nb-note-summary">{n.summary || '（空白笔记）'}</div>
+                    <div className="nb-note-foot">
+                      <span className="nb-note-folder">{n.folder_id ? (folderName(n.folder_id) || '未分类') : '未分类'}</span>
+                      <span className="nb-note-ops">
+                        <button type="button" className="nb-icon-btn" title="移动到目录" aria-label={`移动 ${noteTitle(n)} 到目录`}
+                          onClick={e => { e.stopPropagation(); setMoveId(n.id) }}>↪</button>
+                        <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${noteTitle(n)}`}
+                          onClick={e => { e.stopPropagation(); removeNote(n) }}>✕</button>
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+        </div>
+      </section>
+
+      <Splitter label="调整笔记列表宽度" value={widths.list}
+        min={LIST_LIMIT.min} max={LIST_LIMIT.max} defaultValue={DEFAULT_WIDTHS.list}
+        onChange={v => setWidths(m => ({ ...m, list: v }))} />
+
+      {/* 03 内容编辑区 */}
+      <section className="nb-pane nb-editor-pane" aria-label="笔记内容">
+        {!draft ? (
+          <div className="nb-empty" style={{ flex: 1 }}>
+            <strong>{noteLoading ? '正在打开笔记…' : '开始写点什么'}</strong>
+            <span className="nb-empty-hint">
+              {notes.length === 0 ? '新建一篇笔记，目录、排序与编辑模式都会替你记住' : '从中间选一篇笔记，或新建一篇'}
+            </span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>
+          </div>
+        ) : (
+          <>
+            <div className="nb-editor-head">
+              <input ref={titleRef} className="nb-title-input" value={draft.title}
+                placeholder="无标题笔记" aria-label="笔记标题"
+                onChange={e => changeDraft({ title: e.target.value })} />
+              <div className="nb-editor-meta">
+                <span>创建 {fullTime(detail?.created_at)}</span>
+                <span>更新 {fullTime(lastSavedAt || detail?.updated_at)}</span>
+                <span>{draft.content.length} 字</span>
+                <span>{detail?.folder_id ? (folderName(detail.folder_id) || '未分类') : '未分类'}</span>
+              </div>
+            </div>
+            <div className="nb-editor-toolbar">
+              <div className="view-switch nb-mode-switch" role="group" aria-label="编辑格式">
+                <button type="button" className={mode === 'source' ? 'is-active' : ''}
+                  aria-pressed={mode === 'source'} onClick={() => setMode('source')}>源码</button>
+                <button type="button" className={mode === 'rendered' ? 'is-active' : ''}
+                  aria-pressed={mode === 'rendered'} onClick={() => setMode('rendered')}>排版</button>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => setPicker(true)}
+                title="按名称检索资料库已有图片（不含私档）">插入资料库图片</button>
+              <button type="button" className="btn btn-sm" disabled={!!uploading}
+                onClick={() => fileRef.current?.click()}>{uploading || '上传本地图片'}</button>
+              <input ref={fileRef} type="file" accept="image/*" multiple hidden
+                onChange={e => {
+                  if (e.target.files?.length) void uploadAndInsert(Array.from(e.target.files))
+                  e.target.value = ''
+                }} />
+              <span className="nb-toolbar-spacer" />
+              <MoreMenu label="笔记操作" items={[
+                { label: '移动到目录…', onClick: () => setMoveId(draft.id) },
+                { label: '立即保存（⌘S）', onClick: () => {
+                  window.clearTimeout(timerRef.current); firstDirtyRef.current = 0
+                  void flushRef.current()
+                } },
+                { label: '删除笔记', danger: true, onClick: () => {
+                  const n = notes.find(x => x.id === draft.id)
+                  if (n) removeNote(n)
+                } },
+              ]} />
+            </div>
+            <div className="nb-editor-body"
+              onDragOver={e => {
+                if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragFiles(true) }
+              }}
+              onDragLeave={e => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragFiles(false)
+              }}
+              onDrop={e => {
+                const files = Array.from(e.dataTransfer.files || [])
+                if (!files.length) return
+                e.preventDefault()
+                setDragFiles(false)
+                void uploadAndInsert(files)
+              }}>
+              {mode === 'source'
+                ? <textarea ref={sourceRef} className={`nb-source ${dragFiles ? 'is-dragover' : ''}`}
+                    value={draft.content} spellCheck={false}
+                    placeholder="用 Markdown 写点什么… 可直接粘贴或拖入截图，Tab 缩进，⌘ / Ctrl + S 立即保存"
+                    aria-label="Markdown 源码" onChange={e => changeDraft({ content: e.target.value })}
+                    onPaste={onSourcePaste} />
+                : <div className="nb-preview-scroll"><MarkdownView src={draft.content} /></div>}
+              {dragFiles && <div className="nb-editor-drop">松开即可插入图片</div>}
+            </div>
+            <div className="nb-editor-foot">
+              <span className="nb-save" role="status" aria-live="polite">
+                <span className={`nb-save-dot ${saveDotClass}`} />{saveLabel}
+              </span>
+              <span className="nb-foot-hint">粘贴 / 拖入图片自动入库 · ⌘S 立即保存</span>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* ---------- 弹窗 ---------- */}
+      {confirm && <Confirm text={confirm.text} confirmText={confirm.confirmText}
+        onCancel={() => setConfirm(null)} onConfirm={() => runConfirm(confirm)} />}
+
+      {folderForm && <Modal
+        title={folderForm.id ? '重命名目录' : folderForm.parentId ? '新建子目录' : '新建目录'}
+        onClose={() => setFolderForm(null)}>
+        <Field label="目录名称">
+          <input className="input" value={folderForm.name} maxLength={60}
+            placeholder="例如：工作、读书笔记" aria-label="目录名称"
+            onChange={e => setFolderForm(m => m ? { ...m, name: e.target.value } : m)} />
+        </Field>
+        {!folderForm.id && <p className="nb-picker-note" style={{ marginTop: 12 }}>
+          目录支持一层子目录；拖动目录名可调整同级顺序，双击两栏之间的细线可复位宽度。
+        </p>}
+        <div className="modal-foot">
+          <button className="btn" onClick={() => setFolderForm(null)}>取消</button>
+          <button className="btn btn-primary" onClick={() => void submitFolderForm()}>保存</button>
+        </div>
+      </Modal>}
+
+      {moveId && <Modal title="移动笔记到目录" onClose={() => setMoveId(null)}>
+        <p className="nb-picker-note">选择目标目录，或移出目录成为未分类笔记。</p>
+        <div className="nb-form-list">
+          <button type="button" className="nb-form-option" onClick={() => void moveNote('')}>未分类</button>
+          {roots.map(f => (
+            <React.Fragment key={f.id}>
+              <button type="button" className="nb-form-option" onClick={() => void moveNote(f.id)}>{f.name}</button>
+              {childrenOf(f.id).map(c => (
+                <button type="button" key={c.id} className="nb-form-option is-child"
+                  onClick={() => void moveNote(c.id)}>{f.name} / {c.name}</button>
+              ))}
+            </React.Fragment>
+          ))}
+        </div>
+        <div className="modal-foot"><button className="btn" onClick={() => setMoveId(null)}>取消</button></div>
+      </Modal>}
+
+      {picker && <ImagePicker onClose={() => setPicker(false)}
+        onPick={im => insertRefs([`![${mdAlt(im.alt || im.name)}](${im.url})`])} />}
+    </div>
+  )
+}

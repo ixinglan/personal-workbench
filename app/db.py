@@ -24,6 +24,7 @@ SCHEMAS = {
             ("09", "私档", "私人档案", "PRIVATE VAULT", 9, 1, "vault", 0),
             ("10", "日报", "工作日报", "DAILY REPORT", 10, 1, "report", 0),
             ("11", "站点簿", "常用站点与账号", "SITE BOOK", 11, 1, "sites", 1),
+            ("12", "笔记本", "笔记本", "NOTEBOOK", 12, 1, "notebook", 0),
         ],
     },
     "servers": {"columns": {
@@ -42,7 +43,7 @@ SCHEMAS = {
     "todos": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
         "priority": "TEXT", "due_date": "TEXT", "scope": "TEXT", "status": "TEXT",
-        "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        "tags": "TEXT", "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }},
     "ideas": {"columns": {
         "id": "TEXT PRIMARY KEY", "content": "TEXT NOT NULL", "tags": "TEXT",
@@ -115,12 +116,26 @@ SCHEMAS = {
         "url": "TEXT", "password": "TEXT", "note": "TEXT",
         "created_at": "TEXT", "updated_at": "TEXT",
     }},
+    # 笔记本：目录只支持一层子目录；笔记正文走 /api/notebook 实时保存，
+    # 两张表都由专用接口维护，不开放给通用 CRUD（服务端统一生成时间戳与序号）。
+    "notebook_folders": {"columns": {
+        "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "parent_id": "TEXT",
+        "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    "notebook_notes": {"columns": {
+        "id": "TEXT PRIMARY KEY", "folder_id": "TEXT", "title": "TEXT", "content": "TEXT",
+        "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
 }
 
 # 凭证表 / 密码本不进入通用 CRUD 白名单：
 # 否则 /api/data/vault_sessions 会读走 token，/api/data/vault_credentials 会绕过私档锁读到密文（且被 _decode 解密）
+# 笔记本两张表由 /api/notebook 专用接口维护，避免通用写入绕过时间戳与目录级联规则
 DATA_TABLES = [k for k in SCHEMAS
-               if k not in ("tools", "settings", "sessions", "vault_sessions", "vault_credentials")]
+               if k not in ("tools", "settings", "sessions", "vault_sessions",
+                            "vault_credentials", "notebook_folders", "notebook_notes")]
 
 # 声明式级联删除：删除父表记录时，同步清理子表。key=父表，value=[(子表, 外键列)]。
 # 新增关联表只需在此登记，CRUD 删除逻辑无需再改动。

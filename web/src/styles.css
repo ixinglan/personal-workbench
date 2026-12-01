@@ -2150,22 +2150,37 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
    与登录卡、内容卡同一套毛玻璃抬升语言，颜色全部走主题变量
    ============================================================ */
 
-/* ---------- 随记：速记草稿左栏（只在「未整理」出现） ---------- */
-.layout--drafts { grid-template-columns: var(--tree-col-w) minmax(0, 1fr) 288px; }
-.drafts-panel {
-  display: flex; flex-direction: column; gap: 12px;
-  min-width: 0; padding: 16px;
-  background: var(--surface-panel);
-  border: 1px solid var(--color-border-strong); border-radius: 12px;
-  -webkit-backdrop-filter: var(--surface-blur);
-  backdrop-filter: var(--surface-blur);
-  box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
+/* ---------- 随记：速记草稿（工具栏入口 + 屏幕居中弹窗） ----------
+   宽高固定不随草稿条数变化；只有列表区内部滚动，弹窗底边始终停在同一位置，
+   不会往下顶出列表页。遮罩 / Esc / 焦点陷阱全部复用 Modal。 */
+.drafts-launcher { display: inline-flex; align-items: center; gap: 6px; }
+.drafts-launcher.is-open { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.drafts-launcher-icon { width: 14px; height: 14px; flex: none; }
+.drafts-launcher-count {
+  min-width: 18px; padding: 0 5px; text-align: center;
+  font-family: var(--font-data); font-size: 11px;
+  color: var(--color-accent); background: var(--color-accent-soft);
+  border-radius: var(--radius-pill);
 }
-.drafts-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.drafts-head h3 {
-  font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0;
+/* .modal 默认 640px / 88vh / 整块滚动；这里是 2 倍宽、1.5 倍高的定高面板。
+   96vw / 84vh 的钳制只是防溢出：桌面取到 1440px / 750px 附近，
+   小视口自动退让，弹窗仍居中且不会顶出屏幕。 */
+.modal.drafts-modal {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(1440px, 96vw);
+  height: clamp(540px, 84vh, 750px);
+  max-height: calc(100vh - 44px);
+  padding: 20px 22px;
+  overflow: hidden;
 }
-.drafts-head p { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--color-muted); }
+.modal.drafts-modal > h3 { flex: none; margin-bottom: 0; }
+/* 标题 / 说明 / 快速输入 / 搜索固定高度，列表吃掉剩余空间并内部滚动 */
+.drafts-modal > .drafts-head,
+.drafts-modal > .drafts-quick,
+.drafts-modal > .drafts-search { flex: none; }
+.drafts-modal > .drafts-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.drafts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drafts-head p { margin: 0; font-size: 11px; line-height: 1.5; color: var(--color-muted); }
 .drafts-count {
   flex: none; min-width: 24px; padding: 2px 8px; text-align: center;
   font-family: var(--font-data); font-size: 11px;
@@ -2187,8 +2202,9 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .group-sub-modal .btn-primary:disabled::before { display: none; }
 .drafts-search { font-size: var(--fs--1); }
 .drafts-list {
+  flex: 1 1 auto; min-height: 0;
   display: flex; flex-direction: column; gap: 8px;
-  max-height: 56vh; overflow-y: auto; scrollbar-gutter: stable;
+  overflow-y: auto; scrollbar-gutter: stable;
 }
 .drafts-empty {
   padding: 18px 10px; text-align: center; font-size: 12px; color: var(--color-muted);
@@ -2212,6 +2228,40 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .draft-source { padding: 0 5px; border-radius: var(--radius-pill); background: var(--color-surface-3); }
 .draft-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .draft-actions .btn-sm { padding: 4px 8px; min-height: 30px; font-size: 12px; }
+
+/* 宽屏弹窗信息密度：快速输入横排、草稿行「文本 + 操作」两列，
+   在不增加弹窗高度的前提下让列表多显示几条；窄屏仍保持竖排 */
+@media (min-width: 900px) {
+  .drafts-modal .drafts-quick { flex-direction: row; align-items: stretch; gap: 12px; }
+  .drafts-modal .drafts-quick .textarea { flex: 1 1 auto; min-width: 0; min-height: 68px; }
+  .drafts-modal .drafts-quick-foot {
+    flex: none; width: 150px; flex-direction: column;
+    justify-content: space-between; align-items: stretch; gap: 8px;
+  }
+  .drafts-modal .drafts-quick-foot .btn { width: 100%; }
+  .drafts-modal .draft-item {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto; gap: 4px 12px; align-items: center;
+  }
+  .drafts-modal .draft-text {
+    grid-column: 1; grid-row: 1;
+    -webkit-line-clamp: 2; line-clamp: 2;
+  }
+  .drafts-modal .draft-meta { grid-column: 1; grid-row: 2; }
+  .drafts-modal .draft-actions {
+    grid-column: 2; grid-row: 1 / span 2; flex-wrap: nowrap; justify-content: flex-end;
+  }
+}
+/* 窄屏全局把普通 Modal 改成底部抽屉；草稿要求「屏幕中间」，这里覆盖回居中卡片，
+   同时保留固定高度，底边不会贴到视口最下方 */
+@media (max-width: 600px) {
+  .modal.drafts-modal {
+    align-self: center; width: min(1440px, 94vw);
+    max-height: calc(100vh - 28px);
+    margin: 12px; border-radius: var(--radius-lg);
+    animation: none;
+  }
+}
 
 /* ---------- 资料库：两级分组目录 ---------- */
 .tree-toggle {
@@ -2292,15 +2342,9 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .vault-pass-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 320px; }
 
 @media (max-width: 900px) {
-  .layout--drafts { grid-template-columns: 240px minmax(0, 1fr); }
-  .layout--drafts > .side { grid-column: 1 / -1; }
   .vault-pass-actions { max-width: 240px; }
 }
 @media (max-width: 600px) {
-  .layout--drafts { grid-template-columns: 1fr; }
-  .layout--drafts > .drafts-panel { order: -1; }
-  .layout--drafts > .side { grid-column: auto; }
-  .drafts-list { max-height: 40vh; }
   .tree-children { margin-left: 14px; padding-left: 8px; }
   .vault-pass-row { flex-direction: column; }
   .vault-pass-actions { max-width: none; justify-content: flex-start; }
