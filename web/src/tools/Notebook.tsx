@@ -16,6 +16,8 @@ const RECENT_LIMIT = 20
 const DEFAULT_WIDTHS = { folders: 216, list: 300 }
 const FOLDER_LIMIT = { min: 168, max: 360 }
 const LIST_LIMIT = { min: 220, max: 460 }
+const SEARCH_LIMIT = 2000
+const LIST_RENDER_LIMIT = 200
 
 type SortKey = 'created' | 'updated' | 'title' | 'custom'
 type SortDir = 'asc' | 'desc'
@@ -25,6 +27,14 @@ type Draft = { id: string; title: string; content: string }
 type DropMark = { id: string; position: 'before' | 'after' } | null
 type ConfirmSpec = { text: string; confirmText?: string; action: () => Promise<void> }
 type FolderForm = { id?: string; name: string; parentId: string }
+type MatchRange = { start: number; end: number }
+type SearchState = {
+  ids: Set<string>
+  snippets: Map<string, string>
+  hits: Map<string, number>
+  total: number
+  truncated: boolean
+}
 
 const SORT_OPTIONS = [
   { value: 'updated', label: '更新时间' },
@@ -40,6 +50,35 @@ const noteTitle = (n?: { title?: string } | null) => n?.title?.trim() || '无标
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 const mdAlt = (name: string) => name.replace(/[\[\]()\r\n]/g, ' ').trim().slice(0, 80) || '图片'
+/** 关键词一律按字面量匹配，不做正则；前后端用同一口径（忽略 ASCII 大小写）。 */
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const matchRanges = (text: string, term: string, cap = 5000): MatchRange[] => {
+  if (!term) return []
+  const re = new RegExp(escapeRegExp(term), 'gi')
+  const out: MatchRange[] = []
+  let m: RegExpExecArray | null
+  while (out.length < cap && (m = re.exec(text)) !== null) {
+    out.push({ start: m.index, end: m.index + m[0].length })
+    if (m[0].length === 0) re.lastIndex++
+  }
+  return out
+}
+
+/** 把用户输入的关键词在片段里包成 <mark>：纯 React 节点拼接，不注入 HTML。 */
+function Highlight({ text, term }: { text: string; term: string }) {
+  if (!term) return <>{text}</>
+  const re = new RegExp(escapeRegExp(term), 'gi')
+  const parts: React.ReactNode[] = []
+  let last = 0, m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index))
+    parts.push(<mark key={m.index}>{m[0]}</mark>)
+    last = m.index + m[0].length
+    if (m[0].length === 0) re.lastIndex++
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return <>{parts}</>
+}
 
 /** 分隔条：指针拖拽（含触屏）、双击复位、方向键微调；宽度按像素持久化。 */
 function Splitter({ label, value, min, max, defaultValue, onChange }: {
@@ -161,6 +200,8 @@ export function Notebook() {
   const [sortDir, setSortDir] = usePersistedState<SortDir>('wb.ui.v1.notebook.sortDir', 'desc',
     persistedValue.oneOf('asc', 'desc'))
   const [q, setQ] = usePersistedState('wb.ui.v1.notebook.q', '', persistedValue.text(200))
+  // 替换面板展开状态也记住；替换词不持久化，避免下次进来误触批量替换
+  const [replaceOpen, setReplaceOpen] = usePersistedState('wb.ui.v1.notebook.replaceOpen', false, persistedValue.bool)
   const [mode, setMode] = usePersistedState<Mode>('wb.ui.v1.notebook.mode', 'source',
     persistedValue.oneOf('source', 'rendered'))
   const [collapsed, setCollapsed] = usePersistedState<Record<string, boolean>>(
@@ -183,6 +224,12 @@ export function Notebook() {
   const [lastSavedAt, setLastSavedAt] = useState('')
   const [uploading, setUploading] = useState('')
   const [dragFiles, setDragFiles] = useState(false)
+  // 检索结果不进 localStorage：笔记内容会变，缓存下来只会展示过期命中
+  const [searchState, setSearchState] = useState<SearchState | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [searchErr, setSearchErr] = useState('')
+  const [searchTick, setSearchTick] = useState(0)
+  const [replaceTerm, setReplaceTerm] = useState('')
 
   /* ---------- 弹窗与拖拽态 ---------- */
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null)
@@ -193,8 +240,15 @@ export function Notebook() {
   const [dropFolder, setDropFolder] = useState<DropMark>(null)
   const [dragNote, setDragNote] = useState<string | null>(null)
   const [dropNote, setDropNote] = useState<DropMark>(null)
+  // 单篇查找栏是临时工具，不写进偏好
+  const [findOpen, setFindOpen] = useState(false)
+  const [findTerm, setFindTerm] = useState('')
+  const [findReplace, setFindReplace] = useState('')
+  const [findShowReplace, setFindShowReplace] = useState(false)
+  const [findIndex, setFindIndex] = useState(0)
 
   const titleRef = useRef<HTMLInputElement>(null)
+  const findInputRef = useRef<HTMLInputElement>(null)
   const sourceRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<Draft | null>(null)
@@ -247,6 +301,37 @@ export function Notebook() {
     window.addEventListener('wb-refresh', loadState)
     return () => window.removeEventListener('wb-refresh', loadState)
   }, [loadState])
+
+  /* 全局检索：关键词下推服务端，200ms 防抖。停笔前保留上一次结果并标注「正在检索」，
+   * 不把正文拉到前端，也不在输入过程中反复清空列表造成闪烁。 */
+  const keyword = q.trim()
+  useEffect(() => {
+    if (!keyword) {
+      setSearchState(null); setSearching(false); setSearchErr('')
+      return
+    }
+    let cancelled = false
+    setSearching(true)
+    setSearchErr('')
+    const timer = window.setTimeout(() => {
+      notebookApi.search(keyword, SEARCH_LIMIT)
+        .then(res => {
+          if (cancelled) return
+          setSearchState({
+            ids: new Set(res.ids),
+            snippets: new Map(res.items.map(i => [i.id, i.snippet])),
+            hits: new Map(res.items.map(i => [i.id, i.hits])),
+            total: res.total,
+            truncated: res.truncated,
+          })
+        })
+        .catch((e: any) => {
+          if (!cancelled) { setSearchState(null); setSearchErr(e?.message || '检索失败') }
+        })
+        .finally(() => { if (!cancelled) setSearching(false) })
+    }, 200)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [keyword, searchTick])
 
   /* ---------- 实时保存：防抖 650ms、连续输入最长约 3.2s 强制落盘、串行不覆盖 ---------- */
   const flush = useCallback(async (): Promise<void> => {
@@ -344,11 +429,24 @@ export function Notebook() {
   }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      const key = e.key.toLowerCase()
+      if ((e.metaKey || e.ctrlKey) && key === 's') {
         e.preventDefault()
         window.clearTimeout(timerRef.current)
         firstDirtyRef.current = 0
         void flushRef.current()
+        return
+      }
+      // ⌘F / ⌘H 只在编辑区（或查找栏已打开）接管，页面其它位置保留浏览器原生查找
+      if ((e.metaKey || e.ctrlKey) && (key === 'f' || key === 'h')) {
+        const t = e.target as HTMLElement | null
+        if (t?.closest?.('.nb-editor-pane, .nb-find-bar') || document.querySelector('.nb-find-bar')) {
+          e.preventDefault()
+          setFindShowReplace(key === 'h')
+          setFindOpen(true)
+          setMode('source')
+          window.setTimeout(() => findInputRef.current?.focus(), 0)
+        }
       }
     }
     const onHide = () => { if (document.visibilityState === 'hidden') void flushRef.current() }
@@ -450,14 +548,14 @@ export function Notebook() {
   }, [notes, isOrphan, childrenOf])
 
   const visibleNotes = useMemo(() => {
-    const kw = q.trim().toLowerCase()
     let list = notes.filter(n => {
       if (folderKey === ALL) return true
       if (folderKey === NONE) return isOrphan(n)
       if (folderKey === RECENT) return recentSet.has(n.id)
       return [folderKey, ...childrenOf(folderKey).map(c => c.id)].includes(n.folder_id)
     })
-    if (kw) list = list.filter(n => `${n.title} ${n.summary}`.toLowerCase().includes(kw))
+    // 正文命中由服务端给出 id 集合；当前目录筛选只做交集，切目录不重新请求
+    if (keyword) list = searchState ? list.filter(n => searchState.ids.has(n.id)) : []
     const sorted = [...list]
     if (sortKey === 'custom') {
       sorted.sort((a, b) => (a.sort_order - b.sort_order)
@@ -470,7 +568,101 @@ export function Notebook() {
     }
     if (sortKey !== 'custom' && sortDir === 'desc') sorted.reverse()
     return sorted
-  }, [notes, folderKey, q, sortKey, sortDir, isOrphan, recentSet, childrenOf])
+  }, [notes, folderKey, keyword, searchState, sortKey, sortDir, isOrphan, recentSet, childrenOf])
+
+  /* ---------- 单篇查找 / 替换 ---------- */
+  const findMatches = useMemo(
+    () => matchRanges(draft?.content || '', findTerm.trim()),
+    [draft?.content, findTerm],
+  )
+  // 正文被编辑后匹配数可能变少，别让计数停在「4 / 2」这种越界状态
+  useEffect(() => {
+    if (findMatches.length && findIndex >= findMatches.length) setFindIndex(0)
+  }, [findMatches.length, findIndex])
+
+  const focusMatch = useCallback((index: number, ranges?: MatchRange[]) => {
+    const el = sourceRef.current
+    const m = (ranges || findMatches)[index]
+    if (!el || !m) return
+    el.focus()
+    el.setSelectionRange(m.start, m.end)
+  }, [findMatches])
+
+  const stepMatch = useCallback((delta: number) => {
+    if (!findMatches.length) return
+    const next = (findIndex + delta + findMatches.length) % findMatches.length
+    setFindIndex(next)
+    focusMatch(next)
+  }, [findMatches, findIndex, focusMatch])
+
+  const openFind = (withReplace: boolean) => {
+    setFindShowReplace(withReplace)
+    setFindOpen(true)
+    setMode('source')
+    window.setTimeout(() => findInputRef.current?.focus(), 0)
+  }
+
+  const replaceOneInNote = () => {
+    const m = findMatches[findIndex]
+    const cur = draftRef.current
+    const term = findTerm.trim()
+    if (!m || !cur || !term) return
+    const next = cur.content.slice(0, m.start) + findReplace + cur.content.slice(m.end)
+    changeDraft({ content: next })
+    // 从替换文本之后找下一处：替换值里又含关键词时不会原地反复替换同一段
+    const after = m.start + findReplace.length
+    const all = matchRanges(next, term)
+    let idx = all.findIndex(x => x.start >= after)
+    if (idx < 0) idx = 0
+    setFindIndex(idx)
+    window.setTimeout(() => focusMatch(idx, all), 0)
+  }
+
+  const replaceAllInNote = () => {
+    const cur = draftRef.current
+    const term = findTerm.trim()
+    if (!cur || !term || !findMatches.length) return
+    // 函数式替换值：输入里的 $& / \1 一律按字面量写入，不被当成替换模式
+    const re = new RegExp(escapeRegExp(term), 'gi')
+    changeDraft({ content: cur.content.replace(re, () => findReplace) })
+    setFindIndex(0)
+    toast(`已替换 ${findMatches.length} 处`)
+  }
+
+  /* ---------- 全局检索结果的全量替换 ---------- */
+  const openReplaceAll = () => {
+    const kw = q.trim()
+    const targets = keyword ? visibleNotes.map(n => n.id) : []
+    if (!kw || !targets.length || !searchState) return
+    const scope = folderKey === ALL ? '全部笔记'
+      : folderKey === RECENT ? '最近编辑'
+        : folderKey === NONE ? '未分类' : (folderName(folderKey) || '当前目录')
+    setConfirm({
+      text: `把「${scope}」检索结果中 ${targets.length} 篇笔记正文里的「${kw}」全部替换为「${replaceTerm || '（清空）'}」？只改正文、不改标题，且不可撤销。`,
+      confirmText: '全部替换',
+      action: async () => {
+        // 先落盘当前笔记，避免服务端替换把这段未保存的输入覆盖掉
+        window.clearTimeout(timerRef.current)
+        firstDirtyRef.current = 0
+        await flushRef.current()
+        const currentId = draftRef.current?.id || ''
+        const res = await notebookApi.replaceAll(kw, replaceTerm, targets)
+        if (currentId && res.ids.includes(currentId)) {
+          const d = await notebookApi.note(currentId)
+          const next: Draft = { id: d.id, title: d.title || '', content: d.content || '' }
+          draftRef.current = next
+          savedRef.current = { ...next }
+          setDraft(next)
+          setDetail(d)
+          setLastSavedAt('')
+          setSaveState('idle')
+        }
+        void loadState()
+        setSearchTick(t => t + 1)
+        toast(`已替换 ${res.notes} 篇笔记中的 ${res.hits} 处`)
+      },
+    })
+  }
 
   /* ---------- 图片插入 ---------- */
   const insertRefs = useCallback((refs: string[], at?: { start: number; end: number }) => {
@@ -839,75 +1031,108 @@ export function Notebook() {
               onClick={() => void createNote()}>＋</button>
           </div>
         </div>
-        <div className="nb-toolbar">
-          <div className="nb-search">
-            <input className="input" placeholder="搜索标题与摘要" value={q}
-              onChange={e => setQ(e.target.value)} aria-label="搜索笔记" />
-            {q && <button type="button" className="nb-search-clear" aria-label="清空搜索" onClick={() => setQ('')}>✕</button>}
+        <div className="nb-toolbar nb-search-toolbar">
+          <div className="nb-search-line">
+            <div className="nb-search">
+              <input className="input" placeholder="搜索标题与正文" value={q}
+                onChange={e => setQ(e.target.value)} aria-label="搜索笔记" />
+              {q && <button type="button" className="nb-search-clear" aria-label="清空搜索" onClick={() => setQ('')}>✕</button>}
+            </div>
+            <button type="button" className={`nb-icon-btn ${replaceOpen ? 'is-active' : ''}`}
+              title={replaceOpen ? '收起全局替换' : '展开全局替换'} aria-label="展开全局替换"
+              aria-expanded={replaceOpen} onClick={() => setReplaceOpen(v => !v)}>⇄</button>
           </div>
-          <Select value={sortKey} options={SORT_OPTIONS} className="nb-sort-select"
-            onChange={v => setSortKey(v as SortKey)} />
-          <button type="button" className="nb-icon-btn" disabled={sortKey === 'custom'}
-            title={sortKey === 'custom' ? '自定义顺序不支持升降序' : sortDir === 'desc' ? '当前降序，点击切为升序' : '当前升序，点击切为降序'}
-            aria-label={sortDir === 'desc' ? '切换为升序' : '切换为降序'}
-            onClick={() => setSortDir(d => d === 'desc' ? 'asc' : 'desc')}>
-            {sortKey === 'custom' ? '⇅' : sortDir === 'desc' ? '↓' : '↑'}
-          </button>
+          {replaceOpen && <div className="nb-replace-line">
+            <input className="input" placeholder="替换为…（仅正文）" value={replaceTerm}
+              maxLength={500} onChange={e => setReplaceTerm(e.target.value)} aria-label="替换为" />
+            <button type="button" className="btn btn-sm btn-primary"
+              disabled={!keyword || searching || !visibleNotes.length}
+              onClick={openReplaceAll}>全部替换</button>
+          </div>}
+          <div className="nb-sort-line">
+            <Select value={sortKey} options={SORT_OPTIONS} className="nb-sort-select"
+              onChange={v => setSortKey(v as SortKey)} />
+            <button type="button" className="nb-icon-btn" disabled={sortKey === 'custom'}
+              title={sortKey === 'custom' ? '自定义顺序不支持升降序' : sortDir === 'desc' ? '当前降序，点击切为升序' : '当前升序，点击切为降序'}
+              aria-label={sortDir === 'desc' ? '切换为升序' : '切换为降序'}
+              onClick={() => setSortDir(d => d === 'desc' ? 'asc' : 'desc')}>
+              {sortKey === 'custom' ? '⇅' : sortDir === 'desc' ? '↓' : '↑'}
+            </button>
+          </div>
+          {keyword && <div className="nb-search-status" role="status">
+            {searching ? '正在检索…'
+              : searchErr ? `检索失败：${searchErr}`
+                : `找到 ${searchState?.total ?? 0} 篇${searchState?.truncated ? ` · 结果较多，仅取前 ${SEARCH_LIMIT} 篇` : ''}`}
+          </div>}
         </div>
         <div className="nb-scroll">
           {!loaded ? null : loadErr && notes.length === 0
             ? <div className="nb-empty"><strong>加载失败</strong><span className="nb-empty-hint">{loadErr}</span></div>
-            : visibleNotes.length === 0
-              ? <div className="nb-empty">
-                <strong>{q ? '没有匹配的笔记' : '这里还没有笔记'}</strong>
-                <span className="nb-empty-hint">{q ? '换个关键词，或清空搜索看看' : '点右上角 ＋ 新建一篇，正文会自动保存'}</span>
-                {!q && <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>}
-              </div>
-              : visibleNotes.map(n => {
-                const mark = dropNote && dropNote.id === n.id ? dropNote.position : null
-                return (
-                  <div key={n.id} role="button" tabIndex={0}
-                    draggable={sortKey === 'custom'}
-                    className={`nb-note-item ${selectedId === n.id ? 'is-active' : ''} ${dragNote === n.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
-                    aria-current={selectedId === n.id ? 'true' : undefined}
-                    title={sortKey === 'custom' ? '拖动可调整顺序' : noteTitle(n)}
-                    onClick={() => selectNote(n.id)}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNote(n.id) } }}
-                    onDragStart={e => {
-                      if (sortKey !== 'custom') return
-                      e.dataTransfer.effectAllowed = 'move'
-                      e.dataTransfer.setData('text/plain', n.id)
-                      setDragNote(n.id)
-                    }}
-                    onDragEnd={() => { setDragNote(null); setDropNote(null) }}
-                    onDragOver={e => {
-                      const m = noteDropMark(e, n)
-                      if (m) { e.preventDefault(); setDropNote(m) }
-                    }}
-                    onDragLeave={() => setDropNote(m => m?.id === n.id ? null : m)}
-                    onDrop={e => {
-                      const m = noteDropMark(e, n)
-                      if (!m) return
-                      e.preventDefault()
-                      void dropOnNote(n, m.position)
-                    }}>
-                    <div className="nb-note-top">
-                      <span className="nb-note-title">{noteTitle(n)}</span>
-                      <span className="nb-note-time">{shortTime(sortKey === 'created' ? n.created_at : n.updated_at)}</span>
-                    </div>
-                    <div className="nb-note-summary">{n.summary || '（空白笔记）'}</div>
-                    <div className="nb-note-foot">
-                      <span className="nb-note-folder">{n.folder_id ? (folderName(n.folder_id) || '未分类') : '未分类'}</span>
-                      <span className="nb-note-ops">
-                        <button type="button" className="nb-icon-btn" title="移动到目录" aria-label={`移动 ${noteTitle(n)} 到目录`}
-                          onClick={e => { e.stopPropagation(); setMoveId(n.id) }}>↪</button>
-                        <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${noteTitle(n)}`}
-                          onClick={e => { e.stopPropagation(); removeNote(n) }}>✕</button>
-                      </span>
-                    </div>
+            : keyword && searching && !searchState
+              ? <div className="nb-empty"><strong>正在检索…</strong><span className="nb-empty-hint">由服务端在笔记正文中查找</span></div>
+              : searchErr
+                ? <div className="nb-empty"><strong>检索失败</strong><span className="nb-empty-hint">{searchErr}</span></div>
+                : visibleNotes.length === 0
+                  ? <div className="nb-empty">
+                    <strong>{keyword ? '没有匹配的笔记' : '这里还没有笔记'}</strong>
+                    <span className="nb-empty-hint">{keyword ? '试试正文里的其它词，或清空搜索' : '点右上角 ＋ 新建一篇，正文会自动保存'}</span>
+                    {!keyword && <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>}
                   </div>
-                )
-              })}
+                  : <>
+                    {visibleNotes.slice(0, LIST_RENDER_LIMIT).map(n => {
+                      const mark = dropNote && dropNote.id === n.id ? dropNote.position : null
+                      const snippet = keyword ? searchState?.snippets.get(n.id) : undefined
+                      return (
+                        <div key={n.id} role="button" tabIndex={0}
+                          draggable={sortKey === 'custom'}
+                          className={`nb-note-item ${selectedId === n.id ? 'is-active' : ''} ${dragNote === n.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
+                          aria-current={selectedId === n.id ? 'true' : undefined}
+                          title={sortKey === 'custom' ? '拖动可调整顺序' : noteTitle(n)}
+                          onClick={() => selectNote(n.id)}
+                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNote(n.id) } }}
+                          onDragStart={e => {
+                            if (sortKey !== 'custom') return
+                            e.dataTransfer.effectAllowed = 'move'
+                            e.dataTransfer.setData('text/plain', n.id)
+                            setDragNote(n.id)
+                          }}
+                          onDragEnd={() => { setDragNote(null); setDropNote(null) }}
+                          onDragOver={e => {
+                            const m = noteDropMark(e, n)
+                            if (m) { e.preventDefault(); setDropNote(m) }
+                          }}
+                          onDragLeave={() => setDropNote(m => m?.id === n.id ? null : m)}
+                          onDrop={e => {
+                            const m = noteDropMark(e, n)
+                            if (!m) return
+                            e.preventDefault()
+                            void dropOnNote(n, m.position)
+                          }}>
+                          <div className="nb-note-top">
+                            <span className="nb-note-title"><Highlight text={noteTitle(n)} term={keyword} /></span>
+                            <span className="nb-note-time">{shortTime(sortKey === 'created' ? n.created_at : n.updated_at)}</span>
+                          </div>
+                          <div className="nb-note-summary">
+                            {snippet !== undefined
+                              ? <Highlight text={snippet} term={keyword} />
+                              : (n.summary || '（空白笔记）')}
+                          </div>
+                          <div className="nb-note-foot">
+                            <span className="nb-note-folder">{n.folder_id ? (folderName(n.folder_id) || '未分类') : '未分类'}</span>
+                            {keyword && <span className="nb-hit-count">×{searchState?.hits.get(n.id) ?? 0}</span>}
+                            <span className="nb-note-ops">
+                              <button type="button" className="nb-icon-btn" title="移动到目录" aria-label={`移动 ${noteTitle(n)} 到目录`}
+                                onClick={e => { e.stopPropagation(); setMoveId(n.id) }}>↪</button>
+                              <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${noteTitle(n)}`}
+                                onClick={e => { e.stopPropagation(); removeNote(n) }}>✕</button>
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {visibleNotes.length > LIST_RENDER_LIMIT &&
+                      <div className="nb-list-more">仅显示前 {LIST_RENDER_LIMIT} 篇，共 {visibleNotes.length} 篇；缩小关键词可看全</div>}
+                  </>}
         </div>
       </section>
 
@@ -943,8 +1168,11 @@ export function Notebook() {
                 <button type="button" className={mode === 'source' ? 'is-active' : ''}
                   aria-pressed={mode === 'source'} onClick={() => setMode('source')}>源码</button>
                 <button type="button" className={mode === 'rendered' ? 'is-active' : ''}
-                  aria-pressed={mode === 'rendered'} onClick={() => setMode('rendered')}>排版</button>
+                  aria-pressed={mode === 'rendered'}
+                  onClick={() => { setMode('rendered'); setFindOpen(false) }}>排版</button>
               </div>
+              <button type="button" className="btn btn-sm" onClick={() => openFind(false)}
+                title="在本篇笔记中查找（⌘ / Ctrl + F）">查找</button>
               <button type="button" className="btn btn-sm" onClick={() => setPicker(true)}
                 title="按名称检索资料库已有图片（不含私档）">插入资料库图片</button>
               <button type="button" className="btn btn-sm" disabled={!!uploading}
@@ -967,6 +1195,46 @@ export function Notebook() {
                 } },
               ]} />
             </div>
+            {findOpen && <div className="nb-find-bar" role="search" aria-label="在本篇笔记中查找">
+              <div className="nb-find-row">
+                <input ref={findInputRef} className="input" placeholder="在本篇笔记中查找"
+                  value={findTerm} aria-label="查找关键词"
+                  onChange={e => { setFindTerm(e.target.value); setFindIndex(0) }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault(); e.stopPropagation()
+                      stepMatch(e.shiftKey ? -1 : 1)
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault(); e.stopPropagation()
+                      setFindOpen(false)
+                    }
+                  }} />
+                <span className="nb-find-count">
+                  {findMatches.length ? `${findIndex + 1} / ${findMatches.length}` : findTerm.trim() ? '无匹配' : '0 / 0'}
+                </span>
+                <button type="button" className="nb-icon-btn" title="上一个（Shift + Enter）"
+                  aria-label="上一个匹配" onClick={() => stepMatch(-1)}>↑</button>
+                <button type="button" className="nb-icon-btn" title="下一个（Enter）"
+                  aria-label="下一个匹配" onClick={() => stepMatch(1)}>↓</button>
+                <button type="button" className={`nb-icon-btn ${findShowReplace ? 'is-active' : ''}`}
+                  title={findShowReplace ? '收起替换' : '展开替换'} aria-label="展开替换"
+                  aria-expanded={findShowReplace} onClick={() => setFindShowReplace(v => !v)}>⇄</button>
+                <button type="button" className="nb-icon-btn" title="关闭查找栏" aria-label="关闭查找栏"
+                  onClick={() => setFindOpen(false)}>✕</button>
+              </div>
+              {findShowReplace && <div className="nb-find-row">
+                <input className="input" placeholder="替换为…" value={findReplace}
+                  maxLength={500} aria-label="本篇替换为"
+                  onChange={e => setFindReplace(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFindOpen(false) }
+                  }} />
+                <button type="button" className="btn btn-sm" disabled={!findMatches.length}
+                  onClick={replaceOneInNote}>替换</button>
+                <button type="button" className="btn btn-sm btn-primary" disabled={!findMatches.length}
+                  onClick={replaceAllInNote}>全部替换</button>
+              </div>}
+            </div>}
             <div className="nb-editor-body"
               onDragOver={e => {
                 if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragFiles(true) }

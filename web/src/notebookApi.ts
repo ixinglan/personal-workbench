@@ -25,6 +25,16 @@ export type NbSaveResult = {
   sort_order: number; updated_at: string; summary: string
 }
 
+/** 服务端全文检索：ids 是全部命中笔记，items 只有前 200 条的上下文片段 */
+export type NbSearchResult = {
+  total: number; truncated: boolean; ids: string[]
+  items: { id: string; snippet: string; hits: number }[]
+}
+
+export type NbReplaceResult = {
+  ok: boolean; notes: number; hits: number; ids: string[]
+}
+
 const BASE = '/api/notebook'
 
 /** 与 api.ts 的请求约定保持一致：同源凭证、统一错误文案、423 广播私档锁定。 */
@@ -51,6 +61,12 @@ export const notebookApi = {
   state: () => request<NbState>('/state'),
   note: (id: string) => request<NbNoteDetail>(`/notes/${encodeURIComponent(id)}`),
   images: (q: string) => request<NbImage[]>(`/images?q=${encodeURIComponent(q)}`),
+  /** 正文全文检索下推到服务端：只回 id 与短片段，不把正文搬回前端 */
+  search: (q: string, limit = 2000) => request<NbSearchResult>(
+    `/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  /** 全量替换限定在传入的检索结果 id 内，服务端单事务执行 */
+  replaceAll: (q: string, replacement: string, ids: string[]) => request<NbReplaceResult>(
+    '/replace', { method: 'POST', ...json({ q, replacement, ids }) }),
   /** 粘贴 / 拖入的截图仍走资料库上传，正文写 ![名](/api/files/{id}/preview) 引用 */
   uploadImage: (file: File) => api.upload(file, 'library', '', '内嵌图片'),
 

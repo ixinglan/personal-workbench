@@ -395,6 +395,124 @@ def delete_note(request: Request, note_id: str, _=Depends(require_auth)):
         conn.close()
 
 
+# ---- 正文检索与批量替换 ----
+
+_MAX_QUERY = 100
+_MAX_REPLACEMENT = 500
+_SEARCH_ID_LIMIT = 2000
+_SNIPPET_LIMIT = 200
+# 命中词靠前放：列表摘要只显示两行，关键词太靠后会被省略号吃掉
+_SNIPPET_BEFORE = 24
+_SNIPPET_AFTER = 72
+
+
+def _match_where(needle):
+    """字面子串匹配：instr 没有通配符语义，lower 只作用于 ASCII，中文按原字符命中。"""
+    return ("instr(lower(COALESCE(content,'')), ?) > 0 "
+            "OR instr(lower(COALESCE(title,'')), ?) > 0"), (needle, needle)
+
+
+def _snippet(text, keyword):
+    """只回匹配点附近的短片段，正文全文永远不下发到前端。"""
+    m = re.search(re.escape(keyword), text, re.IGNORECASE)
+    if not m:
+        return _summary(text, 120)
+    start = max(0, m.start() - _SNIPPET_BEFORE)
+    end = min(len(text), m.end() + _SNIPPET_AFTER)
+    frag = re.sub(r"\s+", " ", text[start:end]).strip()
+    return ("…" if start else "") + frag + ("…" if end < len(text) else "")
+
+
+@router.get("/search")
+def search_notes(request: Request, q: str = "", limit: int = _SEARCH_ID_LIMIT,
+                 _=Depends(require_auth)):
+    """服务端全文检索：先拿全部命中 id，再只为前 200 条生成片段。
+
+    笔记多时也不会把正文搬到前端，前端只需防抖请求 + 按目录做集合过滤。
+    """
+    keyword = str(q or "").strip()[:_MAX_QUERY]
+    if not keyword:
+        return {"total": 0, "truncated": False, "ids": [], "items": []}
+    cap = min(max(1, limit), _SEARCH_ID_LIMIT)
+    where, vals = _match_where(keyword.lower())
+    conn = connect()
+    try:
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM notebook_notes WHERE {where}", vals
+        ).fetchone()[0]
+        ids = [r["id"] for r in conn.execute(
+            f"SELECT id FROM notebook_notes WHERE {where} "
+            "ORDER BY updated_at DESC, rowid DESC LIMIT ?", vals + (cap,)
+        )]
+        items = []
+        if ids:
+            head = ids[:_SNIPPET_LIMIT]
+            marks = ",".join("?" for _ in head)
+            rows = conn.execute(
+                f"SELECT id, content FROM notebook_notes WHERE id IN ({marks})", head
+            ).fetchall()
+            by_id = {r["id"]: str(r["content"] or "") for r in rows}
+            for nid in head:
+                text = by_id.get(nid, "")
+                items.append({
+                    "id": nid,
+                    "snippet": _snippet(text, keyword),
+                    "hits": len(re.findall(re.escape(keyword), text, re.IGNORECASE)),
+                })
+        return {"total": total, "truncated": total > len(ids), "ids": ids, "items": items}
+    finally:
+        conn.close()
+
+
+@router.post("/replace")
+def replace_all(request: Request, payload: dict, _=Depends(require_auth)):
+    """按前端给定的检索结果批量替换正文，单事务；只动 content，不动标题与归属。"""
+    keyword = str(payload.get("q") or "").strip()[:_MAX_QUERY]
+    replacement = str(payload.get("replacement") or "")[:_MAX_REPLACEMENT]
+    ids = payload.get("ids")
+    if not keyword:
+        raise HTTPException(400, "替换关键词不能为空")
+    if keyword == replacement:
+        raise HTTPException(400, "替换内容与原关键词相同")
+    if (not isinstance(ids, list) or len(ids) > _SEARCH_ID_LIMIT
+            or not all(isinstance(x, str) for x in ids)):
+        raise HTTPException(400, "替换范围无效")
+    needle = keyword.lower()
+    pattern = re.compile(re.escape(keyword), re.IGNORECASE)
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        changed_ids, hits = [], 0
+        # 分批避开 SQLite 绑定变量上限；整批共用一个时间戳，避免列表顺序抖动
+        for offset in range(0, len(ids), 400):
+            chunk = ids[offset:offset + 400]
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT id, content FROM notebook_notes WHERE id IN ({marks}) "
+                "AND instr(lower(COALESCE(content,'')), ?) > 0",
+                chunk + [needle],
+            ).fetchall()
+            stamp = now()
+            for r in rows:
+                # 用 callable 作为替换值：replacement 里的 \1 / $& 一律按字面量处理
+                new_text, count = pattern.subn(lambda _m: replacement, str(r["content"] or ""))
+                if not count:
+                    continue
+                conn.execute(
+                    "UPDATE notebook_notes SET content=?, updated_at=? WHERE id=?",
+                    (new_text, stamp, r["id"]),
+                )
+                changed_ids.append(r["id"])
+                hits += count
+        conn.commit()
+        return {"ok": True, "notes": len(changed_ids), "hits": hits, "ids": changed_ids}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 # ---- 从资料库插入已有图片 ----
 
 @router.get("/images")

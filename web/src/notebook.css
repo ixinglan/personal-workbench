@@ -84,8 +84,8 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
   flex: none; padding: 10px 12px; border-bottom: 1px solid var(--color-border);
 }
 .nb-search { position: relative; flex: 1 1 130px; min-width: 0; }
-/* 列表栏较窄：搜索独占一行，排序控件在下一行并排，避免升降序按钮被挤成孤零零的一行 */
-.nb-list-pane .nb-search { flex: 1 1 100%; }
+/* 列表栏较窄：检索、替换、排序各占一行，避免控件被挤成孤零零的一行 */
+.nb-list-pane .nb-search { flex: 1 1 auto; }
 .nb-list-pane .nb-toolbar .select { flex: 0 1 auto; }
 .nb-search .input { width: 100%; padding-right: 28px; }
 .nb-search-clear {
@@ -287,6 +287,55 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
 }
 .nb-form-option:hover { border-color: var(--color-accent); background: var(--color-accent-soft); }
 .nb-form-option.is-child { padding-left: 26px; color: var(--color-muted); }
+
+/* ============================================================
+   全文检索 / 查找与替换
+   ============================================================ */
+.nb-search-toolbar { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 7px; }
+.nb-search-line, .nb-replace-line, .nb-sort-line {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
+}
+.nb-search-line .nb-icon-btn { flex: 0 0 26px; }
+.nb-replace-line .input { flex: 1 1 auto; min-width: 0; }
+.nb-replace-line .btn { flex: none; }
+.nb-sort-line .select { flex: 0 1 auto; min-width: 0; }
+.nb-search-status {
+  width: 100%; color: var(--color-muted);
+  font-family: var(--font-data); font-size: 10px; line-height: 1.5;
+}
+.nb-icon-btn.is-active {
+  color: var(--color-accent-ink); background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.nb-note-title mark, .nb-note-summary mark {
+  padding: 0 2px; border-radius: 2px;
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent);
+}
+.nb-hit-count {
+  flex: none; padding: 1px 6px; border-radius: var(--radius-pill);
+  background: var(--color-accent-soft); color: var(--color-accent);
+  font-family: var(--font-data); font-size: 10px;
+}
+.nb-list-more {
+  padding: 10px 14px; color: var(--color-muted); font-size: 11px; text-align: center;
+}
+
+/* 单篇查找栏：贴在工具栏下方，不遮挡正文 */
+.nb-find-bar {
+  display: flex; flex-direction: column; gap: 6px; flex: none;
+  padding: 8px clamp(12px, 2vw, 24px);
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface-2) 72%, transparent);
+}
+.nb-find-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nb-find-row .input { flex: 1 1 auto; min-width: 0; }
+.nb-find-row .btn { flex: none; }
+.nb-find-count {
+  flex: none; min-width: 52px; text-align: center;
+  color: var(--color-muted); font-family: var(--font-data); font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- 窄屏：三栏改为纵向堆叠，分隔条失去意义 ---------- */
 @media (max-width: 1080px) {
