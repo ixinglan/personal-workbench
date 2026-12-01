@@ -175,8 +175,6 @@
 .mm-save--saving { color: var(--color-warn); }
 .mm-save--saved { color: var(--color-ok); }
 .mm-save--error { color: var(--color-danger); cursor: pointer; text-decoration: underline dashed; }
-.mm-save--saved::before { content: "✓ "; }
-.mm-save--error::before { content: "! "; }
 
 /* ---------- 大纲 / 阅读模式 ---------- */
 .mm-outline-wrap { height: 520px; overflow: auto; background: var(--color-surface); }
@@ -216,7 +214,7 @@
 body.mm-focus-open { overflow: hidden; }
 
 .mm-stage-wrap.is-focused {
-  position: fixed; z-index: 41;
+  position: fixed; z-index: var(--z-focus);
   top: 6vh; left: 5vw; width: 90vw; height: 88vh;
   display: flex; flex-direction: column;
   background: var(--color-surface);
@@ -238,12 +236,7 @@ body.mm-focus-open { overflow: hidden; }
   padding: 12px 2px 10px; border-bottom: 1px solid var(--color-border);
   position: relative; z-index: 1;
 }
-.mm-focus-mark { font-family: var(--font-data); color: var(--color-accent); font-size: 16px; letter-spacing: -3px; }
 .mm-focus-head strong { font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; }
-.mm-focus-tag {
-  font-family: var(--font-data); font-size: 11px; color: var(--color-muted);
-  border: 1px solid var(--color-border); padding: 2px 8px;
-}
 .mm-stage-inner { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; z-index: 1; }
 /* 专注态把固定 520px 画布撑满剩余高度 */
 .mm-stage-wrap.is-focused .mm-layer.is-active { flex: 1; min-height: 0; }
@@ -268,7 +261,7 @@ body.mm-focus-open { overflow: hidden; }
 .mm-help-group dl > div { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px dashed var(--color-border); }
 .mm-help-group dt { flex: 0 0 132px; }
 .mm-help-group dd { margin: 0; font-size: 13px; color: var(--color-muted); }
-kbd {
+.mm-help-group kbd {
   display: inline-block; font-family: var(--font-data); font-size: 11px; line-height: 1.4;
   padding: 2px 6px; color: var(--color-text); background: var(--color-surface-2);
   border: 1px solid var(--color-border-strong); border-bottom-width: 2px; border-radius: 2px;
@@ -280,7 +273,6 @@ kbd {
   .mm-help-group dl { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
-  .mm-focus-tag { display: none; }
   .mm-focus-head { gap: 6px; flex-wrap: wrap; }
   .mm-stage-wrap.is-focused .mm-minimap { width: 44px; }
   .mm-stage-wrap.is-focused .mm-minimap svg { display: none; }

@@ -646,7 +646,7 @@ export function Mindmaps() {
           <input className="input" placeholder="搜索脑图" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建脑图" title="新建脑图" onClick={newMap}>＋ 新建</button>
         </div>
-        {!loaded ? null : maps.length === 0 ? <div className="empty">还没有脑图 · 新建后可拖拽编辑并导出 MD / PNG / SVG</div> : <div className="thumb-grid mm-grid scroll-list" key={page}>
+        {!loaded ? null : maps.length === 0 ? <div className="empty">还没有脑图</div> : <div className="thumb-grid mm-grid scroll-list" key={page}>
           {pageRows.map(m => <div key={m.id} className="card mm-card">
             <div style={{ fontWeight: 600 }}>{m.title}</div>
             <div className="paste-hint">{m.updated_at?.slice(0, 10)}</div>
@@ -663,9 +663,7 @@ export function Mindmaps() {
         {/* 专注窗口：只切换 CSS 定位，DOM 节点不移动 → ME 实例不销毁、不丢视口/选中/undo */}
         <div className={`mm-stage-wrap ${focused ? 'is-focused' : ''}`}>
         {focused && <div className="mm-focus-head">
-          <span className="mm-focus-mark" aria-hidden="true">▮▮</span>
           <strong>{titleEdit || '未命名脑图'}</strong>
-          <span className="mm-focus-tag">专注窗口 · 非全屏</span>
           <span className="spacer" style={{ marginLeft: 'auto' }} />
           <button className="btn btn-sm" onClick={() => setShowHelp(true)}>? 快捷键</button>
           <button className="btn btn-sm" onClick={() => setFocused(false)}>⤡ 还原（Esc）</button>
@@ -728,7 +726,7 @@ export function Mindmaps() {
       </>}
     </div>
     <div className="side">
-      <SideCard label="脑图数" value={meta.total_all} hint="画布 / 大纲双模式" />
+      <SideCard label="脑图数" value={meta.total_all} />
     </div>
 
     {/* 专注遮罩与 Esc 栈：点击遮罩或按 Esc 还原，Modal 仍在其上层 */}
@@ -737,17 +735,17 @@ export function Mindmaps() {
       <FocusEscLayer onClose={() => setFocused(false)} />
     </>}
     {showHelp && <Modal title="脑图快捷键" onClose={() => setShowHelp(false)} className="mm-help-modal">
-      <div className="mm-help-intro">画布获得焦点时生效 · <kbd>F</kbd> 放大为专注窗口 · <kbd>?</kbd> 随时打开本面板</div>
+      <div className="mm-help-intro">画布获得焦点时生效</div>
       {SHORTCUTS.map(g => <section key={g.group} className="mm-help-group">
         <h4>{g.group}</h4>
         <dl>{g.items.map(([k, d]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>
       </section>)}
-      <div className="modal-foot"><button className="btn btn-primary" onClick={() => setShowHelp(false)}>知道了</button></div>
+      <div className="modal-foot"><button className="btn btn-primary" onClick={() => setShowHelp(false)}>关闭</button></div>
     </Modal>}
 
     {confirmDel?.map && <Confirm text={`确认删除脑图「${confirmDel.map.title}」？`}
       onCancel={() => setConfirmDel(null)} onConfirm={() => void removeMap(confirmDel.map)} />}
-    {confirmDel?.node && <Confirm text="确认删除选中节点？根节点不可删除。"
+    {confirmDel?.node && <Confirm text="确认删除选中节点？"
       onCancel={() => setConfirmDel(null)} onConfirm={deleteNode} />}
     {preview && <Modal title={`预览 · ${preview.title}`} onClose={() => setPreview(null)} className="mm-preview-modal">
       <div className="mm-preview-bar">

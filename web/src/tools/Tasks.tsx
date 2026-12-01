@@ -69,8 +69,8 @@ export function Tasks() {
     try {
       await api.update('tasks', it.id, final)
       reload()
-      if (it.status !== '已完成' && status === '已完成') toast('进度 100% · 已自动标记完成')
-      else if (it.status === '已完成' && status !== '已完成') toast('进度低于 100% · 已退回进行中')
+      if (it.status !== '已完成' && status === '已完成') toast('已标记完成')
+      else if (it.status === '已完成' && status !== '已完成') toast('已退回进行中')
     } catch (e: any) { toast(e.message, 'error') }
   }
 
@@ -161,9 +161,9 @@ export function Tasks() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="任务总数" value={meta.scopes[scope] || 0} hint={scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="进行中" value={byStatus('进行中') + byStatus('运行中')} hint="含运行中" />
-        <SideCard label="已完成" value={byStatus('已完成')} hint="进度 100 自动完成" />
+        <SideCard label="任务总数" value={meta.scopes[scope] || 0} />
+        <SideCard label="进行中" value={byStatus('进行中') + byStatus('运行中')} />
+        <SideCard label="已完成" value={byStatus('已完成')} />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑任务' : '新增任务'} onClose={() => setEdit(null)}>
@@ -172,9 +172,7 @@ export function Tasks() {
           <input className="input" type="number" min="1" step="1" value={edit.sort_order ?? ''}
             placeholder={`建议填 ${suggested}`} aria-invalid={orderError ? true : undefined}
             onChange={e => setEdit({ ...edit, sort_order: e.target.value })} />
-          <div className="paste-hint">
-            建议填 <strong className="order-suggest">{suggested}</strong>（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
-          </div>
+          <div className="paste-hint">序号越小越靠前，也可拖动卡片上的 ⠿ 调整。</div>
           {orderError && <div className="field-error">{orderError}</div>}
         </Field>
         <Field label="描述"><PasteTextarea value={edit.description || ''} onChange={v => setEdit({ ...edit, description: v })} rows={7} /></Field>

@@ -223,9 +223,6 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
       {isMarkdown && <div className="file-preview-toolbar">
         <span className="file-preview-toolbar-label">查看方式</span>
         <MarkdownModeSwitch value={mode} onChange={setMode} />
-        <span className="paste-hint file-preview-hint">
-          {showRendered ? '按 Markdown 语法排版，原文件不变' : '显示上传文件的原始内容'}
-        </span>
       </div>}
       <div ref={bodyRef} className={`file-preview-body ${showRendered ? 'is-rendered' : ''}`}>{body}</div>
       <div className="modal-foot">
@@ -621,7 +618,7 @@ export function FileLibraryPanel({
                   onClick={e => { e.stopPropagation(); setConfirmGroup(g) }}>✕</button>
               </div>
             ))}
-            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组，顶部可新建</div>}
+            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组</div>}
           </div>
 
           <div className="file-list-col">
@@ -630,7 +627,7 @@ export function FileLibraryPanel({
               onDragLeave={() => setDragFile(false)}
               onDrop={e => { e.preventDefault(); setDragFile(false); if (e.dataTransfer.files.length) void uploadFiles(e.dataTransfer.files) }}>
               <div className="paste-hint" style={{ textAlign: 'center' }}>
-                拖拽文件、点击「上传文件」{mode === 'vault' ? '' : '，或直接粘贴截图'} · 当前目标：{ungrouped ? '未分组' : (groups.find(g => g.id === group)?.name || '全部分组（未分组）')}
+                当前目标：{ungrouped ? '未分组' : (groups.find(g => g.id === group)?.name || '全部分组（未分组）')}
               </div>
             </div>
 
@@ -723,7 +720,7 @@ export function FileLibraryPanel({
         </div>
       </Modal>}
 
-      {confirmGroup && <Confirm text={`删除分组「${confirmGroup.name}」？组内文件会移到未分组，不会删除。`}
+      {confirmGroup && <Confirm text={`删除分组「${confirmGroup.name}」？组内文件会移到未分组。`}
         onCancel={() => setConfirmGroup(null)}
         onConfirm={async () => {
           try { await api.deleteGroup(confirmGroup.id); setConfirmGroup(null); await load(); toast('分组已删除') }
@@ -737,20 +734,18 @@ export function FileLibraryPanel({
       {confirmBatch && <Modal title="批量删除文件" className="danger-modal"
         onClose={() => { if (!saving) setConfirmBatch(null) }}>
         <div className="danger-alert" role="alert">
-          <span className="confirm-mark" aria-hidden="true">!</span>
           <div>
             <strong>即将永久删除 {confirmBatch.length} 个文件</strong>
-            <p>文件会从资料库移除，服务器上的实际文件也会一并删除，此操作不可恢复。</p>
+            <p>文件会从资料库和服务器一并删除。</p>
           </div>
         </div>
         <div className="danger-list">
-          <div className="paste-hint">本次删除清单</div>
           <ul>
             {confirmBatch.slice(0, 8).map(f => <li key={f.id}>{f.name}</li>)}
             {confirmBatch.length > 8 && <li>…其余 {confirmBatch.length - 8} 个</li>}
           </ul>
         </div>
-        <div className="paste-hint">仍被内容（摘录 / 灵感等）引用的图片会被跳过，不会删除；执行后会逐项汇总结果。</div>
+        <div className="paste-hint">被内容引用的图片会跳过。</div>
         <div className="modal-foot">
           <button className="btn" disabled={saving} onClick={() => setConfirmBatch(null)}>取消</button>
           <button className="btn btn-danger" disabled={saving} onClick={() => void doBatchDelete()}>

@@ -147,8 +147,8 @@ export function Todos() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="进行中" value={view.counts.open} hint={scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="近 7 日完成" value={view.counts.recent} hint="紧凑行展示" />
+        <SideCard label="进行中" value={view.counts.open} />
+        <SideCard label="近 7 日完成" value={view.counts.recent} />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑待办' : '新增待办'} onClose={() => setEdit(null)}>
@@ -174,7 +174,7 @@ export function Todos() {
         </>} />}
 
       {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}
-      {confirm && <Confirm text={`删除待办「${confirm.title}」？删除后不可恢复。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
+      {confirm && <Confirm text={`删除待办「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }

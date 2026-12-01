@@ -63,7 +63,7 @@ function WallpaperFab() {
     setBusy(true)
     const ok = await refreshWallpaper()
     setBusy(false)
-    toast(ok ? '已换一张壁纸' : '换壁纸失败，已保留当前背景', ok ? 'ok' : 'error')
+    toast(ok ? '已换一张壁纸' : '换壁纸失败', ok ? 'ok' : 'error')
   }
   return (
     <button type="button" className={`wallpaper-fab${busy ? ' is-busy' : ''}`}
@@ -104,7 +104,7 @@ function AuthGate({ children }: { children: (entering: boolean) => React.ReactNo
       <div className="login-wrap">
         <LoginMark />
         <h1>个人工作台</h1>
-        <div className="field-error" role="alert">无法连接本地服务（{connError}）。请确认服务已启动</div>
+        <div className="field-error" role="alert">无法连接本地服务（{connError}）</div>
         <button className="btn btn-primary login-submit" onClick={reload}>重新检测</button>
       </div>
     </LoginStage>
@@ -115,7 +115,7 @@ function AuthGate({ children }: { children: (entering: boolean) => React.ReactNo
   const needsSetup = !!status.needs_setup
   const tooShort = needsSetup && password.length > 0 && password.length < 6
   const emptyPwd = !needsSetup && touched && password.length === 0
-  // 感叹号前缀由 .field-error::before 统一提供，文案里不再手写
+  // 字段级错误只保留必要文案
   const fieldText = error
     || (tooShort ? `口令至少 6 位，当前 ${password.length} 位` : '')
     || (emptyPwd ? '请输入口令' : '')
@@ -133,7 +133,7 @@ function AuthGate({ children }: { children: (entering: boolean) => React.ReactNo
       await reload()
     } catch (e: any) {
       const detail = fetchFail(e)
-      setError(detail === '连接失败，请检查服务是否运行' ? detail : '口令不正确，请重试，已输入内容保留')
+      setError(detail === '连接失败，请检查服务是否运行' ? detail : '口令不正确，请重试')
       setFails(n => n + 1)
       // 字段级错误不用 toast；不清空输入、保持焦点
       requestAnimationFrame(() => inputRef.current?.focus())
@@ -152,14 +152,14 @@ function AuthGate({ children }: { children: (entering: boolean) => React.ReactNo
           onBlur={() => setTouched(true)}
           onKeyDown={e => e.key === 'Enter' && submit()} />
         <div id="auth-error" className="field-error" role="alert" hidden={!fieldText}>{fieldText}</div>
-        {fails >= 3 && <div className="field-error" role="alert">连续失败 3 次 · 可重启容器重置，见运维脚本</div>}
+        {fails >= 3 && <div className="field-error" role="alert">连续失败 3 次</div>}
         {error && <div className="login-actions">
           <button className="btn btn-sm" type="button" onClick={submit}>重试</button>
           <button className="btn btn-sm" type="button" onClick={() => { setPassword(''); setError(''); inputRef.current?.focus() }}>清除输入</button>
         </div>}
         <button className="btn btn-primary login-submit" disabled={blocked}
           data-busy={busy ? '' : undefined} aria-busy={busy} onClick={submit}>
-          {busy ? '⏳ 处理中…' : needsSetup ? '设置并进入' : '进入'}
+          {busy ? '处理中…' : needsSetup ? '设置并进入' : '进入'}
         </button>
       </div>
     </LoginStage>
@@ -452,7 +452,6 @@ function Shell({ entering = false }: { entering?: boolean }) {
       <header className="brandbar">
         <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
         <span className="brand-name">个人工作台</span>
-        <span className="brand-ver">LIVING PROOF</span>
         <div className="brand-actions">
           <button className="btn btn-sm" onClick={() => setPalette(true)}>⌘K 捕获</button>
           <button className="btn btn-sm theme-toggle" onClick={toggleTheme}
@@ -496,8 +495,6 @@ function Shell({ entering = false }: { entering?: boolean }) {
           <div className="page is-switched" key={current.view_type === 'canvas' ? 'canvas' : current.id}>
             <div className="page-head" data-folio={folio}>
               <h1 className="page-title">{current.display_name}</h1>
-              <span className="page-en" aria-hidden="true">{current.en_label}</span>
-              <span className="spacer" />
             </div>
             {current.view_type !== 'canvas' && React.createElement(VIEWS[current.view_type] || Dashboard)}
           </div>
@@ -612,17 +609,17 @@ function CapturePalette({ onClose, onSaved }: { onClose: () => void; onSaved: ()
       <div ref={panelRef} className="modal palette" role="dialog" aria-modal="true" aria-label="快速捕获"
         onMouseDown={e => e.stopPropagation()}>
         <input ref={inputRef} className="input palette-input" autoFocus
-          placeholder="随手写点什么，回车保存…" value={text}
+          placeholder="写点什么，回车保存…" value={text}
           aria-describedby="palette-hint" aria-invalid={!!err}
           onChange={e => { setText(e.target.value); setHl(-1); setErr('') }}
           onKeyDown={onKeyDown} />
         <div className="palette-hint" id="palette-hint" role="status" aria-live="polite">
-          <span className="chip">✎ 默认存灵感</span>
-          {text.includes('#待办') && <span className="chip">☑ #待办 存待办</span>}
-          {text.includes('#工作') && <span className="chip">⌂ #工作 待办归工作</span>}
+          <span className="chip">默认存灵感</span>
+          {text.includes('#待办') && <span className="chip">#待办 存待办</span>}
+          {text.includes('#工作') && <span className="chip">#工作 待办归工作</span>}
           <span className="chip">⇧↵ 保存并保留</span>
           <span className="chip">Esc 关闭</span>
-          {text.length > 0 && <span className="chip">清空输入后 ↑↓ 可操作最近捕获</span>}
+          {text.length > 0 && <span className="chip">↑↓ 操作最近捕获</span>}
         </div>
         {err && <div className="palette-error" role="alert">{err}</div>}
         {recent.length > 0 && <div className="palette-recent">
@@ -633,9 +630,9 @@ function CapturePalette({ onClose, onSaved }: { onClose: () => void; onSaved: ()
             className={`palette-recent-row ${hl === i ? 'is-hl' : ''}`}>
             <span className="idx" aria-hidden="true">{i + 1}</span>
             <span style={{ flex: 1, textDecoration: r.done_flag === '1' ? 'line-through' : undefined }}>
-              {r.done_flag === '1' ? '✓ 已成文 · ' : ''}{r.content}
+              {r.done_flag === '1' ? '已成文 · ' : ''}{r.content}
             </span>
-            {r.done_flag !== '1' && <button className="btn btn-sm" onClick={() => markDone(r.id)}>↩ 标记完成</button>}
+            {r.done_flag !== '1' && <button className="btn btn-sm" onClick={() => markDone(r.id)}>标记完成</button>}
           </div>)}
         </div>}
         <div className="modal-foot">
@@ -685,7 +682,7 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
     const ok = await refreshWallpaper()
     setBgBusy(false)
     if (ok) { setBgMode('wallpaper'); toast('已换一张壁纸') }
-    else toast('换壁纸失败，已保留当前背景', 'error')
+    else toast('换壁纸失败', 'error')
   }
   const useDefaultBg = () => {
     resetWallpaper(); setBgMode('wallpaper'); toast('已恢复默认壁纸')
@@ -749,7 +746,7 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
         <div className="tool-manage-motto-head">
           <div>
             <h3>总览座右铭</h3>
-            <p>每行一句，多句会在总览自动轮播；留空则显示引导语。</p>
+            <p>每行一句，多句会轮播。</p>
           </div>
           <button type="button" className="btn btn-sm btn-primary"
             disabled={mottoBusy || motto === mottoSaved} onClick={() => void saveMotto()}>
@@ -763,7 +760,7 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void saveMotto() }
           }} />
         <div className="tool-manage-motto-foot">
-          <span>最多 6 句 · 共 240 字 · ⌘/Ctrl Enter 保存</span>
+          <span>最多 6 句 · ⌘/Ctrl Enter 保存</span>
           <span>{motto.length}/240{motto !== mottoSaved ? ' · 未保存' : ''}</span>
         </div>
       </section>
@@ -771,7 +768,7 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
         <div className="tool-manage-bg-head">
           <div>
             <h3>背景</h3>
-            <p>默认与博客同一张本地壁纸；换图调用同一个壁纸接口，随机结果只在本次浏览内保留。</p>
+            <p>换图只在本次浏览内保留。</p>
           </div>
           <span className={`tool-manage-bg-state${bgMode === 'solid' ? ' is-solid' : ''}`}>
             {bgMode === 'solid' ? '纯色' : '壁纸'}

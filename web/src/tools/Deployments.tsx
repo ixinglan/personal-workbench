@@ -31,7 +31,7 @@ function ExportMenu({ id, title, size = 'sm' }: { id: string; title: string; siz
     try {
       const mode = await api.exportDeployment(id, fmt, title)
       toast(mode === 'printed'
-        ? '已打开打印窗口，目标选择「另存为 PDF」即可保存'
+        ? '已打开打印窗口，选择「另存为 PDF」'
         : `已导出 ${fmt.toUpperCase()}（${title}）`)
     } catch (e: any) { toast(e.message, 'error') }
     finally { setBusy('') }
@@ -144,9 +144,7 @@ function DeploymentPreviewModal({ id, title, onClose }: { id: string; title: str
               onClick={() => setMdMode(m => m === 'rendered' ? 'source' : 'rendered')}>
               {mdMode === 'rendered' ? '查看源码' : '返回排版'}
             </button>
-          : <span className="paste-hint file-preview-hint">
-              {pdfData?.kind === 'html' ? '当前环境未启用 PDF 渲染 · 展示 A4 打印版式' : '与导出的 PDF 同源渲染'}
-            </span>}
+          : null}
       </div>
       <div className={`deployment-preview-body ${isRendered ? 'is-rendered' : ''} ${format === 'pdf' ? 'is-document' : ''}`}>{body}</div>
       <div className="modal-foot">
@@ -217,7 +215,7 @@ export function Deployments() {
           </div>
           <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
             onSelect={setActiveTag} orderKey="wb.ui.v1.deployments.tagOrder" />
-          {!loaded ? null : items.length === 0 ? <div className="empty">尚无部署记录 · 一次部署即一份可复用指导文档</div> : <div className="table-scroll scroll-list" key={page}><table className="table">
+          {!loaded ? null : items.length === 0 ? <div className="empty">尚无部署记录</div> : <div className="table-scroll scroll-list" key={page}><table className="table">
             <thead><tr><th>#</th><th>标题</th><th>环境</th><th>对象/版本</th><th>标签</th><th>结果</th><th>时间</th><th>操作</th></tr></thead>
             <tbody>{pageRows.map((it, i) => <tr key={it.id}>
               <td className="rownum">{String(offset + i + 1).padStart(2, '0')}</td>
@@ -258,7 +256,7 @@ export function Deployments() {
             <strong>部署步骤</strong>
             <button className="btn btn-sm btn-primary" style={{ marginLeft: 'auto' }} onClick={() => setStepEdit({ ...EMPTY_STEP, seq: steps.length + 1 })}>＋ 添加步骤</button>
           </div>
-          {steps.length === 0 ? <div className="empty">还没有步骤 · 添加后可逐步记录命令与结果</div> : <div className="steps scroll-list">
+          {steps.length === 0 ? <div className="empty">还没有步骤</div> : <div className="steps scroll-list">
             {steps.map(s => <div key={s.id} className="step">
               <div className="step-num">{s.seq}</div>
               <div className="card" style={{ padding: 12 }}>
@@ -284,7 +282,7 @@ export function Deployments() {
         </>}
       </div>
       <div className="side">
-        <SideCard label="记录数" value={meta.total_all} hint="可预览、可导出指导文档" />
+        <SideCard label="记录数" value={meta.total_all} />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑部署记录' : '新建部署记录'} onClose={() => setEdit(null)}>

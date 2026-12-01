@@ -180,7 +180,7 @@ export function Sites() {
         <TagTabs key={scope} tags={scopedTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey={`wb.ui.v1.sites.${scope}.tagOrder`} />
         {!loaded ? null : items.length === 0 ? (
-          <div className="empty">该归属下暂无站点 · 点右上角「新建」登记一个常用入口</div>
+          <div className="empty">该归属下暂无站点</div>
         ) : view === 'card' ? (
           <div className="scroll-list site-grid" key={page}>
             {pageRows.map(it => {
@@ -301,7 +301,7 @@ export function Sites() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="站点数" value={meta.scopes[scope] || 0} hint={scope === 'personal' ? '个人' : '工作'} />
+        <SideCard label="站点数" value={meta.scopes[scope] || 0} />
         <div className="card">
           <div className="metric-label" style={{ marginBottom: 8 }}>归属分布</div>
           {SCOPE_TABS.map(o => <div className="paste-hint" key={o.key} style={{ fontSize: 12 }}>
@@ -321,9 +321,7 @@ export function Sites() {
           <input className="input" type="number" min="1" step="1" value={edit.sort_order ?? ''}
             placeholder={`建议填 ${suggested}`} aria-invalid={orderError ? true : undefined}
             onChange={e => setEdit({ ...edit, sort_order: e.target.value })} />
-          <div className="paste-hint">
-            建议填 <strong className="order-suggest">{suggested}</strong>（排在最后）。序号越小越靠前，也可按住卡片上的 ⠿ 拖动调整。
-          </div>
+          <div className="paste-hint">序号越小越靠前，也可拖动卡片上的 ⠿ 调整。</div>
           {orderError && <div className="field-error">{orderError}</div>}
         </Field>
         <Field label="站点链接（http/https）">
@@ -332,20 +330,20 @@ export function Sites() {
             onChange={e => setEdit({ ...edit, url: e.target.value })} />
           {!!edit.url && !safeUrl(edit.url) &&
             <div className="field-error">当前链接不可用，请重新输入完整的 http/https 地址</div>}
-          <div className="paste-hint">与「本地静态地址」至少填一个；同时填写时以本地地址为准。</div>
+          <div className="paste-hint">两个地址至少填一个，同时填写时以本地地址为准。</div>
         </Field>
         <Field label="本地静态地址">
           <input className="input mono" value={edit.local_path || ''}
             placeholder="~/Sites/demo/index.html（或目录）"
             onChange={e => setEdit({ ...edit, local_path: e.target.value })} />
-          <div className="paste-hint">填写本地 HTML 文件或目录地址，支持绝对路径、~ 开头或 file:// 形式；保存后卡片提供「复制地址」，由你手动打开。</div>
+          <div className="paste-hint">支持绝对路径、~ 开头或 file:// 形式。</div>
         </Field>
         <div className="form-grid">
           <Field label="用户名"><input className="input" value={edit.username || ''} placeholder="可留空"
             onChange={e => setEdit({ ...edit, username: e.target.value })} /></Field>
           <Field label="密码"><input className="input" type="password" value={edit.password || ''}
             disabled={clearPassword}
-            placeholder={clearPassword ? '已勾选清除，保存后不再保留密码' : (edit.id ? '留空表示不改' : '可留空')}
+            placeholder={clearPassword ? '已勾选清除' : (edit.id ? '留空表示不改' : '可留空')}
             onChange={e => setEdit({ ...edit, password: e.target.value })} /></Field>
         </div>
         {edit.id && editHadPassword && <label className="clear-secret">
@@ -355,7 +353,7 @@ export function Sites() {
               setClearPassword(checked)
               setEdit((cur: any) => ({ ...cur, password: checked ? '' : cur.password }))
             }} />
-          清除已存密码（勾选后不再接受新密码）
+          清除已存密码
         </label>}
         <TagField value={edit.tags || ''} existing={allTags}
           placeholder="多个标签用逗号分隔，例如：博客, 常用" onChange={v => setEdit({ ...edit, tags: v })} />

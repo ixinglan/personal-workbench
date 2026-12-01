@@ -113,11 +113,11 @@ export function Dashboard() {
   const weekday = WEEKDAYS[new Date(year, month - 1, day).getDay()]
   const tabId = (view: string) => tools.find(t => t.view_type === view)?.id
 
-  const headline = !d ? (failed ? '暂时读不到本地数据' : '正在整理今天的工作台…')
-    : d.overdue > 0 ? `${d.overdue} 项待办已超期，先清掉它们`
+  const headline = !d ? (failed ? '暂时读不到本地数据' : '正在加载…')
+    : d.overdue > 0 ? `${d.overdue} 项待办已超期`
       : d.today_due > 0 ? `今天有 ${d.today_due} 项待办到期`
         : d.running_tasks > 0 ? `${d.running_tasks} 项任务正在推进`
-          : '今天很干净，保持节奏'
+          : '今天没有待办到期'
 
   const statOf = (view: string): { value?: number; sub: string } => {
     switch (view) {
@@ -152,7 +152,7 @@ export function Dashboard() {
               <p className="cockpit-sub">
                 {d
                   ? `进行中 ${d.running_tasks} 项 · 今日完成 ${d.today_done} 件 · 近 7 日完成 ${d.week_done} 件`
-                  : '数据来自本地 SQLite，操作后立即同步'}
+                  : '正在读取…'}
               </p>
               <div className="cockpit-actions">
                 <button type="button" className="cockpit-chip is-primary" onClick={() => goto(tabId('capsule'))}>
@@ -170,9 +170,8 @@ export function Dashboard() {
             </div>
           </div>
           <div className="cockpit-motto" aria-label="座右铭">
-            <span className="cockpit-motto-quote" aria-hidden="true">“</span>
             <div className="cockpit-motto-main">
-              <span className="cockpit-motto-label">MOTTO · 座右铭</span>
+              <span className="cockpit-motto-label">座右铭</span>
               {mottoLines.length ? (
                 <p className="cockpit-motto-text" key={`${motto}-${mottoAt}`}>
                   {Array.from(mottoLines[mottoAt]).map((ch, i) => (
@@ -181,7 +180,7 @@ export function Dashboard() {
                   ))}
                 </p>
               ) : (
-                <p className="cockpit-motto-text is-empty">在「管理」里写一句今天想记住的话</p>
+                <p className="cockpit-motto-text is-empty">在「管理」里写一句</p>
               )}
             </div>
             {mottoLines.length > 1 && <div className="cockpit-motto-dots" aria-hidden="true">
@@ -189,17 +188,17 @@ export function Dashboard() {
             </div>}
           </div>
           <div className="cockpit-metrics">
-            <div className="cockpit-metric is-danger"><span>超期待办</span><strong>{d?.overdue ?? '—'}</strong><small>优先处理</small></div>
-            <div className="cockpit-metric is-warn"><span>今日到期</span><strong>{d?.today_due ?? '—'}</strong><small>今天完成</small></div>
-            <div className="cockpit-metric"><span>进行中任务</span><strong>{d?.running_tasks ?? '—'}</strong><small>推进中</small></div>
-            <div className="cockpit-metric is-ok"><span>近 7 日完成</span><strong>{d?.week_done ?? '—'}</strong><small>件待办</small></div>
+            <div className="cockpit-metric is-danger"><span>超期待办</span><strong>{d?.overdue ?? '—'}</strong></div>
+            <div className="cockpit-metric is-warn"><span>今日到期</span><strong>{d?.today_due ?? '—'}</strong></div>
+            <div className="cockpit-metric"><span>进行中任务</span><strong>{d?.running_tasks ?? '—'}</strong></div>
+            <div className="cockpit-metric is-ok"><span>近 7 日完成</span><strong>{d?.week_done ?? '—'}</strong></div>
           </div>
         </section>
 
         {/* 焦点清单 */}
         <section className="card dash-focus-card">
           <div className="dash-section-head">
-            <div><span className="dash-kicker">FOCUS</span><h2>接下来要处理的</h2></div>
+            <div><h2>接下来要处理的</h2></div>
             <button type="button" className="btn btn-sm" onClick={() => goto(tabId('capsule'))}>全部待办 →</button>
           </div>
           {d?.upcoming?.length ? (
@@ -229,8 +228,7 @@ export function Dashboard() {
         {/* 近 7 日节奏 */}
         <section className="card dash-pulse-card">
           <div className="dash-section-head">
-            <div><span className="dash-kicker">RHYTHM</span><h2>近 7 日节奏</h2></div>
-            <span className="dash-section-note">完成待办 · 按服务端日期归档</span>
+            <div><h2>近 7 日节奏</h2></div>
           </div>
           <div className="pulse-body">
             <div className="pulse-figure">
@@ -245,8 +243,7 @@ export function Dashboard() {
         {/* 工具全景 */}
         <section className="card dash-atlas-card">
           <div className="dash-section-head">
-            <div><span className="dash-kicker">ATLAS</span><h2>各工具数据总览</h2></div>
-            <span className="dash-section-note">点击磁贴直接进入工具</span>
+            <div><h2>各工具数据总览</h2></div>
           </div>
           <div className="atlas-grid">
             {tiles.map((t, i) => {
@@ -255,7 +252,6 @@ export function Dashboard() {
               return (
                 <button type="button" key={t.id} className="atlas-tile"
                   onClick={() => goto(t.id)} title={`打开 ${t.display_name || t.name}`}>
-                  <span className="atlas-index">{String(i + 1).padStart(2, '0')}</span>
                   <span className="atlas-name">{t.display_name || t.name}</span>
                   <strong className="atlas-value">{stat.value ?? '—'}</strong>
                   <span className="atlas-sub">{stat.sub}</span>
@@ -271,11 +267,10 @@ export function Dashboard() {
       <div className="side">
         <div className="card dash-side-card">
           <div className="metric-label" style={{ marginBottom: 10 }}>工作台状态</div>
-          <div className="dash-status"><span>数据</span><strong>本地 SQLite</strong></div>
+          <div className="dash-status"><span>数据</span><strong>本地存储</strong></div>
           <div className="dash-status"><span>访问</span><strong>口令保护</strong></div>
-          <div className="dash-status"><span>版本</span><strong>v1.0</strong></div>
         </div>
-        <SideCard label="工具数" value={tools.length ? tools.filter(t => t.visible).length : '—'} hint="可在管理中显隐" />
+        <SideCard label="工具数" value={tools.length ? tools.filter(t => t.visible).length : '—'} />
         <div className="card dash-side-card">
           <div className="metric-label" style={{ marginBottom: 10 }}>最近部署</div>
           <strong className="dash-deploy-title">{d?.last_deploy?.title || '暂无记录'}</strong>
@@ -284,10 +279,9 @@ export function Dashboard() {
             onClick={() => goto(tabId('timeline'))}>查看部署记录 →</button>
         </div>
         <div className="card dash-side-card">
-          <div className="metric-label" style={{ marginBottom: 8 }}>效率提示</div>
+          <div className="metric-label" style={{ marginBottom: 8 }}>快捷键</div>
           <div className="paste-hint" style={{ lineHeight: 2 }}>
-            ⌘/Ctrl K 随手捕获灵感或待办 · ⌘1–9 快速切页<br />
-            多行内容框按 Tab 缩进，Shift+Tab 移出焦点。
+            ⌘/Ctrl K 捕获 · ⌘1–9 切页
           </div>
         </div>
       </div>

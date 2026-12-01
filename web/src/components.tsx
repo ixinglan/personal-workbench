@@ -358,7 +358,7 @@ export function TagField({ value, onChange, existing, label = '标签', placehol
     <input className="input" value={value || ''} placeholder={placeholder}
       onChange={e => onChange(e.target.value)} />
     {!!existing?.length && <div className="tag-suggest">
-      <span className="tag-suggest-label">已有标签 · 点击加入 / 移除，也可直接输入</span>
+      <span className="tag-suggest-label">已有标签</span>
       <div className="tag-suggest-list">
         {existing.map(t => <button type="button" key={t}
           className={`tag-suggest-chip ${current.includes(t) ? 'is-active' : ''}`}
@@ -416,7 +416,6 @@ export function TagTabs({ tags, counts, total, active, onSelect, orderKey }: {
       onDrop={e => { e.preventDefault(); drop(t) }}>
       {t}<span className="cnt">{counts[t] ?? 0}</span>
     </button>)}
-    {ordered.length > 1 && <span className="tag-tabs-hint" aria-hidden="true">拖动标签可调序</span>}
   </div>
 }
 
@@ -718,7 +717,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
   return (
     <div className={`paste-field ${compact ? 'is-compact' : ''}`}>
       <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''} ${className}`} rows={rows} value={value}
-        placeholder={placeholder} autoFocus={autoFocus} title="Tab 缩进（2 空格）· Shift+Tab 移出焦点"
+        placeholder={placeholder} autoFocus={autoFocus} title="Tab 缩进"
         onChange={e => onChange(e.target.value)} onPaste={handlePaste} onKeyDown={onKeyDown}
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDrag(true) } }}
         onDragLeave={() => setDrag(false)} onDrop={handleDrop} />
@@ -728,7 +727,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
         <input ref={fileRef} type="file" accept="image/*" multiple hidden
           onChange={e => { if (e.target.files?.length) void insert(Array.from(e.target.files)); e.target.value = '' }} />
         <span className="paste-hint" role="status" style={{ marginTop: 0 }}>
-          {busy ? '正在上传图片…' : '可粘贴截图 / 拖入图片 · Tab 缩进 · Shift+Tab 移出焦点'}
+          {busy ? '正在上传图片…' : '可粘贴或拖入图片'}
         </span>
       </div>
       {images.length > 0 && <div className="paste-thumbs">
@@ -764,7 +763,7 @@ export function Confirm({
   }
   return (
     <Modal title="确认操作" onClose={onCancel}>
-      <div className="confirm-text"><span className="confirm-mark" aria-hidden="true">!</span><span>{text}</span></div>
+      <div className="confirm-text"><span>{text}</span></div>
       <div className="modal-foot">
         <button className="btn" onClick={onCancel}>取消</button>
         <button className="btn btn-danger" disabled={busy} onClick={() => void run()}>
@@ -808,12 +807,11 @@ export function Subtabs({ items, value, onChange }: { items: { key: string; labe
   )
 }
 
-export function SideCard({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+export function SideCard({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="card">
       <div className="metric-label">{label}</div>
       <div className="metric-value">{value}</div>
-      {hint && <div className="paste-hint" role="note">{hint}</div>}
     </div>
   )
 }

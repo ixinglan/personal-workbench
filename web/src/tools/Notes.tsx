@@ -122,7 +122,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         ? await api.exportNotes(fmt, [single.id], tab, title)
         : await api.exportNotes(fmt, [], tab, title, filters)
       toast(mode === 'printed'
-        ? '已打开打印窗口，目标选择「另存为 PDF」即可保存'
+        ? '已打开打印窗口，选择「另存为 PDF」'
         : `已导出 ${fmt.toUpperCase()}（${count} 条）`)
     } catch (e: any) { toast(e.message, 'error') }
     finally { setExportBusy('') }
@@ -150,7 +150,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         <TagTabs key={scope} tags={scopeTabTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey={`wb.ui.v1.notes.excerpts.${scope}.tagOrder`} />
         {!loaded ? null : items.length === 0
-          ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录 · 复制粘贴的内容可在这里暂存为草稿'}</div>
+          ? <div className="empty">{tab === 'arranged' ? '还没有已整理的摘录' : '尚无摘录'}</div>
           : <div className="scroll-list data-rows" key={page}>
             {pageRows.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
@@ -163,7 +163,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
                     <span className="data-row-sub">{summary}</span>
                   </div>
                   <div className="data-row-meta">
-                    <span className="arranged-tag">{tab === 'arranged' ? '✓ 已整理' : '○ 未整理'}</span>
+                    <span className="arranged-tag">{tab === 'arranged' ? '已整理' : '未整理'}</span>
                     <span className="chip">{scopeOf(it.tags) === 'work' ? '工作' : '个人'}</span>
                     {rowTags.length > 0 && <span className="data-row-tags">
                       {rowTags.map(t => <button type="button" key={t} className="tag-chip"
@@ -171,7 +171,7 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
                     </span>}
                   </div>
                   <div className="data-row-actions">
-                    <button className="btn btn-sm" onClick={() => void mark(it)}>{tab === 'arranged' ? '↺ 移回未整理' : '✓ 标记已整理'}</button>
+                    <button className="btn btn-sm" onClick={() => void mark(it)}>{tab === 'arranged' ? '移回未整理' : '标记已整理'}</button>
                     <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                     <MoreMenu items={[
                       { label: '编辑', onClick: () => setEdit({ ...it }) },
@@ -187,9 +187,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="未整理" value={unarranged} hint={scope === 'all' ? '全部' : scope === 'personal' ? '个人' : '工作'} />
-        <SideCard label="已整理" value={arranged} hint="已归档" />
-        <SideCard label="当前显示" value={total} hint="含搜索与筛选" />
+        <SideCard label="未整理" value={unarranged} />
+        <SideCard label="已整理" value={arranged} />
+        <SideCard label="当前显示" value={total} />
       </div>
       {edit && <Modal title={edit.id ? '编辑摘录' : '新增摘录'} onClose={() => setEdit(null)}>
         <Field label="标题"><input className="input" value={edit.title || ''} onChange={e => setEdit({ ...edit, title: e.target.value })} /></Field>

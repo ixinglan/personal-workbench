@@ -120,7 +120,6 @@ function DailyReports() {
           <div className="card report-main-card">
             <div className="report-day-head">
               <div className="report-day-title">
-                <div className="metric-label">DAY REPORT</div>
                 <div className="report-day-line">
                   <strong className="mono report-day-date">{selected}</strong>
                   {isToday(selected) && <span className="chip active">今天</span>}
@@ -134,7 +133,7 @@ function DailyReports() {
               </div>
             </div>
             {!loaded ? null : cur ? <div className="report-day-body"><RichText value={cur.content || '（无内容）'} /></div>
-              : <div className="paste-hint" style={{ marginTop: 14 }}>这一天还没有记录，点「填写」开始。</div>}
+              : <div className="paste-hint" style={{ marginTop: 14 }}>这一天还没有记录</div>}
           </div>
 
           <div className="card">
@@ -185,7 +184,7 @@ function DailyReports() {
       </div>
 
       {editOpen && <Modal title={`${selected} 工作日报`} onClose={() => setEditOpen(false)}>
-        <Field label="工作内容（文字描述）"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="今天做了什么…" /></Field>
+        <Field label="工作内容"><PasteTextarea value={content} onChange={setContent} rows={10} placeholder="今天做了什么…" /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEditOpen(false)}>取消</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy ? '保存中…' : '保存'}</button></div>
       </Modal>}
       {confirmDel && <Confirm text={`删除 ${confirmDel.work_date} 的工作日报？`} onCancel={() => setConfirmDel(null)} onConfirm={del} />}
@@ -251,7 +250,7 @@ function WeeklyReports() {
           <div className="toolbar">
             <button className="btn btn-primary" aria-label="新建周报" title="新建周报" onClick={newReport}>＋ 新建</button>
           </div>
-          {!loaded ? null : reports.length === 0 ? <div className="empty">还没有周报 · 点右上角「新建」开始</div> : (
+          {!loaded ? null : reports.length === 0 ? <div className="empty">还没有周报</div> : (
             <div className="scroll-list data-rows">
               {reports.map(r => {
                 const summary = contentSummary(r.content) || '（无内容）'

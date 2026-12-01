@@ -56,7 +56,7 @@ export function Ideas() {
       <div className="main-col">
         <div className="card" style={{ marginBottom: 12 }}>
           <PasteTextarea compact rows={2} value={quick} onChange={setQuick}
-            placeholder="灵感一闪，随手记下… 可直接粘贴截图（⌘/Ctrl + Enter 保存）"
+            placeholder="记下…（⌘/Ctrl + Enter 保存）"
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void quickSave() } }} />
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
             <button className="btn btn-primary" onClick={() => void quickSave()}>记下</button>
@@ -70,7 +70,7 @@ export function Ideas() {
         </div>
         <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.ideas.tagOrder" />
-        {!loaded ? null : items.length === 0 ? <div className="empty">还没有灵感 · 顶部随手记一行，或直接粘贴一张截图</div> : (
+        {!loaded ? null : items.length === 0 ? <div className="empty">还没有灵感</div> : (
           <div className="scroll-list data-rows" key={page}>
             {pageRows.map(it => {
               const summary = contentSummary(it.content) || '（无内容）'
@@ -91,7 +91,7 @@ export function Ideas() {
                     <span className="mono data-row-date">{it.created_at?.slice(0, 10)}</span>
                   </div>
                   <div className="data-row-actions">
-                    <button className="btn btn-sm" onClick={() => void markDone(it)}>{done ? '↺ 取消标记' : '✓ 已成文'}</button>
+                    <button className="btn btn-sm" onClick={() => void markDone(it)}>{done ? '取消标记' : '已成文'}</button>
                     <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
                     <MoreMenu items={[
                       { label: '编辑', onClick: () => setEdit({ ...it }) },
@@ -106,9 +106,9 @@ export function Ideas() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="灵感总数" value={meta.total_all} hint="持续积累" />
-        <SideCard label="已成文" value={meta.done['1'] || 0} hint="已打标" />
-        <SideCard label="标签数" value={allTags.length} hint="按标签快速筛选" />
+        <SideCard label="灵感总数" value={meta.total_all} />
+        <SideCard label="已成文" value={meta.done['1'] || 0} />
+        <SideCard label="标签数" value={allTags.length} />
       </div>
 
       {edit && <Modal title={edit.id ? '编辑灵感' : '新增灵感'} onClose={() => setEdit(null)}>

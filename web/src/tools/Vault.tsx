@@ -67,7 +67,7 @@ export function Vault() {
       await api.vaultLock()
       apply(false)
       broadcast(false)
-      if (auto) toast('私档已空闲 5 分钟，自动锁定')
+      if (auto) toast('已自动锁定')
     } catch (e: any) { toast(e.message || '锁定失败', 'error') }
   }, [apply])
 
@@ -136,7 +136,7 @@ function VaultGate({ configured, onUnlocked }: { configured: boolean; onUnlocked
     : mode === 'reset' ? '重置私档口令' : '私档已锁定'
   // 解锁态只留「私档已锁定」标题与输入框占位符，不再重复解释口令与锁定规则
   const lead = mode === 'setup' ? '设置一个独立于工作台的口令（至少 6 位，不能与工作台口令相同）'
-    : mode === 'reset' ? '输入工作台访问口令重置；只清除口令，不会删除任何文件'
+    : mode === 'reset' ? '输入工作台访问口令重置，文件不会删除'
       : ''
 
   const submit = async () => {

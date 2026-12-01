@@ -69,7 +69,7 @@ export function Servers() {
         </div>
         <TagTabs tags={allTags} counts={tagCounts} total={meta.total} active={activeTag}
           onSelect={setActiveTag} orderKey="wb.ui.v1.servers.tagOrder" />
-        {!loaded ? null : items.length === 0 ? <div className="empty">尚无服务器记录 · 点右上角「新建」开始登记</div> : (
+        {!loaded ? null : items.length === 0 ? <div className="empty">尚无服务器记录</div> : (
           <div className="table-scroll scroll-list" key={page}>
             <table className="table servers-table">
               <thead><tr><th className="rownum-head">#</th><th>IP</th><th>端口</th><th>用户</th><th>密码</th><th>标签</th><th>用途</th><th>环境</th><th>操作</th></tr></thead>
@@ -119,11 +119,10 @@ export function Servers() {
         {loaded && <Pager {...pagerProps} />}
       </div>
       <div className="side">
-        <SideCard label="已登记" value={meta.total_all} hint="台服务器" />
+        <SideCard label="已登记" value={meta.total_all} />
         <div className="card"><div className="metric-label" style={{ marginBottom: 8 }}>环境分布</div>
           {Object.entries(envs).map(([k, v]) => <div key={k} className="paste-hint" style={{ fontSize: 12 }}>{k} · {String(v)}</div>)}
         </div>
-        <div className="paste-hint">密码加密存储；复制请谨慎。</div>
       </div>
 
       {edit && <Modal title={edit.id ? '编辑服务器' : '新增服务器'} onClose={() => setEdit(null)}>
@@ -134,7 +133,7 @@ export function Servers() {
           <Field label="环境"><Select value={edit.env || ''} options={ENV_OPTS} onChange={v => setEdit({ ...edit, env: v })} placeholder="未分类" /></Field>
           <Field label="密码"><input className="input" type="password" value={edit.password || ''}
             disabled={clearPassword}
-            placeholder={clearPassword ? '已勾选清除，保存后不再保留密码' : (edit.id ? '留空表示不改' : '可留空')}
+            placeholder={clearPassword ? '已勾选清除' : (edit.id ? '留空表示不改' : '可留空')}
             onChange={e => setEdit({ ...edit, password: e.target.value })} /></Field>
           <Field label="到期日"><DateField value={edit.expiry_date || ''} onChange={v => setEdit({ ...edit, expiry_date: v })} placeholder="选择日期" /></Field>
         </div>
@@ -145,7 +144,7 @@ export function Servers() {
               setClearPassword(checked)
               setEdit((cur: any) => ({ ...cur, password: checked ? '' : cur.password }))
             }} />
-          清除已存密码（勾选后不再接受新密码）
+          清除已存密码
         </label>}
         <TagField value={edit.tags || ''} existing={allTags}
           placeholder="多个标签用逗号分隔，例如：生产, 核心" onChange={v => setEdit({ ...edit, tags: v })} />
@@ -153,7 +152,7 @@ export function Servers() {
         <Field label="备注"><PasteTextarea value={edit.note || ''} onChange={v => setEdit({ ...edit, note: v })} rows={5} /></Field>
         <div className="modal-foot"><button className="btn" onClick={() => setEdit(null)}>取消</button><button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</button></div>
       </Modal>}
-      {confirm && <Confirm text={`确定删除 ${confirm.ip}？此操作不可撤销。`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); reload(); toast('已删除') }} />}
+      {confirm && <Confirm text={`确定删除 ${confirm.ip}？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('servers', confirm.id!); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )
 }
