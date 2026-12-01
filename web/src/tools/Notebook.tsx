@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Confirm, Field, Modal, MoreMenu, Select, toast, usePersistedState, persistedValue } from '../components'
+import { Confirm, Field, Modal, MoreMenu, Select, toast, usePersistedState, persistedValue, hasPopover } from '../components'
 import { renderMarkdown } from '../FileLibrary'
 import {
   notebookApi, type NbFolder, type NbImage, type NbNote, type NbNoteDetail,
@@ -130,6 +130,40 @@ function parseOutline(src: string): OutlineItem[] {
     if (items[i + 1].level > items[i].level) items[i].hasChildren = true
   }
   return items
+}
+
+/** 查找高亮镜像层：逐字复制源码，只把命中片段画成 <mark> 背景。
+ *  文字本身透明，叠在 textarea 上不会重影，也不影响光标 / 原生选区 / 输入。 */
+function SourceHighlights({ text, ranges, current }: {
+  text: string; ranges: MatchRange[]; current: number
+}) {
+  const parts: React.ReactNode[] = []
+  let last = 0
+  ranges.forEach((m, i) => {
+    if (m.start > last) parts.push(text.slice(last, m.start))
+    parts.push(<mark key={m.start} data-match-index={i}
+      className={i === current ? 'is-current' : undefined}>{text.slice(m.start, m.end)}</mark>)
+    last = m.end
+  })
+  parts.push(text.slice(last), '\n')
+  return <>{parts}</>
+}
+
+/** 目录探针镜像层：把每个标题行包进 span，用它的真实几何位置做跳转与滚动高亮。
+ *  长行自动折行、padding、真实行高都被浏览器算进去了，比「行号 × 行高」准确。 */
+function SourceProbes({ text, items }: { text: string; items: OutlineItem[] }) {
+  const parts: React.ReactNode[] = []
+  let last = 0
+  for (const item of items) {
+    if (item.offset < last) continue
+    parts.push(text.slice(last, item.offset))
+    parts.push(<span key={item.offset} data-outline-offset={item.offset}>
+      {text.slice(item.offset, item.offset + item.lineLength)}
+    </span>)
+    last = item.offset + item.lineLength
+  }
+  parts.push(text.slice(last), '\n')
+  return <>{parts}</>
 }
 
 /** 目录索引：沿用脑图大纲的无边框行 + 彩色导轨 / 圆点 / 序号语言，
@@ -413,8 +447,13 @@ export function Notebook() {
 
   const titleRef = useRef<HTMLInputElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
+  const findReplaceRef = useRef<HTMLInputElement>(null)
   const previewScrollRef = useRef<HTMLDivElement>(null)
+  const sourceWrapRef = useRef<HTMLDivElement>(null)
+  const highlightsRef = useRef<HTMLDivElement>(null)
+  const probesRef = useRef<HTMLDivElement>(null)
   const outlineRafRef = useRef(0)
+  const mirrorRafRef = useRef(0)
   const outlineJumpRef = useRef(0)
   const sourceRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -592,6 +631,7 @@ export function Notebook() {
       aliveRef.current = false
       window.clearTimeout(timerRef.current)
       cancelAnimationFrame(outlineRafRef.current)
+      cancelAnimationFrame(mirrorRafRef.current)
       void flushRef.current()
     }
   }, [])
@@ -605,16 +645,15 @@ export function Notebook() {
         void flushRef.current()
         return
       }
-      // ⌘F / ⌘H 只在编辑区（或查找栏已打开）接管，页面其它位置保留浏览器原生查找
+      // 笔记本是编辑型页面：只要打开了笔记就接管 ⌘F / ⌘H。
+      // 排版预览区 / 目录树是不可聚焦元素，按事件 target 判断会漏掉，落到浏览器原生查找。
       if ((e.metaKey || e.ctrlKey) && (key === 'f' || key === 'h')) {
-        const t = e.target as HTMLElement | null
-        if (t?.closest?.('.nb-editor-pane, .nb-find-bar') || document.querySelector('.nb-find-bar')) {
-          e.preventDefault()
-          setFindShowReplace(key === 'h')
-          setFindOpen(true)
-          setMode('source')
-          window.setTimeout(() => findInputRef.current?.focus(), 0)
-        }
+        if (document.querySelector('.modal-mask') || !draftRef.current?.id) return
+        e.preventDefault()
+        setFindShowReplace(key === 'h')
+        setFindOpen(true)
+        setMode('source')
+        window.setTimeout(() => findInputRef.current?.focus(), 0)
       }
     }
     const onHide = () => { if (document.visibilityState === 'hidden') void flushRef.current() }
@@ -748,13 +787,61 @@ export function Notebook() {
     if (findMatches.length && findIndex >= findMatches.length) setFindIndex(0)
   }, [findMatches.length, findIndex])
 
+  /** 镜像层与 textarea 逐字对齐：同步滚动位置与滚动条占位宽度，保证折行位置一致。 */
+  const syncMirrors = useCallback(() => {
+    const ta = sourceRef.current
+    const wrap = sourceWrapRef.current
+    if (!ta || !wrap) return
+    // textarea 的滚动条会吃掉内容宽度；镜像层右侧收缩同样宽度，折行才不会错开
+    wrap.style.setProperty('--nb-sb', `${Math.max(0, ta.offsetWidth - ta.clientWidth)}px`)
+    for (const layer of [highlightsRef.current, probesRef.current]) {
+      if (!layer) continue
+      layer.scrollTop = ta.scrollTop
+      layer.scrollLeft = ta.scrollLeft
+    }
+  }, [])
+
+  /** 用镜像层元素的真实位置滚动：rect 已包含折行、padding 与真实行高。 */
+  const scrollToMirror = useCallback((selector: string, layer: HTMLDivElement | null) => {
+    const ta = sourceRef.current
+    const target = layer?.querySelector<HTMLElement>(selector)
+    if (!ta || !target) return false
+    const rect = target.getBoundingClientRect()
+    const top = rect.top - ta.getBoundingClientRect().top + ta.scrollTop
+      - ta.clientHeight / 2 + rect.height / 2
+    ta.scrollTop = Math.max(0, top)
+    return true
+  }, [])
+
+  /** 在源码区选中并滚到目标位置，但绝不抢焦点：查找栏要能连续按 Enter 跳下一个，
+   *  否则回车会作用在 textarea 上，把选中的匹配文本替换成换行，正文直接被改坏。 */
+  const revealInSource = useCallback((start: number, end: number, target?: {
+    matchIndex?: number; outlineOffset?: number
+  }) => {
+    const ta = sourceRef.current
+    if (!ta) return
+    ta.setSelectionRange(start, end)
+    syncMirrors()
+    let ok = false
+    if (target?.matchIndex !== undefined) {
+      ok = scrollToMirror(`[data-match-index="${target.matchIndex}"]`, highlightsRef.current)
+    } else if (target?.outlineOffset !== undefined) {
+      ok = scrollToMirror(`[data-outline-offset="${target.outlineOffset}"]`, probesRef.current)
+    }
+    if (!ok) {
+      // 镜像层尚未渲染时（如刚切到源码模式）退回估算，保证不会完全不滚
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 26
+      const line = ta.value.slice(0, start).split('\n').length - 1
+      ta.scrollTop = Math.max(0, line * lh + 20 - ta.clientHeight / 2)
+    }
+    syncMirrors()
+  }, [syncMirrors, scrollToMirror])
+
   const focusMatch = useCallback((index: number, ranges?: MatchRange[]) => {
-    const el = sourceRef.current
     const m = (ranges || findMatches)[index]
-    if (!el || !m) return
-    el.focus()
-    el.setSelectionRange(m.start, m.end)
-  }, [findMatches])
+    if (!m) return
+    revealInSource(m.start, m.end, { matchIndex: index })
+  }, [findMatches, revealInSource])
 
   const stepMatch = useCallback((delta: number) => {
     if (!findMatches.length) return
@@ -769,6 +856,41 @@ export function Notebook() {
     setMode('source')
     window.setTimeout(() => findInputRef.current?.focus(), 0)
   }
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false)
+    const ta = sourceRef.current
+    const m = findMatches[findIndex]
+    // 只把选区折叠到命中处，不改滚动：focus 时浏览器自然把光标带进视口
+    if (ta && m) ta.setSelectionRange(m.start, m.start)
+    window.setTimeout(() => sourceRef.current?.focus(), 0)
+  }, [findMatches, findIndex])
+
+  // 镜像层尺寸 / 内容变化后重新对齐滚动与滚动条占位
+  useEffect(() => {
+    if (mode !== 'source') return
+    const ta = sourceRef.current
+    if (!ta) return
+    const ro = new ResizeObserver(syncMirrors)
+    ro.observe(ta)
+    return () => ro.disconnect()
+  }, [mode, syncMirrors])
+  useEffect(() => {
+    syncMirrors()
+  }, [draft?.content, findTerm, findOpen, mode, outlineOpen, outlineWidth, syncMirrors])
+
+  // 焦点在目录树 / 正文 / 按钮上时，Esc 同样能收起查找栏；浮层优先自己处理
+  useEffect(() => {
+    if (!findOpen) return
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('.modal-mask') || hasPopover()) return
+      e.preventDefault()
+      closeFind()
+    }
+    window.addEventListener('keydown', onEsc)
+    return () => window.removeEventListener('keydown', onEsc)
+  }, [findOpen, closeFind])
 
   const replaceOneInNote = () => {
     const m = findMatches[findIndex]
@@ -826,33 +948,55 @@ export function Notebook() {
     return next
   })
 
-  const syncActiveFromSource = () => {
-    const el = sourceRef.current
-    if (!el) return
-    const pos = el.selectionStart
+  /** 光标移动时以光标所在章节为准 */
+  const syncActiveFromCaret = useCallback(() => {
+    const ta = sourceRef.current
+    if (!ta) return
+    const pos = ta.selectionStart
     let active = -1
     for (const item of outline) {
       if (item.offset <= pos) active = item.offset
       else break
     }
     setActiveOutlineOffset(active)
+  }, [outline])
+
+  /** 源码滚动时按视口顶部所在章节高亮：探针 rect 天然处理长行折行 */
+  const syncActiveFromSourceScroll = useCallback(() => {
+    const ta = sourceRef.current
+    if (!ta || Date.now() < outlineJumpRef.current) return
+    syncMirrors()
+    const probes = probesRef.current?.querySelectorAll<HTMLElement>('[data-outline-offset]')
+    if (!probes?.length) return
+    // 判定线放在视口上部：内容不足以把末尾标题滚到顶端时，它已经清晰可见就该算当前章节
+    const line = ta.getBoundingClientRect().top + Math.min(120, ta.clientHeight * 0.35)
+    let active = Number(probes[0].dataset.outlineOffset)
+    for (const p of probes) {
+      if (p.getBoundingClientRect().top <= line) active = Number(p.dataset.outlineOffset)
+      else break
+    }
+    setActiveOutlineOffset(active)
+  }, [syncMirrors])
+
+  const onSourceScroll = () => {
+    syncMirrors()
+    cancelAnimationFrame(mirrorRafRef.current)
+    mirrorRafRef.current = requestAnimationFrame(syncActiveFromSourceScroll)
   }
 
   const syncActiveFromPreview = (container: HTMLDivElement) => {
     // 点击目录触发的平滑滚动期间不要改写高亮，否则刚点的那一项会立刻被路径上的标题顶掉
     if (Date.now() < outlineJumpRef.current) return
     const heads = Array.from(container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
-    if (!heads.length) return
-    const top = container.getBoundingClientRect().top
-    let current: HTMLElement | null = null
-    for (const h of heads) {
-      if (h.getBoundingClientRect().top - top <= 28) current = h
+    if (!heads.length || !outline.length) return
+    const line = container.getBoundingClientRect().top + Math.min(120, container.clientHeight * 0.35)
+    let idx = 0
+    for (let i = 0; i < heads.length; i++) {
+      if (heads[i].getBoundingClientRect().top <= line) idx = i
       else break
     }
-    if (!current) current = heads[0]
-    const text = (current.textContent || '').trim()
-    const item = outline.find(o => o.text === text)
-      || outline[Math.min(heads.indexOf(current), outline.length - 1)]
+    // 按渲染顺序对应大纲序号，重复标题也不会跳错
+    const item = outline[Math.min(idx, outline.length - 1)]
     if (item) setActiveOutlineOffset(item.offset)
   }
 
@@ -865,18 +1009,18 @@ export function Notebook() {
   const jumpToOutline = (item: OutlineItem) => {
     setActiveOutlineOffset(item.offset)
     if (mode === 'source') {
-      const el = sourceRef.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(item.offset, item.offset + item.lineLength)
+      if (!sourceRef.current) return
+      // 跳转用探针的真实位置；短暂抑制滚动同步，避免刚点的项被视口顶部章节顶掉
+      outlineJumpRef.current = Date.now() + 300
+      revealInSource(item.offset, item.offset + item.lineLength, { outlineOffset: item.offset })
       return
     }
     const container = previewScrollRef.current
     if (!container) return
     outlineJumpRef.current = Date.now() + 700
     const heads = Array.from(container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
-    // 先按标题文字找到渲染后的节点，重复标题再退回按序号定位
-    const target = heads.find(h => (h.textContent || '').trim() === item.text) || heads[item.index]
+    // 按大纲序号对应渲染节点，重复标题不会跳到第一个；序号缺失再退回文字匹配
+    const target = heads[item.index] || heads.find(h => (h.textContent || '').trim() === item.text)
     if (!target) return
     const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
     container.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' })
@@ -1462,33 +1606,45 @@ export function Notebook() {
                       stepMatch(e.shiftKey ? -1 : 1)
                     } else if (e.key === 'Escape') {
                       e.preventDefault(); e.stopPropagation()
-                      setFindOpen(false)
+                      closeFind()
                     }
                   }} />
                 <span className="nb-find-count">
                   {findMatches.length ? `${findIndex + 1} / ${findMatches.length}` : findTerm.trim() ? '无匹配' : '0 / 0'}
                 </span>
                 <button type="button" className="nb-icon-btn" title="上一个（Shift + Enter）"
-                  aria-label="上一个匹配" onClick={() => stepMatch(-1)}>↑</button>
+                  aria-label="上一个匹配"
+                  onClick={() => { stepMatch(-1); findInputRef.current?.focus() }}>↑</button>
                 <button type="button" className="nb-icon-btn" title="下一个（Enter）"
-                  aria-label="下一个匹配" onClick={() => stepMatch(1)}>↓</button>
+                  aria-label="下一个匹配"
+                  onClick={() => { stepMatch(1); findInputRef.current?.focus() }}>↓</button>
                 <button type="button" className={`nb-icon-btn ${findShowReplace ? 'is-active' : ''}`}
                   title={findShowReplace ? '收起替换' : '展开替换'} aria-label="展开替换"
-                  aria-expanded={findShowReplace} onClick={() => setFindShowReplace(v => !v)}>⇄</button>
+                  aria-expanded={findShowReplace}
+                  onClick={() => {
+                    setFindShowReplace(v => !v)
+                    window.setTimeout(() => findReplaceRef.current?.focus(), 0)
+                  }}>⇄</button>
                 <button type="button" className="nb-icon-btn" title="关闭查找栏" aria-label="关闭查找栏"
-                  onClick={() => setFindOpen(false)}>✕</button>
+                  onClick={closeFind}>✕</button>
               </div>
               {findShowReplace && <div className="nb-find-row">
-                <input className="input" placeholder="替换为…" value={findReplace}
+                <input ref={findReplaceRef} className="input" placeholder="替换为…" value={findReplace}
                   maxLength={500} aria-label="本篇替换为"
                   onChange={e => setFindReplace(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFindOpen(false) }
+                    if (e.key === 'Enter') {
+                      e.preventDefault(); e.stopPropagation()
+                      replaceOneInNote()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault(); e.stopPropagation()
+                      closeFind()
+                    }
                   }} />
                 <button type="button" className="btn btn-sm" disabled={!findMatches.length}
-                  onClick={replaceOneInNote}>替换</button>
+                  onClick={() => { replaceOneInNote(); findReplaceRef.current?.focus() }}>替换</button>
                 <button type="button" className="btn btn-sm btn-primary" disabled={!findMatches.length}
-                  onClick={replaceAllInNote}>全部替换</button>
+                  onClick={() => { replaceAllInNote(); findReplaceRef.current?.focus() }}>全部替换</button>
               </div>}
             </div>}
             <div className="nb-editor-main" style={{
@@ -1509,12 +1665,23 @@ export function Notebook() {
                   void uploadAndInsert(files)
                 }}>
                 {mode === 'source'
-                  ? <textarea ref={sourceRef} className={`nb-source ${dragFiles ? 'is-dragover' : ''}`}
-                      value={draft.content} spellCheck={false}
-                      placeholder="用 Markdown 写点什么… 可直接粘贴或拖入截图，Tab 缩进，⌘ / Ctrl + S 立即保存"
-                      aria-label="Markdown 源码" onChange={e => changeDraft({ content: e.target.value })}
-                      onSelect={syncActiveFromSource} onClick={syncActiveFromSource}
-                      onKeyUp={syncActiveFromSource} onPaste={onSourcePaste} />
+                  ? <div className="nb-source-wrap" ref={sourceWrapRef}>
+                      <textarea ref={sourceRef} className={`nb-source ${dragFiles ? 'is-dragover' : ''}`}
+                        value={draft.content} spellCheck={false}
+                        placeholder="用 Markdown 写点什么… 可直接粘贴或拖入截图，Tab 缩进，⌘ / Ctrl + S 立即保存"
+                        aria-label="Markdown 源码" onChange={e => changeDraft({ content: e.target.value })}
+                        onScroll={onSourceScroll}
+                        onSelect={syncActiveFromCaret} onClick={syncActiveFromCaret}
+                        onKeyUp={syncActiveFromCaret} onPaste={onSourcePaste} />
+                      {findOpen && !!findTerm.trim() && findMatches.length > 0 &&
+                        <div ref={highlightsRef} className="nb-source-mirror" aria-hidden="true">
+                          <SourceHighlights text={draft.content} ranges={findMatches} current={findIndex} />
+                        </div>}
+                      {outline.length > 0 &&
+                        <div ref={probesRef} className="nb-source-mirror" aria-hidden="true">
+                          <SourceProbes text={draft.content} items={outline} />
+                        </div>}
+                    </div>
                   : <div ref={previewScrollRef} className="nb-preview-scroll" onScroll={onPreviewScroll}>
                       <MarkdownView src={draft.content} />
                     </div>}

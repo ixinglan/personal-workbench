@@ -13,6 +13,7 @@ case "$ACTION" in
   build)
     echo ">> 构建镜像"
     docker compose build
+    docker image prune -f
     ;;
   up)
     ensure_data
@@ -25,6 +26,7 @@ case "$ACTION" in
     # docker compose exec -T workbench .venv/bin/python -c "from app.backup import backup; backup()" 2>/dev/null || true
     echo ">> 重打镜像并重启（不删数据卷）"
     docker compose build && docker compose up -d
+    docker image prune -f
     ;;
   down)
     echo ">> 停止容器（数据保留在 ./data）"

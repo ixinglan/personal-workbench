@@ -211,10 +211,36 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
 .nb-mode-switch { margin-left: 0; }
 .nb-toolbar-spacer { flex: 1 1 auto; }
 .nb-editor-body { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+/* 源码区用 wrap 承载 textarea 与镜像层，两者影响排版的属性必须逐项一致 */
+.nb-source-wrap { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .nb-source {
-  flex: 1 1 auto; width: 100%; min-height: 0; padding: 20px clamp(18px, 3vw, 42px);
+  position: absolute; inset: 0; z-index: 1;
+  width: 100%; height: 100%; box-sizing: border-box;
+  padding: 20px clamp(18px, 3vw, 42px);
   border: 0; outline: none; resize: none; background: transparent; color: var(--color-text);
   font-family: var(--font-data); font-size: 14px; line-height: 1.9; tab-size: 2;
+  white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: normal;
+}
+/* 镜像层文字透明，只画 <mark> 背景：光标、原生选区与输入仍由 textarea 负责。
+   right 减去 textarea 滚动条宽度，折行位置才能与内容区完全一致。 */
+.nb-source-mirror {
+  position: absolute; top: 0; left: 0; bottom: 0; right: var(--nb-sb, 0px);
+  z-index: 2; overflow: hidden; pointer-events: none; box-sizing: border-box;
+  margin: 0; border: 0; padding: 20px clamp(18px, 3vw, 42px);
+  font-family: var(--font-data); font-size: 14px; line-height: 1.9; tab-size: 2;
+  white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: normal;
+  color: transparent; -webkit-text-fill-color: transparent;
+}
+.nb-source-mirror mark {
+  background: color-mix(in srgb, var(--color-accent) 26%, transparent);
+  color: transparent; -webkit-text-fill-color: transparent;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
+.nb-source-mirror mark.is-current {
+  background: color-mix(in srgb, var(--color-accent) 52%, transparent);
+  box-shadow: 0 0 0 1px var(--color-accent),
+              0 0 6px color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 .nb-source::placeholder { color: var(--color-muted); opacity: .6; }
 .nb-source.is-dragover { background: color-mix(in srgb, var(--color-accent-soft) 55%, transparent); }
@@ -225,7 +251,8 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
 }
 .nb-preview-scroll .markdown-preview { max-width: 82ch; }
 .nb-editor-drop {
-  position: absolute; inset: 10px; display: flex; align-items: center; justify-content: center;
+  position: absolute; inset: 10px; z-index: 3;
+  display: flex; align-items: center; justify-content: center;
   border: 1px dashed var(--color-accent); border-radius: 10px;
   background: color-mix(in srgb, var(--color-accent-soft) 80%, transparent);
   color: var(--color-accent); font-size: var(--fs--1); pointer-events: none;
