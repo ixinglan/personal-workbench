@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
-import { Confirm, Field, Modal, Pager, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
+import { Confirm, Field, Modal, Pager, Popover, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
@@ -44,6 +44,13 @@ function groupNameLabel(name: string): string {
   }
   return out
 }
+
+type Group = {
+  id: string; name: string; library_type: string
+  parent_id?: string | null; sort_order?: number; file_count?: number
+}
+/** 顶层分组的 parent_id 为 NULL / 空串；只支持一层子目录 */
+const parentIdOf = (g: Group) => String(g.parent_id || '').trim()
 
 type MarkdownPreviewMode = 'source' | 'rendered'
 
@@ -355,7 +362,20 @@ export function FileLibraryPanel({
   }
 
   const [files, setFiles] = useState<any[]>([])
-  const [groups, setGroups] = useState<any[]>([])
+  const [groups, setGroups] = useState<Group[]>([])
+  // 两级目录：顶层可拖动排序，子目录按创建顺序挂在父下、不参与跨层级拖拽
+  const roots = groups.filter(g => !parentIdOf(g))
+  const childrenOf = (id: string) => groups.filter(g => parentIdOf(g) === id)
+  // 父目录折叠状态按资料库隔离，切子标签不会串味
+  const [collapsedGroups, setCollapsedGroups] = usePersistedState<Record<string, boolean>>(
+    `wb.ui.v1.file.${mode}.collapsedGroups`, {},
+    v => v !== null && typeof v === 'object' && !Array.isArray(v)
+  )
+  // 右键菜单：坐标锚点 + 目标分组；每次重新右键都换 key 让 Popover 重新定位
+  const [ctx, setCtx] = useState<{ x: number; y: number; group: Group } | null>(null)
+  const ctxAnchor = useRef<HTMLDivElement>(null)
+  const [subGroupParent, setSubGroupParent] = useState<Group | null>(null)
+  const [subGroupName, setSubGroupName] = useState('')
   // 按资料库类型隔离：调用方用 mode 作为 React key 重建实例，保证这里的 key 稳定
   const [group, setGroup] = usePersistedState(`wb.ui.v1.file.${mode}.group`, '', persistedValue.text(100))
   const [ungrouped, setUngrouped] = usePersistedState(`wb.ui.v1.file.${mode}.ungrouped`, false, persistedValue.bool)
@@ -449,6 +469,8 @@ export function FileLibraryPanel({
     return () => document.removeEventListener('paste', onPaste)
   }, [mode, uploadFiles])
 
+  const { saving, run } = useSaving()
+
   const addGroup = async () => {
     const name = newGroup.trim()
     if (!name) return
@@ -456,7 +478,19 @@ export function FileLibraryPanel({
     catch (e: any) { toast(e.message, 'error') }
   }
 
-  const { saving, run } = useSaving()
+  /** 右键「新建子目录」：指定顶层父分组；后端保证只允许一层 */
+  const createSubGroup = () => run(async () => {
+    const name = subGroupName.trim()
+    if (!name || !subGroupParent) return
+    try {
+      await api.createGroup(name, mode, subGroupParent.id)
+      setCollapsedGroups(m => ({ ...m, [subGroupParent.id]: false }))
+      setSubGroupParent(null); setSubGroupName('')
+      await load()
+      toast('子目录已创建')
+    } catch (e: any) { toast(e.message, 'error') }
+  })
+
   const saveRename = () => run(async () => {
     if (!rename || !renameValue.trim()) return
     try {
@@ -483,7 +517,8 @@ export function FileLibraryPanel({
 
   const dropGroup = async (targetId: string) => {
     if (!dragGroup || dragGroup === targetId) return
-    const ids = groups.map(g => g.id)
+    // 只有顶层参与排序：子目录不 draggable，后端也只校验顶层全量 ids
+    const ids = roots.map(g => g.id)
     const from = ids.indexOf(dragGroup)
     const to = ids.indexOf(targetId)
     if (from < 0 || to < 0) return
@@ -545,9 +580,14 @@ export function FileLibraryPanel({
     setMoveTarget(currentGroup || (group && !ungrouped ? group : '__none__'))
   }
 
+  // 改组下拉展平两层，子目录带父名前缀，避免同名子目录分不清归属
   const groupOptions = [
     { value: '__none__', label: '未分组' },
-    ...groups.map(g => ({ value: g.id, label: g.name })),
+    ...groups.map(g => {
+      const pid = parentIdOf(g)
+      const parent = pid ? groups.find(x => x.id === pid) : null
+      return { value: g.id, label: parent ? `${parent.name} / ${g.name}` : g.name }
+    }),
   ]
 
   const allCount = totalCount
@@ -588,7 +628,15 @@ export function FileLibraryPanel({
         </div>
 
         <div className="tree-layout">
-          <div className="tree-panel" ref={treeRef}>
+          <div className="tree-panel" ref={treeRef}
+            onContextMenu={e => {
+              const el = (e.target as HTMLElement).closest<HTMLElement>('[data-group-id]')
+              if (!el) return
+              const g = groups.find(x => x.id === el.dataset.groupId)
+              if (!g) return
+              e.preventDefault()
+              setCtx({ x: e.clientX, y: e.clientY, group: g })
+            }}>
             <div className="tree-title">分组目录</div>
             <button className={`tree-item ${!group && !ungrouped ? 'is-active' : ''}`}
               onClick={() => { setGroup(''); setUngrouped(false) }}>
@@ -598,27 +646,85 @@ export function FileLibraryPanel({
               onClick={() => { setGroup(''); setUngrouped(true) }}>
               <span className="tw">▸</span><span className="tree-name">未分组</span>
             </button>
-            {groups.map(g => (
-              <div key={g.id} role="button" tabIndex={0}
-                className={`tree-item file-group-row ${group === g.id && !ungrouped ? 'is-active' : ''} ${dragOver === g.id ? 'is-dragover' : ''}`}
-                draggable
-                onDragStart={() => setDragGroup(g.id)}
-                onDragOver={e => { e.preventDefault(); setDragOver(g.id) }}
-                onDragLeave={() => setDragOver(null)}
-                onDrop={e => { e.preventDefault(); void dropGroup(g.id) }}
-                onDragEnd={() => { setDragGroup(null); setDragOver(null) }}
-                onClick={() => { setGroup(g.id); setUngrouped(false) }}
-                onKeyDown={e => { if (e.key === 'Enter') { setGroup(g.id); setUngrouped(false) } }}>
-                <span className="tw">⠿</span>
-                <span className="tree-name" title={g.name}>{groupNameLabel(g.name)}</span>
-                <span className="cnt">{g.file_count || 0}</span>
-                <button type="button" className="icon-btn" title="重命名" aria-label="重命名分组"
-                  onClick={e => { e.stopPropagation(); setRename(g); setRenameValue(g.name) }}>✎</button>
-                <button type="button" className="icon-btn" title="删除分组" aria-label="删除分组"
-                  onClick={e => { e.stopPropagation(); setConfirmGroup(g) }}>✕</button>
-              </div>
-            ))}
-            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组</div>}
+            {roots.map(g => {
+              const kids = childrenOf(g.id)
+              const open = !collapsedGroups[g.id]
+              return (
+                <React.Fragment key={g.id}>
+                  <div role="button" tabIndex={0} data-group-id={g.id}
+                    className={`tree-item file-group-row is-root ${group === g.id && !ungrouped ? 'is-active' : ''} ${dragOver === g.id ? 'is-dragover' : ''}`}
+                    draggable
+                    onDragStart={() => setDragGroup(g.id)}
+                    onDragOver={e => { e.preventDefault(); setDragOver(g.id) }}
+                    onDragLeave={() => setDragOver(null)}
+                    onDrop={e => { e.preventDefault(); void dropGroup(g.id) }}
+                    onDragEnd={() => { setDragGroup(null); setDragOver(null) }}
+                    onClick={() => { setGroup(g.id); setUngrouped(false) }}
+                    onKeyDown={e => { if (e.key === 'Enter') { setGroup(g.id); setUngrouped(false) } }}>
+                    <button type="button" className={`tree-toggle ${kids.length ? '' : 'is-empty'}`}
+                      aria-label={open ? '折叠子目录' : '展开子目录'}
+                      aria-expanded={kids.length ? open : undefined}
+                      onClick={e => {
+                        e.stopPropagation()
+                        if (kids.length) setCollapsedGroups(m => ({ ...m, [g.id]: !m[g.id] }))
+                      }}>
+                      {kids.length ? (open ? '▾' : '▸') : '·'}
+                    </button>
+                    <span className="tw">⠿</span>
+                    <span className="tree-name" title={g.name}>{groupNameLabel(g.name)}</span>
+                    {kids.length > 0 && <span className="tree-sub-count" title={`${kids.length} 个子目录`}>{kids.length}</span>}
+                    <span className="cnt">{g.file_count || 0}</span>
+                    <button type="button" className="icon-btn" title="重命名" aria-label="重命名分组"
+                      onClick={e => { e.stopPropagation(); setRename(g); setRenameValue(g.name) }}>✎</button>
+                    <button type="button" className="icon-btn" title="删除分组" aria-label="删除分组"
+                      onClick={e => { e.stopPropagation(); setConfirmGroup(g) }}>✕</button>
+                  </div>
+                  {kids.length > 0 && open && <div className="tree-children">
+                    {kids.map(c => (
+                      <div key={c.id} role="button" tabIndex={0} data-group-id={c.id}
+                        className={`tree-item file-group-row is-child ${group === c.id && !ungrouped ? 'is-active' : ''}`}
+                        onClick={() => { setGroup(c.id); setUngrouped(false) }}
+                        onKeyDown={e => { if (e.key === 'Enter') { setGroup(c.id); setUngrouped(false) } }}>
+                        <span className="tree-elbow" aria-hidden="true" />
+                        <span className="tree-name" title={c.name}>{groupNameLabel(c.name)}</span>
+                        <span className="cnt">{c.file_count || 0}</span>
+                        <button type="button" className="icon-btn" title="重命名" aria-label="重命名子目录"
+                          onClick={e => { e.stopPropagation(); setRename(c); setRenameValue(c.name) }}>✎</button>
+                        <button type="button" className="icon-btn" title="删除子目录" aria-label="删除子目录"
+                          onClick={e => { e.stopPropagation(); setConfirmGroup(c) }}>✕</button>
+                      </div>
+                    ))}
+                  </div>}
+                </React.Fragment>
+              )
+            })}
+            {groups.length === 0 && <div className="paste-hint" style={{ padding: '4px 8px' }}>暂无分组，右键分组可新建子目录</div>}
+
+            {/* 右键菜单：0 尺寸锚点放在鼠标位置，Popover 复用其定位逻辑；换 key 保证每次右键重新定位 */}
+            {ctx && <>
+              <div ref={ctxAnchor} className="group-ctx-anchor" aria-hidden="true"
+                style={{ left: ctx.x, top: ctx.y }} />
+              <Popover key={`${ctx.x}-${ctx.y}-${ctx.group.id}`} anchorRef={ctxAnchor}
+                onClose={() => setCtx(null)} className="sel-menu group-ctx-menu"
+                minWidth={190} role="menu" label="分组操作">
+                <div className="group-ctx-head">{ctx.group.name}</div>
+                {!parentIdOf(ctx.group)
+                  ? <button type="button" className="sel-item" onClick={() => {
+                    setSubGroupParent(ctx.group); setSubGroupName(''); setCtx(null)
+                  }}>＋ 新建子目录</button>
+                  : <button type="button" className="sel-item" onClick={() => {
+                    const parent = groups.find(x => x.id === parentIdOf(ctx.group))
+                    if (parent) { setSubGroupParent(parent); setSubGroupName('') }
+                    setCtx(null)
+                  }}>＋ 新建同级目录</button>}
+                <button type="button" className="sel-item" onClick={() => {
+                  setRename(ctx.group); setRenameValue(ctx.group.name); setCtx(null)
+                }}>重命名</button>
+                <button type="button" className="sel-item is-danger" onClick={() => {
+                  setConfirmGroup(ctx.group); setCtx(null)
+                }}>删除</button>
+              </Popover>
+            </>}
           </div>
 
           <div className="file-list-col">
@@ -720,10 +826,30 @@ export function FileLibraryPanel({
         </div>
       </Modal>}
 
-      {confirmGroup && <Confirm text={`删除分组「${confirmGroup.name}」？组内文件会移到未分组。`}
+      {subGroupParent && <Modal title={`在「${subGroupParent.name}」下新建子目录`}
+        className="group-sub-modal" onClose={() => { if (!saving) setSubGroupParent(null) }}>
+        <Field label="子目录名"><input className="input" value={subGroupName} autoFocus
+          placeholder="例如：2026 / 合同 / 截图"
+          onChange={e => setSubGroupName(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && void createSubGroup()} /></Field>
+        <div className="paste-hint">只支持一级子目录，子目录下不能再建子目录。</div>
+        <div className="modal-foot">
+          <button className="btn" onClick={() => setSubGroupParent(null)}>取消</button>
+          <button className="btn btn-primary" disabled={saving || !subGroupName.trim()}
+            onClick={() => void createSubGroup()}>{saving ? '创建中…' : '创建'}</button>
+        </div>
+      </Modal>}
+
+      {confirmGroup && <Confirm text={(() => {
+        const kids = parentIdOf(confirmGroup) ? [] : childrenOf(confirmGroup.id)
+        const label = parentIdOf(confirmGroup) ? '子目录' : '分组'
+        return kids.length
+          ? `删除分组「${confirmGroup.name}」？其下 ${kids.length} 个子目录会一并删除，所有相关文件移到未分组。`
+          : `删除${label}「${confirmGroup.name}」？组内文件会移到未分组。`
+      })()}
         onCancel={() => setConfirmGroup(null)}
         onConfirm={async () => {
-          try { await api.deleteGroup(confirmGroup.id); setConfirmGroup(null); await load(); toast('分组已删除') }
+          try { await api.deleteGroup(confirmGroup.id); setConfirmGroup(null); await load(); toast('已删除') }
           catch (e: any) { toast(e.message, 'error') }
         }} />}
 

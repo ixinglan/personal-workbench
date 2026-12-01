@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Modal, Field, Confirm, Pager, Subtabs, PasteTextarea, Popover, SideCard, TagField, TagTabs, contentSummary, DetailModal, MoreMenu, parseContent, parseTags, toast, Select, usePagedList, useSaving, usePersistedState, persistedValue } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
+import { DraftPanel } from './Drafts'
 
 const EMPTY = { title: '', content: '', source: '', tags: 'personal', done_flag: '0', done_note: '', images: '' }
 const TAG_OPTS = [
@@ -129,7 +130,9 @@ function Excerpts({ tab }: { tab: 'excerpt' | 'arranged' }) {
   }
 
   return (
-    <div className="layout">
+    <div className={`layout${tab === 'excerpt' ? ' layout--drafts' : ''}`}>
+      {/* 速记草稿只在「未整理」出现：转正后直接复用这里的 reload 刷新摘录列表 */}
+      {tab === 'excerpt' && <DraftPanel onPromote={reload} />}
       <div className="main-col">
         <div className="toolbar">
           <input className="input" placeholder="搜索摘录" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { EyeIcon, Field, LockIcon, Modal, toast } from '../components'
+import { EyeIcon, Field, LockIcon, Modal, Subtabs, toast } from '../components'
 import { FileLibraryPanel } from '../FileLibrary'
+import { VaultPasswords } from './VaultPasswords'
 
 /** 私人档案：与资料库共用分组管理、弹窗预览与文件移动逻辑，使用独立存储目录。
  *  独立口令只在服务端判定，锁定态直接卸载文件面板，内存里不残留文件名与预览内容。 */
@@ -26,6 +27,8 @@ export function Vault() {
   const [state, setState] = useState<State>('checking')
   const [configured, setConfigured] = useState(true)
   const [changeOpen, setChangeOpen] = useState(false)
+  // 文件 / 密码本共用解锁门禁；锁定态整块卸载，明文不留在内存里
+  const [tab, setTab] = useState<'files' | 'passwords'>('files')
 
   const apply = useCallback((unlocked: boolean) => {
     setState(unlocked ? 'unlocked' : 'locked')
@@ -110,7 +113,11 @@ export function Vault() {
           </button>
         </div>
       </div>
-      <FileLibraryPanel mode="vault" layout="table" />
+      <Subtabs items={[{ key: 'files', label: '文件' }, { key: 'passwords', label: '密码本' }]}
+        value={tab} onChange={k => setTab(k as 'files' | 'passwords')} />
+      <div id={`panel-${tab}`} className="vault-tab-panel">
+        {tab === 'files' ? <FileLibraryPanel mode="vault" layout="table" /> : <VaultPasswords />}
+      </div>
       {changeOpen && <ChangePasswordModal onClose={() => setChangeOpen(false)} />}
     </div>
   )

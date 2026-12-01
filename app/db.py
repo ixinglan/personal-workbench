@@ -54,6 +54,11 @@ SCHEMAS = {
         "tags": "TEXT", "done_flag": "TEXT", "done_note": "TEXT", "images": "TEXT",
         "created_at": "TEXT", "updated_at": "TEXT",
     }},
+    # 速记草稿：独立表，绝不写进 notes —— 否则会污染未整理计数、导出与总览统计
+    "note_drafts": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT", "content": "TEXT", "source": "TEXT",
+        "tags": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+    }},
     "tasks": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
         "status": "TEXT", "scope": "TEXT", "directory": "TEXT", "priority": "TEXT",
@@ -91,7 +96,8 @@ SCHEMAS = {
     }},
     "groups": {"columns": {
         "id": "TEXT PRIMARY KEY", "name": "TEXT NOT NULL", "library_type": "TEXT",
-        "created_at": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        # 空 / NULL 表示顶层；只允许一层子目录，父级自身的 parent_id 必须为空
+        "parent_id": "TEXT", "created_at": "TEXT", "sort_order": "INTEGER NOT NULL DEFAULT 0",
     }},
     "settings": {"columns": {"key": "TEXT PRIMARY KEY", "value": "TEXT"}},
     "sessions": {"columns": {
@@ -102,10 +108,19 @@ SCHEMAS = {
         "token": "TEXT PRIMARY KEY", "session_token": "TEXT",
         "created_at": "TEXT", "last_active_at": "TEXT",
     }},
+    # 密码本：password / note 由专用接口用 Fernet 加密后落库。
+    # 只登记 SCHEMAS 以获得自动建表，绝不进入通用 CRUD 白名单。
+    "vault_credentials": {"columns": {
+        "id": "TEXT PRIMARY KEY", "site": "TEXT NOT NULL", "username": "TEXT",
+        "url": "TEXT", "password": "TEXT", "note": "TEXT",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
 }
 
-# 凭证表不进入通用 CRUD 白名单，避免 /api/data/vault_sessions 把 token 读走
-DATA_TABLES = [k for k in SCHEMAS if k not in ("tools", "settings", "sessions", "vault_sessions")]
+# 凭证表 / 密码本不进入通用 CRUD 白名单：
+# 否则 /api/data/vault_sessions 会读走 token，/api/data/vault_credentials 会绕过私档锁读到密文（且被 _decode 解密）
+DATA_TABLES = [k for k in SCHEMAS
+               if k not in ("tools", "settings", "sessions", "vault_sessions", "vault_credentials")]
 
 # 声明式级联删除：删除父表记录时，同步清理子表。key=父表，value=[(子表, 外键列)]。
 # 新增关联表只需在此登记，CRUD 删除逻辑无需再改动。

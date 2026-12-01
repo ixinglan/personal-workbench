@@ -185,8 +185,19 @@ def list_files(request: Request, library_type: str, group_id: str = "", ungroupe
         if ungrouped:
             extra = " AND (group_id IS NULL OR group_id='')"
         elif group_id:
-            extra = " AND group_id=?"
-            vals.append(group_id)
+            # 点父目录看整棵子树（只一层）；子目录 / 无子目录仍是精确匹配。
+            # 分组 id 也限定 library_type，避免跨库 id 串入筛选。
+            ids = [group_id]
+            ids.extend(r["id"] for r in conn.execute(
+                "SELECT id FROM groups WHERE COALESCE(parent_id,'')=? AND library_type=?",
+                (group_id, library_type),
+            ).fetchall())
+            if len(ids) == 1:
+                extra = " AND group_id=?"
+                vals.append(ids[0])
+            else:
+                extra = " AND group_id IN (" + ",".join("?" for _ in ids) + ")"
+                vals.extend(ids)
         total = conn.execute(
             f"SELECT COUNT(*) FROM files WHERE library_type=?{extra}", vals
         ).fetchone()[0]
@@ -291,8 +302,12 @@ def list_groups(request: Request, library_type: str, _=Depends(require_auth)):
     _guard_lib(request, library_type)
     conn = connect()
     try:
+        # 父目录计数含其一级子目录里的文件，与「点父目录看整棵子树」的列表口径一致
         rows = conn.execute(
-            "SELECT g.*, (SELECT COUNT(*) FROM files f WHERE f.group_id=g.id) AS file_count "
+            "SELECT g.*, (SELECT COUNT(*) FROM files f WHERE f.group_id=g.id "
+            "  OR (COALESCE(g.parent_id,'')='' AND f.group_id IN "
+            "    (SELECT c.id FROM groups c WHERE COALESCE(c.parent_id,'')=g.id "
+            "     AND c.library_type=g.library_type))) AS file_count "
             "FROM groups g WHERE g.library_type=? ORDER BY g.sort_order, g.rowid", (library_type,)
         ).fetchall()
         return [dict(r) for r in rows]
@@ -304,6 +319,7 @@ def list_groups(request: Request, library_type: str, _=Depends(require_auth)):
 def create_group(request: Request, payload: dict, _=Depends(require_auth)):
     name = str(payload.get("name", "")).strip()
     lib = payload.get("library_type", "library")
+    parent_id = str(payload.get("parent_id") or "").strip()
     if not name:
         raise HTTPException(400, "分组名不能为空")
     if lib not in ("library", "work_library", "vault"):
@@ -313,15 +329,29 @@ def create_group(request: Request, payload: dict, _=Depends(require_auth)):
     try:
         # 查重 + 取最大序号 + 插入必须串行，避免并发创建同名分组
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("SELECT 1 FROM groups WHERE library_type=? AND name=?", (lib, name)).fetchone():
+        if parent_id:
+            parent = conn.execute("SELECT * FROM groups WHERE id=?", (parent_id,)).fetchone()
+            if not parent:
+                raise HTTPException(404, "父分组不存在")
+            if parent["library_type"] != lib:
+                raise HTTPException(400, "父分组不属于该资料库")
+            # 只支持一层：子目录不能再建子目录
+            if str(parent["parent_id"] or "").strip():
+                raise HTTPException(400, "只支持一级子目录")
+        if conn.execute(
+            "SELECT 1 FROM groups WHERE library_type=? AND name=? AND COALESCE(parent_id,'')=?",
+            (lib, name, parent_id),
+        ).fetchone():
             raise HTTPException(400, "同名分组已存在")
         order = conn.execute(
-            "SELECT COALESCE(MAX(sort_order), -1) FROM groups WHERE library_type=?", (lib,)
+            "SELECT COALESCE(MAX(sort_order), -1) FROM groups "
+            "WHERE library_type=? AND COALESCE(parent_id,'')=?", (lib, parent_id)
         ).fetchone()[0] + 1
         gid = uuid.uuid4().hex
         conn.execute(
-            "INSERT INTO groups (id,name,library_type,created_at,sort_order) VALUES (?,?,?,?,?)",
-            (gid, name, lib, now(), order),
+            "INSERT INTO groups (id,name,library_type,parent_id,created_at,sort_order) "
+            "VALUES (?,?,?,?,?,?)",
+            (gid, name, lib, parent_id, now(), order),
         )
         conn.commit()
         return {"id": gid, "ok": True}
@@ -339,7 +369,10 @@ def reorder_groups(request: Request, payload: dict, _=Depends(require_auth)):
     conn = connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        known = [r["id"] for r in conn.execute("SELECT id FROM groups WHERE library_type=?", (lib,))]
+        # 只有顶层分组参与拖动排序；子目录按创建顺序展示，避免跨层级拖拽打乱树结构
+        known = [r["id"] for r in conn.execute(
+            "SELECT id FROM groups WHERE library_type=? AND COALESCE(parent_id,'')=''", (lib,)
+        )]
         if len(ids) != len(known) or set(ids) != set(known):
             raise HTTPException(400, "分组列表不完整")
         for index, gid in enumerate(ids):
@@ -364,8 +397,11 @@ def rename_group(request: Request, group_id: str, payload: dict, _=Depends(requi
         lib = payload.get("library_type") or row["library_type"]
         if lib != row["library_type"]:
             raise HTTPException(400, "不能跨资料库修改分组")
+        # 同名查重只在同级内生效：父子同名、不同父下的子目录同名都允许
+        scope = str(row["parent_id"] or "").strip()
         dup = conn.execute(
-            "SELECT 1 FROM groups WHERE library_type=? AND name=? AND id<>?", (lib, name, group_id)
+            "SELECT 1 FROM groups WHERE library_type=? AND name=? AND id<>? "
+            "AND COALESCE(parent_id,'')=?", (lib, name, group_id, scope)
         ).fetchone()
         if dup:
             raise HTTPException(400, "同名分组已存在")
@@ -384,12 +420,21 @@ def delete_group(request: Request, group_id: str, _=Depends(require_auth)):
         if not row:
             raise HTTPException(404, "分组不存在")
         _guard_row(request, row)
+        conn.execute("BEGIN IMMEDIATE")
+        ids = [group_id]
+        # 删父目录时一级子目录一并删除，两者下面的文件都回到「未分组」，不留悬空 group_id
+        if not str(row["parent_id"] or "").strip():
+            ids.extend(r["id"] for r in conn.execute(
+                "SELECT id FROM groups WHERE COALESCE(parent_id,'')=? AND library_type=?",
+                (group_id, row["library_type"]),
+            ).fetchall())
+        marks = ",".join("?" for _ in ids)
         cur = conn.execute(
-            "UPDATE files SET group_id='' WHERE group_id=? AND library_type=?",
-            (group_id, row["library_type"]),
+            f"UPDATE files SET group_id='' WHERE group_id IN ({marks}) AND library_type=?",
+            ids + [row["library_type"]],
         )
         moved = cur.rowcount
-        conn.execute("DELETE FROM groups WHERE id=?", (group_id,))
+        conn.execute(f"DELETE FROM groups WHERE id IN ({marks})", ids)
         conn.commit()
         return {"ok": True, "moved": moved}
     finally:

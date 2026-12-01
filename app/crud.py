@@ -41,8 +41,9 @@ _SERVER_COLUMNS = {
     "id", "created_at", "updated_at", "uploaded_at", "completed_at",
     "path", "stored_name", "size",
 }
-# 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）
-_PROTECTED_TABLES = {"files", "groups", "settings", "sessions", "vault_sessions"}
+# 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）；
+# 密码本只能通过 app/vault_credentials.py，且已不在 DATA_TABLES 中（这里是纵深防御）
+_PROTECTED_TABLES = {"files", "groups", "settings", "sessions", "vault_sessions", "vault_credentials"}
 _FILE_PUBLIC_COLS = "id, original_name, mime, size, group_id, library_type, note, uploaded_at"
 # 刚粘贴上传、尚未点保存的图片在宽限期内绝不回收
 _IMG_GRACE_HOURS = 24
@@ -583,6 +584,7 @@ _SEARCH_COLS = {
     "ideas": ("content", "tags"),
     "servers": ("ip", "port", "username", "purpose", "note", "tags"),
     "notes": ("title", "content"),
+    "note_drafts": ("title", "content"),
     "sites": ("name", "url", "local_path", "username", "tags", "note"),
     "deployments": ("title", "target", "version", "tags"),
     "tasks": ("title",),

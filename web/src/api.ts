@@ -97,6 +97,17 @@ export const api = {
   vaultChange: (current: string, next: string) => request<any>('/auth/vault/change',
     { method: 'POST', body: JSON.stringify({ current_password: current, new_password: next }) }),
   vaultReset: (password: string) => request<any>('/auth/vault/reset', { method: 'POST', body: JSON.stringify({ password }) }),
+  /** 私档密码本：专用接口，只在解锁窗口内可读写；列表不含明文，单条 /secret 按需取 */
+  vaultCreds: () => request<any[]>('/vault/credentials'),
+  vaultCredSecret: (id: string) => request<{ password: string; note: string }>(`/vault/credentials/${id}/secret`),
+  createVaultCred: (data: any) => request<any>('/vault/credentials',
+    { method: 'POST', body: JSON.stringify(data) }),
+  updateVaultCred: (id: string, data: any) => request<any>(`/vault/credentials/${id}`,
+    { method: 'PUT', body: JSON.stringify(data) }),
+  deleteVaultCred: (id: string) => request<any>(`/vault/credentials/${id}`, { method: 'DELETE' }),
+  /** 速记草稿转正：服务端单事务生成摘录并删除草稿 */
+  promoteDraft: (id: string) => request<{ id: string; ok: boolean }>(`/drafts/${id}/promote`,
+    { method: 'POST' }),
   /** 总览座右铭：走专用 settings 接口，settings 表不在通用 CRUD 白名单内 */
   motto: () => request<{ value: string }>('/settings/motto'),
   saveMotto: (value: string) => request<{ value: string }>('/settings/motto',
@@ -146,7 +157,9 @@ export const api = {
       method: 'PATCH', body: JSON.stringify({ name, library_type: lib }),
     }),
   listGroups: (lib: string) => request<any[]>(`/files/groups/${lib}`),
-  createGroup: (name: string, lib: string) => request<any>('/files/groups', { method: 'POST', body: JSON.stringify({ name, library_type: lib }) }),
+  createGroup: (name: string, lib: string, parentId = '') => request<any>('/files/groups', {
+    method: 'POST', body: JSON.stringify({ name, library_type: lib, parent_id: parentId }),
+  }),
   renameGroup: (id: string, name: string, lib: string) => request<any>(`/files/groups/${id}`, { method: 'PATCH', body: JSON.stringify({ name, library_type: lib }) }),
   deleteGroup: (id: string) => request<any>(`/files/groups/${id}`, { method: 'DELETE' }),
   reorderGroups: (lib: string, orderedIds: string[]) => request<any>('/files/groups/order', { method: 'PUT', body: JSON.stringify({ library_type: lib, ordered_ids: orderedIds }) }),

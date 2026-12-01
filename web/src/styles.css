@@ -2144,3 +2144,164 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
   .pulse-figure { flex-direction: row; align-items: baseline; gap: 8px; padding-bottom: 0; }
   .pulse-figure strong { font-size: 36px; }
 }
+
+/* ============================================================
+   速记草稿 / 分组两级目录 / 私档密码本
+   与登录卡、内容卡同一套毛玻璃抬升语言，颜色全部走主题变量
+   ============================================================ */
+
+/* ---------- 随记：速记草稿左栏（只在「未整理」出现） ---------- */
+.layout--drafts { grid-template-columns: var(--tree-col-w) minmax(0, 1fr) 288px; }
+.drafts-panel {
+  display: flex; flex-direction: column; gap: 12px;
+  min-width: 0; padding: 16px;
+  background: var(--surface-panel);
+  border: 1px solid var(--color-border-strong); border-radius: 12px;
+  -webkit-backdrop-filter: var(--surface-blur);
+  backdrop-filter: var(--surface-blur);
+  box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
+}
+.drafts-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.drafts-head h3 {
+  font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0;
+}
+.drafts-head p { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--color-muted); }
+.drafts-count {
+  flex: none; min-width: 24px; padding: 2px 8px; text-align: center;
+  font-family: var(--font-data); font-size: 11px;
+  color: var(--color-accent); background: var(--color-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
+  border-radius: var(--radius-pill);
+}
+.drafts-quick { display: flex; flex-direction: column; gap: 8px; }
+.drafts-quick .textarea { min-height: 72px; resize: none; line-height: 1.6; }
+.drafts-quick-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drafts-quick-foot .paste-hint { margin: 0; font-size: 10px; }
+/* 新增面板里的禁用主按钮：不用半透明强调色（会糊成一个色块），改成清晰的灰底灰字 */
+.drafts-quick-foot .btn-primary:disabled,
+.group-sub-modal .btn-primary:disabled {
+  background: var(--color-surface-3); border-color: var(--color-border);
+  color: var(--color-muted); opacity: 1; box-shadow: none;
+}
+.drafts-quick-foot .btn-primary:disabled::before,
+.group-sub-modal .btn-primary:disabled::before { display: none; }
+.drafts-search { font-size: var(--fs--1); }
+.drafts-list {
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: 56vh; overflow-y: auto; scrollbar-gutter: stable;
+}
+.drafts-empty {
+  padding: 18px 10px; text-align: center; font-size: 12px; color: var(--color-muted);
+  border: 1px dashed var(--color-border-strong); border-radius: 8px;
+}
+.draft-item {
+  display: flex; flex-direction: column; gap: 7px;
+  padding: 10px 12px; border: 1px solid var(--color-border);
+  border-radius: 10px; background: var(--surface-solid);
+  box-shadow: var(--shadow-1);
+}
+.draft-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  line-clamp: 3; overflow: hidden; overflow-wrap: anywhere;
+  padding: 0; border: 0; background: none; text-align: left;
+  color: var(--color-text); cursor: pointer;
+  font-size: var(--fs--1); line-height: 1.55;
+}
+.draft-text strong { display: block; font-weight: 600; margin-bottom: 2px; }
+.draft-meta { display: flex; gap: 8px; flex-wrap: wrap; font-family: var(--font-data); font-size: 10px; color: var(--color-muted); }
+.draft-source { padding: 0 5px; border-radius: var(--radius-pill); background: var(--color-surface-3); }
+.draft-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.draft-actions .btn-sm { padding: 4px 8px; min-height: 30px; font-size: 12px; }
+
+/* ---------- 资料库：两级分组目录 ---------- */
+.tree-toggle {
+  flex: none; width: 16px; height: 16px; display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--color-muted); font-size: 10px; cursor: pointer;
+}
+.tree-toggle:hover { color: var(--color-accent); background: var(--color-surface-3); }
+.tree-toggle.is-empty { cursor: default; opacity: .35; }
+.tree-item.is-active .tree-toggle { color: var(--color-accent-ink); }
+.tree-sub-count {
+  flex: none; min-width: 16px; padding: 0 4px; text-align: center;
+  font-family: var(--font-data); font-size: 10px; color: var(--color-muted);
+  background: var(--color-surface-3); border-radius: var(--radius-pill);
+}
+.tree-item.is-active .tree-sub-count {
+  color: var(--color-accent-ink);
+  background: color-mix(in srgb, var(--color-accent-ink) 18%, transparent);
+}
+/* 子目录用「缩进 + 导轨 + L 型连接角」与父级明确区分 */
+.tree-children {
+  position: relative; margin-left: 22px; padding-left: 10px;
+  border-left: 1px solid var(--color-border-strong);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.tree-item.is-child { font-size: 13px; padding-left: 6px; cursor: pointer; }
+.tree-item.is-child .tree-name { font-weight: 400; color: var(--color-muted); }
+.tree-item.is-child.is-active .tree-name { color: var(--color-accent-ink); font-weight: 600; }
+.tree-elbow {
+  flex: none; width: 10px; height: 10px; margin-right: 2px;
+  border-left: 1px solid var(--color-border-strong);
+  border-bottom: 1px solid var(--color-border-strong);
+  border-bottom-left-radius: 4px; transform: translateY(-4px);
+}
+.tree-item.is-child.is-active .tree-elbow { border-color: var(--color-accent-ink); }
+
+/* 右键菜单：0 尺寸锚点落在鼠标位置，菜单复用 Popover 定位 */
+.group-ctx-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
+.group-ctx-menu { padding: 6px; }
+.group-ctx-head {
+  padding: 6px 10px 8px; margin-bottom: 4px;
+  font-family: var(--font-data); font-size: 11px; letter-spacing: .08em;
+  color: var(--color-muted); border-bottom: 1px solid var(--color-border);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---------- 私档：密码本 ---------- */
+.vault-tab-panel { min-width: 0; }
+.vault-pass-toolbar { margin-bottom: 12px; }
+.vault-pass-list { display: flex; flex-direction: column; gap: 10px; }
+.vault-pass-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 14px 16px; border: 1px solid var(--color-border-strong); border-radius: 10px;
+  background: var(--surface-panel);
+  -webkit-backdrop-filter: var(--surface-blur);
+  backdrop-filter: var(--surface-blur);
+  box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
+}
+.vault-pass-row.is-revealed { border-color: var(--color-accent); }
+.vault-pass-main { min-width: 0; flex: 1 1 auto; }
+.vault-pass-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.vault-pass-title strong {
+  font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600;
+}
+.vault-pass-user { font-size: 12px; color: var(--color-muted); }
+.vault-pass-url {
+  margin-top: 4px; font-size: 12px; color: var(--color-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vault-pass-secret {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+  background: var(--color-surface-3); font-size: 13px;
+}
+.vault-pass-secret > div { display: flex; gap: 10px; align-items: baseline; }
+.vault-pass-secret-label { flex: none; width: 32px; font-size: 11px; color: var(--color-muted); }
+.vault-pass-secret code { font-family: var(--font-data); color: var(--color-text); overflow-wrap: anywhere; }
+.vault-pass-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 320px; }
+
+@media (max-width: 900px) {
+  .layout--drafts { grid-template-columns: 240px minmax(0, 1fr); }
+  .layout--drafts > .side { grid-column: 1 / -1; }
+  .vault-pass-actions { max-width: 240px; }
+}
+@media (max-width: 600px) {
+  .layout--drafts { grid-template-columns: 1fr; }
+  .layout--drafts > .drafts-panel { order: -1; }
+  .layout--drafts > .side { grid-column: auto; }
+  .drafts-list { max-height: 40vh; }
+  .tree-children { margin-left: 14px; padding-left: 8px; }
+  .vault-pass-row { flex-direction: column; }
+  .vault-pass-actions { max-width: none; justify-content: flex-start; }
+}
