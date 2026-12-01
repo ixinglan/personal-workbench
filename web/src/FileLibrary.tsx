@@ -65,14 +65,17 @@ const MARKDOWN_SANITIZE_CONFIG = {
   FORBID_ATTR: ['srcset', 'srcdoc', 'style', 'formaction'],
   SANITIZE_DOM: true,
 }
-type MarkdownRenderer = (src: string) => string
+/** 文件预览沿用 CommonMark（单个回车不折行）；编辑器的排版视图要「回车即换行」。 */
+export type MarkdownRenderOptions = { breaks?: boolean }
+type MarkdownRenderer = (src: string, options?: MarkdownRenderOptions) => string
 let markdownRendererPromise: Promise<MarkdownRenderer> | null = null
 
 function loadMarkdownRenderer(): Promise<MarkdownRenderer> {
   if (markdownRendererPromise) return markdownRendererPromise
   markdownRendererPromise = Promise.all([import('marked'), import('dompurify')])
     .then(([{ Marked }, { default: createDOMPurify }]) => {
-      const markdownRenderer = new Marked({ gfm: true, breaks: false, silent: true })
+      const strictRenderer = new Marked({ gfm: true, breaks: false, silent: true })
+      const breaksRenderer = new Marked({ gfm: true, breaks: true, silent: true })
       const purify = createDOMPurify()
       purify.addHook('afterSanitizeAttributes', node => {
         if (!(node instanceof Element)) return
@@ -99,8 +102,8 @@ function loadMarkdownRenderer(): Promise<MarkdownRenderer> {
           if (language) node.setAttribute('data-language', language.slice(0, 24))
         }
       })
-      return (src: string) => purify.sanitize(
-        markdownRenderer.parse(src, { async: false }),
+      return (src: string, options?: MarkdownRenderOptions) => purify.sanitize(
+        (options?.breaks ? breaksRenderer : strictRenderer).parse(src, { async: false }),
         MARKDOWN_SANITIZE_CONFIG,
       )
     })
@@ -108,8 +111,8 @@ function loadMarkdownRenderer(): Promise<MarkdownRenderer> {
   return markdownRendererPromise
 }
 
-export async function renderMarkdown(src: string) {
-  return (await loadMarkdownRenderer())(src)
+export async function renderMarkdown(src: string, options?: MarkdownRenderOptions) {
+  return (await loadMarkdownRenderer())(src, options)
 }
 
 /** 源码 / 排版分段控件：沿用资料库卡片与列表切换的视觉语言。 */

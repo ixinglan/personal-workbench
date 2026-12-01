@@ -91,14 +91,15 @@ function Splitter({ label, value, min, max, defaultValue, onChange }: {
   )
 }
 
-/** 排版视图：复用资料库那套 marked + DOMPurify 清洗后的渲染结果。 */
+/** 排版视图：笔记正文「回车即换行」，仍复用资料库那套 marked + DOMPurify 清洗链路。
+ *  代码块、列表、表格内部的换行交给解析器处理，不做文本替换，避免污染代码缩进。 */
 function MarkdownView({ src }: { src: string }) {
   const [html, setHtml] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     let alive = true
     setError('')
-    renderMarkdown(src)
+    renderMarkdown(src, { breaks: true })
       .then(h => { if (alive) setHtml(h) })
       .catch(() => { if (alive) setError('预览渲染失败，请切回源码查看') })
     return () => { alive = false }
