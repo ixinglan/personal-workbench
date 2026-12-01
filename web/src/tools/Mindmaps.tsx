@@ -171,19 +171,138 @@ const THEME: Theme = {
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 const hhmm = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
-/* ---------- 大纲（阅读模式） ---------- */
+/* ---------- 大纲（阅读模式） ----------
+   去色块化：颜色只落在导轨 / 圆点 / 序号，文字始终用 --color-text。
+   一级分支按兄弟序号取画布同源的 4 个分支色，节点自带 branchColor 优先。 */
+const BRANCH_VARS = [
+  'var(--mm-branch-1)', 'var(--mm-branch-2)',
+  'var(--mm-branch-3)', 'var(--mm-branch-4)',
+] as const
+/** ME 的 branchColor 只接受安全的 hex / rgb 字面量，避免把任意字符串写进 CSS 变量。 */
+const isSafeColor = (v: unknown): v is string =>
+  typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$|^rgb\([\d\s,%.]+\)$/.test(v)
+
 function OutlineView({ tree, onPick, selected }: { tree: Node; onPick: (id: string) => void; selected: string }) {
-  const walk = (n: Node, depth: number): React.ReactNode => (
-    <div key={n.id} role="treeitem" aria-selected={selected === n.id} tabIndex={0}
-      className={`mm-node ${depth === 0 ? 'root' : ''} ${selected === n.id ? 'is-sel' : ''}`}
-      onClick={() => onPick(n.id)}>
-      {n.text}
-      {!!n.children?.length && <div role="group" className="mm-children">
-        {n.children.map(c => walk(c, depth + 1))}
-      </div>}
-    </div>
-  )
-  return <div className="mm-outline" role="tree" aria-label="脑图大纲">{walk(tree, 0)}</div>
+  const rootRef = useRef<HTMLDivElement>(null)
+  // 画布里被折叠的节点，切到大纲时保持折叠
+  const initialCollapsed = useMemo(() => {
+    const s = new Set<string>()
+    const visit = (n: Node) => {
+      if (n.me?.expanded === false && n.children?.length) s.add(n.id)
+      n.children?.forEach(visit)
+    }
+    visit(tree)
+    return s
+  }, [tree])
+  const [collapsed, setCollapsed] = useState<Set<string>>(initialCollapsed)
+  useEffect(() => setCollapsed(initialCollapsed), [initialCollapsed])
+
+  // roving tabindex：整棵树只有一个节点进 Tab 序列，其余靠方向键移动
+  const [activeId, setActiveId] = useState(() => selected || tree.id)
+  useEffect(() => { if (selected) setActiveId(selected) }, [selected])
+
+  /** 可见节点扁平表（按渲染顺序）+ 父节点索引，键盘导航共用这一份，避免两条路径漂移 */
+  const { visible, parentOf } = useMemo(() => {
+    const flat: Node[] = []
+    const parents = new Map<string, string>()
+    const visit = (n: Node, parent?: string) => {
+      flat.push(n)
+      if (parent) parents.set(n.id, parent)
+      if (!collapsed.has(n.id)) n.children?.forEach(c => visit(c, n.id))
+    }
+    visit(tree)
+    return { visible: flat, parentOf: parents }
+  }, [tree, collapsed])
+
+  const toggle = (id: string) => setCollapsed(s => {
+    const next = new Set(s)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const focusNode = (id: string) => {
+    setActiveId(id)
+    requestAnimationFrame(() => {
+      const el = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-node-id]') || [])
+        .find(x => x.dataset.nodeId === id)
+      el?.focus()
+    })
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, n: Node) => {
+    const hasChildren = !!n.children?.length
+    const i = visible.findIndex(x => x.id === n.id)
+    let next: string | undefined
+    switch (e.key) {
+      case 'ArrowDown': next = visible[Math.min(i + 1, visible.length - 1)]?.id; break
+      case 'ArrowUp': next = visible[Math.max(i - 1, 0)]?.id; break
+      case 'Home': next = visible[0]?.id; break
+      case 'End': next = visible[visible.length - 1]?.id; break
+      case 'ArrowRight':
+        if (hasChildren && collapsed.has(n.id)) toggle(n.id)
+        else if (hasChildren) next = n.children![0].id
+        break
+      case 'ArrowLeft':
+        if (hasChildren && !collapsed.has(n.id)) toggle(n.id)
+        else { const p = parentOf.get(n.id); if (p) next = p }
+        break
+      case 'Enter': onPick(n.id); break
+      case ' ': if (hasChildren) toggle(n.id); break
+      default: return
+    }
+    // treeitem 是嵌套的：不阻止冒泡会让父节点把同一按键再处理一遍
+    // （Enter 会把选中覆盖成根、← 会把整棵树折叠）
+    e.preventDefault()
+    e.stopPropagation()
+    if (next) focusNode(next)
+  }
+
+  const walk = (n: Node, depth: number, branch: number, sibling: number): React.ReactNode => {
+    const hasChildren = !!n.children?.length
+    const open = !collapsed.has(n.id)
+    const custom = isSafeColor(n.me?.branchColor) ? n.me.branchColor : null
+    const branchVar = depth === 0 ? 'var(--color-accent)' : BRANCH_VARS[branch % 4]
+    // 层级越深、兄弟越靠后越晚出现；封顶 420ms，长树也不会等太久
+    const delay = Math.min(depth * 55 + sibling * 35, 420)
+    return (
+      <div key={n.id} role="treeitem" data-node-id={n.id} data-depth={Math.min(depth, 3)}
+        aria-selected={selected === n.id} aria-expanded={hasChildren ? open : undefined}
+        tabIndex={activeId === n.id ? 0 : -1}
+        className="mm-outline-item"
+        style={{ '--mm-branch': custom || branchVar, '--mm-delay': `${delay}ms` } as React.CSSProperties}
+        onKeyDown={e => onKeyDown(e, n)}
+        onClick={e => {
+          if ((e.target as HTMLElement).closest('.mm-outline-chevron')) return
+          e.stopPropagation()   // 否则祖先 treeitem 会用根节点覆盖本次选中
+          onPick(n.id)
+          e.currentTarget.focus()
+        }}>
+        <div className="mm-node">
+          {hasChildren ? (
+            <button type="button" className="mm-outline-chevron" aria-label={open ? '折叠' : '展开'}
+              aria-expanded={open} onClick={e => { e.stopPropagation(); toggle(n.id) }}>
+              <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6"
+                  strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          ) : <span className="mm-outline-chevron is-empty" aria-hidden="true" />}
+          {depth === 1
+            // 画布一级分支用 A/B/C/D 标记，大纲沿用同一套字母与 4 色循环
+            ? <span className="mm-outline-num" aria-hidden="true">{String.fromCharCode(65 + branch % 4)}</span>
+            : depth > 1 ? <span className="mm-outline-dot" aria-hidden="true" /> : null}
+          <span className="mm-outline-text">{n.text}</span>
+          {depth === 0 && <span className="mm-outline-root-badge">ROOT</span>}
+          {hasChildren && <span className="mm-outline-count" aria-hidden="true">{n.children!.length}</span>}
+        </div>
+        {hasChildren && open && <div role="group" className="mm-children">
+          {n.children!.map((c, ci) => walk(c, depth + 1, depth === 0 ? ci : branch, ci))}
+        </div>}
+      </div>
+    )
+  }
+
+  return <div className="mm-outline" role="tree" aria-label="脑图大纲" ref={rootRef}>{walk(tree, 0, 0, 0)}</div>
 }
 
 /** 脑图导出：MD 走后端；PNG / SVG 用与编辑器同布局的静态矢量图。 */
@@ -304,6 +423,8 @@ export function Mindmaps() {
   const [q, setQ] = usePersistedState('wb.ui.v1.mindmaps.q', '', persistedValue.text())
   const [mode, setMode] = useState<string>(() => safeStorage.get('wb.mm.mode') || (window.innerWidth <= 600 ? 'outline' : 'canvas'))
   const [outline, setOutline] = useState<Node>(sample())
+  // 每次切到大纲换一个 key：让错峰入场重新播放，折叠态也从画布的 expanded 重新初始化
+  const [outlineRev, setOutlineRev] = useState(0)
   const [selected, setSelected] = useState('')
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [savedAt, setSavedAt] = useState('')
@@ -317,6 +438,7 @@ export function Mindmaps() {
   const mountRef = useRef<HTMLDivElement>(null)
   const mindRef = useRef<MindElixir | null>(null)
   const currentRef = useRef<any>(null)
+  const modeRef = useRef(mode)
   const titleRef = useRef('')
   const dirtyRef = useRef(false)
   const timerRef = useRef<number | undefined>(undefined)
@@ -325,6 +447,7 @@ export function Mindmaps() {
   const initializedRef = useRef(false)
 
   currentRef.current = current
+  modeRef.current = mode
   titleRef.current = titleEdit
 
   const { items: maps, page, slice, pagerProps, loaded, meta, reload } = usePagedList('mindmaps',
@@ -424,7 +547,9 @@ export function Mindmaps() {
     mind.bus.addListener('scale', (s: number) => { setScale(s); bump() })
     mind.bus.addListener('linkDiv', () => bump())
     mind.bus.addListener('selectNodes', (nodes: any[]) => {
-      if (nodes?.[0]) setSelected(nodes[0].id)
+      // 大纲里选中由树自己管：点节点调 selectNode 同步画布即可，
+      // 但画布回写的 id 不能反过来覆盖大纲的选中态（否则会跳回根节点）
+      if (modeRef.current !== 'outline' && nodes?.[0]) setSelected(nodes[0].id)
       bump()
     })
     mind.init(toME(parseAny(current.data_json || '')))
@@ -583,6 +708,7 @@ export function Mindmaps() {
     const m = mindRef.current
     if (m && next === 'outline') {
       setOutline(fromME(m.getData()))
+      setOutlineRev(v => v + 1)
       void flush()
     }
     setMode(next)
@@ -714,10 +840,12 @@ export function Mindmaps() {
         </div>
         <div id="panel-outline" className={`mm-layer ${mode === 'outline' ? 'is-active' : ''}`}>
           <div className="mindmap-canvas mm-outline-wrap">
-            <OutlineView tree={outline} selected={selected} onPick={id => {
+            <OutlineView key={outlineRev} tree={outline} selected={selected} onPick={id => {
               setSelected(id)
               const m = mindRef.current
-              if (m) { try { m.selectNode(m.findEle(id)) } catch { /* noop */ } }
+              if (m) {
+                try { const el = m.findEle(id); if (el) m.selectNode(el) } catch { /* 画布尚未渲染该节点 */ }
+              }
             }} />
           </div>
         </div>
