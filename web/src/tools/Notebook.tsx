@@ -18,6 +18,8 @@ const FOLDER_LIMIT = { min: 168, max: 360 }
 const LIST_LIMIT = { min: 220, max: 460 }
 const SEARCH_LIMIT = 2000
 const LIST_RENDER_LIMIT = 200
+const DEFAULT_OUTLINE_WIDTH = 224
+const OUTLINE_LIMIT = { min: 160, max: 360 }
 
 type SortKey = 'created' | 'updated' | 'title' | 'custom'
 type SortDir = 'asc' | 'desc'
@@ -80,14 +82,168 @@ function Highlight({ text, term }: { text: string; term: string }) {
   return <>{parts}</>
 }
 
+type OutlineItem = {
+  level: number
+  text: string
+  ordinal: number
+  offset: number
+  lineLength: number
+  index: number
+  hasChildren: boolean
+}
+
+/** 从 Markdown 源码抽 ATX 标题（# ~ ######）：跳过围栏代码块与缩进代码块，
+ *  去掉行内标记后留纯文本；offset 是行首在正文里的字符位置，用于源码光标定位。 */
+function parseOutline(src: string): OutlineItem[] {
+  const items: OutlineItem[] = []
+  const counters = new Map<number, number>()
+  let inFence = false
+  let fenceChar = ''
+  let offset = 0
+  for (const line of src.split('\n')) {
+    const trimmed = line.trim()
+    const fence = /^(`{3,}|~{3,})/.exec(trimmed)
+    if (fence) {
+      const ch = fence[1][0]
+      if (!inFence) { inFence = true; fenceChar = ch }
+      else if (ch === fenceChar) inFence = false
+    } else if (!inFence && !/^ {4,}\S/.test(line)) {
+      const m = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(trimmed)
+      if (m) {
+        const level = m[1].length
+        const text = m[2]
+          .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/[*_`~]/g, '')
+          .trim() || '未命名标题'
+        const ordinal = (counters.get(level) || 0) + 1
+        counters.set(level, ordinal)
+        items.push({
+          level, text, ordinal, offset,
+          lineLength: line.length, index: items.length, hasChildren: false,
+        })
+      }
+    }
+    offset += line.length + 1
+  }
+  for (let i = 0; i < items.length - 1; i++) {
+    if (items[i + 1].level > items[i].level) items[i].hasChildren = true
+  }
+  return items
+}
+
+/** 目录索引：沿用脑图大纲的无边框行 + 彩色导轨 / 圆点 / 序号语言，
+ *  整棵树只有一个节点进 Tab 序列，其余用方向键移动。 */
+function OutlinePane({ items, visible, collapsed, onToggle, activeOffset, onJump, onClose }: {
+  items: OutlineItem[]
+  visible: OutlineItem[]
+  collapsed: Set<number>
+  onToggle: (offset: number) => void
+  activeOffset: number
+  onJump: (item: OutlineItem) => void
+  onClose: () => void
+}) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [focusOffset, setFocusOffset] = useState(() => visible[0]?.offset ?? -1)
+  useEffect(() => {
+    if (!visible.some(x => x.offset === focusOffset)) setFocusOffset(visible[0]?.offset ?? -1)
+  }, [visible, focusOffset])
+
+  const focusNode = (offset: number) => {
+    requestAnimationFrame(() => {
+      rootRef.current?.querySelector<HTMLElement>(`[data-outline-offset="${offset}"]`)?.focus()
+    })
+  }
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, item: OutlineItem) => {
+    const i = visible.findIndex(x => x.offset === item.offset)
+    let next: number | undefined
+    switch (e.key) {
+      case 'ArrowDown': next = visible[Math.min(i + 1, visible.length - 1)]?.offset; break
+      case 'ArrowUp': next = visible[Math.max(i - 1, 0)]?.offset; break
+      case 'Home': next = visible[0]?.offset; break
+      case 'End': next = visible[visible.length - 1]?.offset; break
+      case 'ArrowRight':
+        if (item.hasChildren && collapsed.has(item.offset)) onToggle(item.offset)
+        else if (item.hasChildren) next = visible[i + 1]?.offset
+        break
+      case 'ArrowLeft':
+        if (item.hasChildren && !collapsed.has(item.offset)) onToggle(item.offset)
+        else {
+          for (let k = i - 1; k >= 0; k--) {
+            if (visible[k].level < item.level) { next = visible[k].offset; break }
+          }
+        }
+        break
+      case 'Enter':
+      case ' ': onJump(item); break
+      default: return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    if (next !== undefined) { setFocusOffset(next); focusNode(next) }
+  }
+
+  return (
+    <aside className="nb-outline-pane" aria-label="笔记目录">
+      <div className="nb-outline-head">
+        <h3>目录</h3>
+        <span className="nb-outline-count">{items.length} 节</span>
+        <button type="button" className="nb-icon-btn" title="收起目录" aria-label="收起目录"
+          onClick={onClose}>›</button>
+      </div>
+      <div className="nb-outline-scroll" ref={rootRef} role="tree" aria-label="标题层级">
+        {items.length === 0
+          ? <div className="nb-outline-empty">用 # 写标题<br />这里会自动生成目录</div>
+          : visible.map(item => {
+            const open = !collapsed.has(item.offset)
+            return (
+              <div key={item.offset} role="treeitem" data-outline-offset={item.offset}
+                aria-level={item.level} aria-selected={activeOffset === item.offset}
+                aria-expanded={item.hasChildren ? open : undefined}
+                tabIndex={focusOffset === item.offset ? 0 : -1}
+                className="nb-outline-item"
+                style={{
+                  '--nb-level': item.level - 1,
+                  '--nb-branch': `var(--mm-branch-${(item.level - 1) % 4 + 1})`,
+                } as React.CSSProperties}
+                onClick={() => { onJump(item); setFocusOffset(item.offset) }}
+                onKeyDown={e => onKeyDown(e, item)}>
+                <div className="nb-outline-row">
+                  {item.hasChildren
+                    ? <button type="button" className={`nb-outline-chevron ${open ? '' : 'is-collapsed'}`}
+                        aria-label={open ? '折叠下级标题' : '展开下级标题'} aria-expanded={open}
+                        onClick={e => { e.stopPropagation(); onToggle(item.offset) }}>
+                        <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                          <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor"
+                            strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                    : <span className="nb-outline-chevron is-empty" aria-hidden="true" />}
+                  {item.level === 1
+                    ? <span className="nb-outline-num" aria-hidden="true">{item.ordinal}</span>
+                    : <span className="nb-outline-dot" aria-hidden="true" />}
+                  <span className="nb-outline-text" title={`H${item.level} · ${item.text}`}>{item.text}</span>
+                  <span className="nb-outline-level" aria-hidden="true">H{item.level}</span>
+                </div>
+              </div>
+            )
+          })}
+      </div>
+      <div className="nb-outline-foot">点击跳转 · 跟随阅读位置高亮</div>
+    </aside>
+  )
+}
+
 /** 分隔条：指针拖拽（含触屏）、双击复位、方向键微调；宽度按像素持久化。 */
-function Splitter({ label, value, min, max, defaultValue, onChange }: {
+function Splitter({ label, value, min, max, defaultValue, onChange, reverse = false }: {
   label: string
   value: number
   min: number
   max: number
   defaultValue: number
   onChange: (v: number) => void
+  /** 分隔条右侧的列：向右拖应让它变窄，位移符号取反 */
+  reverse?: boolean
 }) {
   const [active, setActive] = useState(false)
   const dragging = useRef(false)
@@ -113,7 +269,8 @@ function Splitter({ label, value, min, max, defaultValue, onChange }: {
       }}
       onPointerMove={e => {
         if (!dragging.current) return
-        onChange(clamp(origin.current.v + e.clientX - origin.current.x, min, max))
+        const delta = e.clientX - origin.current.x
+        onChange(clamp(origin.current.v + (reverse ? -delta : delta), min, max))
       }}
       onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
       onDoubleClick={() => onChange(defaultValue)}
@@ -121,7 +278,8 @@ function Splitter({ label, value, min, max, defaultValue, onChange }: {
         const step = e.shiftKey ? 40 : 12
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault()
-          onChange(clamp(value + (e.key === 'ArrowLeft' ? -step : step), min, max))
+          const delta = e.key === 'ArrowLeft' ? -step : step
+          onChange(clamp(value + (reverse ? -delta : delta), min, max))
         } else if (e.key === 'Home' || e.key === 'Enter') {
           e.preventDefault()
           onChange(defaultValue)
@@ -202,6 +360,9 @@ export function Notebook() {
   const [q, setQ] = usePersistedState('wb.ui.v1.notebook.q', '', persistedValue.text(200))
   // 替换面板展开状态也记住；替换词不持久化，避免下次进来误触批量替换
   const [replaceOpen, setReplaceOpen] = usePersistedState('wb.ui.v1.notebook.replaceOpen', false, persistedValue.bool)
+  const [outlineOpen, setOutlineOpen] = usePersistedState('wb.ui.v1.notebook.outlineOpen', true, persistedValue.bool)
+  const [outlineWidth, setOutlineWidth] = usePersistedState('wb.ui.v1.notebook.outlineWidth', DEFAULT_OUTLINE_WIDTH,
+    v => typeof v === 'number' && Number.isFinite(v) && v >= 120 && v <= 500)
   const [mode, setMode] = usePersistedState<Mode>('wb.ui.v1.notebook.mode', 'source',
     persistedValue.oneOf('source', 'rendered'))
   const [collapsed, setCollapsed] = usePersistedState<Record<string, boolean>>(
@@ -230,6 +391,9 @@ export function Notebook() {
   const [searchErr, setSearchErr] = useState('')
   const [searchTick, setSearchTick] = useState(0)
   const [replaceTerm, setReplaceTerm] = useState('')
+  // 目录树的折叠是会话内视图状态（key 用正文偏移，编辑后自动失效），不写进偏好
+  const [outlineCollapsed, setOutlineCollapsed] = useState<Set<number>>(new Set())
+  const [activeOutlineOffset, setActiveOutlineOffset] = useState(-1)
 
   /* ---------- 弹窗与拖拽态 ---------- */
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null)
@@ -249,6 +413,9 @@ export function Notebook() {
 
   const titleRef = useRef<HTMLInputElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
+  const previewScrollRef = useRef<HTMLDivElement>(null)
+  const outlineRafRef = useRef(0)
+  const outlineJumpRef = useRef(0)
   const sourceRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const draftRef = useRef<Draft | null>(null)
@@ -424,6 +591,7 @@ export function Notebook() {
     return () => {
       aliveRef.current = false
       window.clearTimeout(timerRef.current)
+      cancelAnimationFrame(outlineRafRef.current)
       void flushRef.current()
     }
   }, [])
@@ -627,6 +795,91 @@ export function Notebook() {
     changeDraft({ content: cur.content.replace(re, () => findReplace) })
     setFindIndex(0)
     toast(`已替换 ${findMatches.length} 处`)
+  }
+
+  /* ---------- 目录索引：层级、折叠、跳转与当前位置高亮 ---------- */
+  const outline = useMemo(() => parseOutline(draft?.content || ''), [draft?.content])
+  const visibleOutline = useMemo(() => {
+    const out: OutlineItem[] = []
+    let hiddenBelow: number | null = null
+    for (const item of outline) {
+      if (hiddenBelow !== null) {
+        if (item.level > hiddenBelow) continue
+        hiddenBelow = null
+      }
+      out.push(item)
+      if (outlineCollapsed.has(item.offset)) hiddenBelow = item.level
+    }
+    return out
+  }, [outline, outlineCollapsed])
+
+  // 换一篇笔记时重置折叠与高亮，避免把上一篇的展开状态带过来
+  useEffect(() => {
+    setOutlineCollapsed(new Set())
+    setActiveOutlineOffset(-1)
+  }, [selectedId])
+
+  const toggleOutline = (offset: number) => setOutlineCollapsed(prev => {
+    const next = new Set(prev)
+    if (next.has(offset)) next.delete(offset)
+    else next.add(offset)
+    return next
+  })
+
+  const syncActiveFromSource = () => {
+    const el = sourceRef.current
+    if (!el) return
+    const pos = el.selectionStart
+    let active = -1
+    for (const item of outline) {
+      if (item.offset <= pos) active = item.offset
+      else break
+    }
+    setActiveOutlineOffset(active)
+  }
+
+  const syncActiveFromPreview = (container: HTMLDivElement) => {
+    // 点击目录触发的平滑滚动期间不要改写高亮，否则刚点的那一项会立刻被路径上的标题顶掉
+    if (Date.now() < outlineJumpRef.current) return
+    const heads = Array.from(container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+    if (!heads.length) return
+    const top = container.getBoundingClientRect().top
+    let current: HTMLElement | null = null
+    for (const h of heads) {
+      if (h.getBoundingClientRect().top - top <= 28) current = h
+      else break
+    }
+    if (!current) current = heads[0]
+    const text = (current.textContent || '').trim()
+    const item = outline.find(o => o.text === text)
+      || outline[Math.min(heads.indexOf(current), outline.length - 1)]
+    if (item) setActiveOutlineOffset(item.offset)
+  }
+
+  const onPreviewScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const container = e.currentTarget
+    cancelAnimationFrame(outlineRafRef.current)
+    outlineRafRef.current = requestAnimationFrame(() => syncActiveFromPreview(container))
+  }
+
+  const jumpToOutline = (item: OutlineItem) => {
+    setActiveOutlineOffset(item.offset)
+    if (mode === 'source') {
+      const el = sourceRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(item.offset, item.offset + item.lineLength)
+      return
+    }
+    const container = previewScrollRef.current
+    if (!container) return
+    outlineJumpRef.current = Date.now() + 700
+    const heads = Array.from(container.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+    // 先按标题文字找到渲染后的节点，重复标题再退回按序号定位
+    const target = heads.find(h => (h.textContent || '').trim() === item.text) || heads[item.index]
+    if (!target) return
+    const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
+    container.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' })
   }
 
   /* ---------- 全局检索结果的全量替换 ---------- */
@@ -1183,6 +1436,9 @@ export function Notebook() {
                   e.target.value = ''
                 }} />
               <span className="nb-toolbar-spacer" />
+              <button type="button" className={`btn btn-sm nb-outline-toggle ${outlineOpen ? 'is-active' : ''}`}
+                aria-pressed={outlineOpen} title="显示 / 收起目录索引"
+                onClick={() => setOutlineOpen(v => !v)}>目录</button>
               <MoreMenu label="笔记操作" items={[
                 { label: '移动到目录…', onClick: () => setMoveId(draft.id) },
                 { label: '立即保存（⌘S）', onClick: () => {
@@ -1235,28 +1491,43 @@ export function Notebook() {
                   onClick={replaceAllInNote}>全部替换</button>
               </div>}
             </div>}
-            <div className="nb-editor-body"
-              onDragOver={e => {
-                if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragFiles(true) }
-              }}
-              onDragLeave={e => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragFiles(false)
-              }}
-              onDrop={e => {
-                const files = Array.from(e.dataTransfer.files || [])
-                if (!files.length) return
-                e.preventDefault()
-                setDragFiles(false)
-                void uploadAndInsert(files)
-              }}>
-              {mode === 'source'
-                ? <textarea ref={sourceRef} className={`nb-source ${dragFiles ? 'is-dragover' : ''}`}
-                    value={draft.content} spellCheck={false}
-                    placeholder="用 Markdown 写点什么… 可直接粘贴或拖入截图，Tab 缩进，⌘ / Ctrl + S 立即保存"
-                    aria-label="Markdown 源码" onChange={e => changeDraft({ content: e.target.value })}
-                    onPaste={onSourcePaste} />
-                : <div className="nb-preview-scroll"><MarkdownView src={draft.content} /></div>}
-              {dragFiles && <div className="nb-editor-drop">松开即可插入图片</div>}
+            <div className="nb-editor-main" style={{
+              '--nb-outline-w': `${outlineWidth}px`,
+            } as React.CSSProperties}>
+              <div className="nb-editor-body"
+                onDragOver={e => {
+                  if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragFiles(true) }
+                }}
+                onDragLeave={e => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragFiles(false)
+                }}
+                onDrop={e => {
+                  const files = Array.from(e.dataTransfer.files || [])
+                  if (!files.length) return
+                  e.preventDefault()
+                  setDragFiles(false)
+                  void uploadAndInsert(files)
+                }}>
+                {mode === 'source'
+                  ? <textarea ref={sourceRef} className={`nb-source ${dragFiles ? 'is-dragover' : ''}`}
+                      value={draft.content} spellCheck={false}
+                      placeholder="用 Markdown 写点什么… 可直接粘贴或拖入截图，Tab 缩进，⌘ / Ctrl + S 立即保存"
+                      aria-label="Markdown 源码" onChange={e => changeDraft({ content: e.target.value })}
+                      onSelect={syncActiveFromSource} onClick={syncActiveFromSource}
+                      onKeyUp={syncActiveFromSource} onPaste={onSourcePaste} />
+                  : <div ref={previewScrollRef} className="nb-preview-scroll" onScroll={onPreviewScroll}>
+                      <MarkdownView src={draft.content} />
+                    </div>}
+                {dragFiles && <div className="nb-editor-drop">松开即可插入图片</div>}
+              </div>
+              {outlineOpen && <>
+                <Splitter label="调整目录宽度" value={outlineWidth} reverse
+                  min={OUTLINE_LIMIT.min} max={OUTLINE_LIMIT.max} defaultValue={DEFAULT_OUTLINE_WIDTH}
+                  onChange={setOutlineWidth} />
+                <OutlinePane items={outline} visible={visibleOutline} collapsed={outlineCollapsed}
+                  onToggle={toggleOutline} activeOffset={activeOutlineOffset}
+                  onJump={jumpToOutline} onClose={() => setOutlineOpen(false)} />
+              </>}
             </div>
             <div className="nb-editor-foot">
               <span className="nb-save" role="status" aria-live="polite">
