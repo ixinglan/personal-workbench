@@ -2361,8 +2361,21 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 
 /* ---------- 私档：密码本 ---------- */
 .vault-tab-panel { min-width: 0; }
-.vault-pass-toolbar { margin-bottom: 12px; }
-.vault-pass-list { display: flex; flex-direction: column; gap: 10px; }
+/* 密码本定高三段布局：工具栏 + 可滚动内容区 + 分页条。
+   数据再多也只在内容区内部滚动，页面本身不会被往下撑长 */
+.vault-pass {
+  display: flex; flex-direction: column;
+  /* JS 按视口剩余空间写入 --vault-pass-h；clamp 只作为脚本未执行时的兜底 */
+  height: var(--vault-pass-h, clamp(320px, 58vh, 560px));
+  overflow: hidden;
+}
+.vault-pass-toolbar { flex: none; margin-bottom: 12px; }
+.vault-pass-list {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px;
+}
+.vault-pass-pager { flex: none; }
 .vault-pass-row {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
   padding: 14px 16px; border: 1px solid var(--color-border-strong); border-radius: 10px;

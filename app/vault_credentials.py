@@ -39,15 +39,33 @@ def _no_store(payload):
 
 
 @router.get("")
-def list_credentials(request: Request, _=Depends(require_auth)):
+def list_credentials(request: Request, page: int = 1, size: int = 20, q: str = "",
+                     _=Depends(require_auth)):
+    """服务端分页 + 搜索：只投影非敏感列，返回 {items,total,page,size}。
+
+    搜索用 instr() 做子串匹配，避免用户输入里的 % / _ 被 LIKE 当成通配符；
+    搜索下推到 SQL 后再分页，否则只会过滤当前页、结果与 total 对不上。
+    """
     require_unlock(request)
+    page, size = max(1, page), min(max(1, size), 100)
+    kw = q.strip().lower()
+    where, vals = "", []
+    if kw:
+        where = (" WHERE instr(LOWER(COALESCE(site,'') || ' ' || "
+                 "COALESCE(username,'') || ' ' || COALESCE(url,'')), ?) > 0")
+        vals.append(kw)
     conn = connect()
     try:
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM vault_credentials{where}", vals
+        ).fetchone()[0]
         rows = conn.execute(
-            f"SELECT {_PUBLIC_COLS} FROM vault_credentials "
-            "ORDER BY LOWER(COALESCE(site,'')), rowid"
+            f"SELECT {_PUBLIC_COLS} FROM vault_credentials{where} "
+            "ORDER BY LOWER(COALESCE(site,'')), rowid LIMIT ? OFFSET ?",
+            vals + [size, (page - 1) * size],
         ).fetchall()
-        return _no_store([dict(r) for r in rows])
+        return _no_store({"items": [dict(r) for r in rows], "total": total,
+                          "page": page, "size": size})
     finally:
         conn.close()
 

@@ -97,8 +97,12 @@ export const api = {
   vaultChange: (current: string, next: string) => request<any>('/auth/vault/change',
     { method: 'POST', body: JSON.stringify({ current_password: current, new_password: next }) }),
   vaultReset: (password: string) => request<any>('/auth/vault/reset', { method: 'POST', body: JSON.stringify({ password }) }),
-  /** 私档密码本：专用接口，只在解锁窗口内可读写；列表不含明文，单条 /secret 按需取 */
-  vaultCreds: () => request<any[]>('/vault/credentials'),
+  /** 私档密码本：专用接口，只在解锁窗口内可读写；列表不含明文，单条 /secret 按需取。
+   *  搜索与分页都下推到服务端，避免只过滤当前页导致 total 对不上。 */
+  vaultCreds: (params: { page?: number; size?: number; q?: string } = {}) => {
+    const qs = qsOf(params)
+    return request<Page<any>>(`/vault/credentials${qs ? '?' + qs : ''}`)
+  },
   vaultCredSecret: (id: string) => request<{ password: string; note: string }>(`/vault/credentials/${id}/secret`),
   createVaultCred: (data: any) => request<any>('/vault/credentials',
     { method: 'POST', body: JSON.stringify(data) }),
