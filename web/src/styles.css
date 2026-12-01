@@ -1364,6 +1364,57 @@ body.wb-layer-open { overflow: hidden; }
 .copybtn { border-style: dotted; }
 .copybtn.is-ok, .copybtn.is-ok:hover { color: var(--color-ok); border-color: var(--color-ok); }
 
+/* ---- 待办：子任务清单与完成度 ----
+   列表只显示紧凑进度，完整清单收在编辑 / 详情里，避免撑破固定行高 */
+.progressbar, .progressbar-fill { display: block; }
+.subtask-editor { display: flex; flex-direction: column; gap: 8px; max-height: 232px; overflow-y: auto; }
+.subtask-row { display: flex; align-items: center; gap: 8px; }
+.subtask-row .input { flex: 1; min-width: 0; }
+.subtask-check {
+  flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer;
+  accent-color: var(--color-accent);
+}
+.subtask-check:disabled { cursor: progress; opacity: .55; }
+.subtask-row.is-done .input { color: var(--color-muted); text-decoration: line-through; opacity: .72; }
+.subtask-add { align-self: flex-start; flex: none; }
+.subtask-hint { font-size: var(--fs--1); color: var(--color-muted); }
+
+.todo-progress {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 0; border: 0; background: transparent; color: var(--color-muted);
+  font: inherit; font-size: 11px; cursor: pointer;
+  transition: color var(--dur-micro);
+}
+.todo-progress:hover { color: var(--color-accent); }
+.todo-progress .progressbar { flex: none; width: 48px; min-width: 0; height: 6px; }
+.todo-progress-count { font-family: var(--font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.subtask-detail { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--color-border); }
+.subtask-detail-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
+  margin-bottom: 10px; font-size: var(--fs--1); color: var(--color-muted);
+}
+.subtask-detail-head strong { color: var(--color-text); font-weight: 600; }
+.subtask-detail-head .progressbar { flex: 0 1 160px; min-width: 80px; height: 6px; }
+.subtask-detail-count { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+.subtask-detail-note { flex-basis: 100%; }
+.subtask-detail-list { display: flex; flex-direction: column; gap: 2px; }
+.subtask-detail-item {
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px;
+  border-radius: var(--radius-sm); cursor: pointer;
+  transition: background-color var(--dur-micro);
+}
+.subtask-detail-item:hover { background: var(--color-accent-soft); }
+.subtask-detail-item.is-done .subtask-detail-title { color: var(--color-muted); text-decoration: line-through; }
+.subtask-detail-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  /* 中等宽度只留进度条，避免行内元信息挤压标题；具体数量进详情看 */
+  .todo-progress-count { display: none; }
+}
+@media (max-width: 600px) {
+  .todo-progress .progressbar { width: 34px; }
+}
+
 /* ---- 待办 tab 化列表 + 滚动 ---- */
 .seg-tabs { display: inline-flex; gap: 4px; background: var(--color-surface-3); border-radius: var(--radius-pill); padding: 3px; }
 .seg-tab {

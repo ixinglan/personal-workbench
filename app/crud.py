@@ -1,4 +1,5 @@
 """通用 CRUD：tools 注册表驱动，按 schema 白名单过滤字段。"""
+import json
 import os
 import re
 import sqlite3
@@ -42,6 +43,8 @@ _CONTENT_FIELDS = {
 _SERVER_COLUMNS = {
     "id", "created_at", "updated_at", "uploaded_at", "completed_at",
     "path", "stored_name", "size",
+    # 子任务完成度只能由服务端按清单重算，客户端整条快照不能伪造成 100%
+    "subtask_progress",
 }
 # 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）；
 # 密码本只能通过 app/vault_credentials.py，且已不在 DATA_TABLES 中（这里是纵深防御）
@@ -580,6 +583,47 @@ def _validate_site(clean: dict, partial: bool):
         raise HTTPException(400, "站点归属只能是个人 / 工作")
 
 
+# 子任务清单：结构与长度都由服务端收敛，避免脏数据把完成度算歪或撑大记录
+_SUBTASK_MAX = 50
+_SUBTASK_TITLE_MAX = 200
+_SUBTASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _parse_subtasks(raw):
+    """把客户端数组 / 库内 JSON 字符串统一成规范清单；脏数据按空清单处理。"""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "[]")
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for raw_item in raw[:_SUBTASK_MAX]:
+        if not isinstance(raw_item, dict):
+            continue
+        title = str(raw_item.get("title") or "").strip()[:_SUBTASK_TITLE_MAX]
+        if not title:
+            continue
+        sid = str(raw_item.get("id") or "")
+        if not _SUBTASK_ID_RE.fullmatch(sid):
+            sid = uuid.uuid4().hex
+        done = raw_item.get("done") in (1, True, "1", "true")
+        items.append({"id": sid, "title": title, "done": 1 if done else 0})
+    return items
+
+
+def _pack_subtasks(raw):
+    """归一化清单并返回 (JSON 文本, 完成度百分比)；完成度一律由服务端计算。"""
+    items = _parse_subtasks(raw)
+    total = len(items)
+    done = sum(item["done"] for item in items)
+    # half-up 取整，与前端 Math.round(done * 100 / total) 同口径；
+    # Python 的 round 对 .5 用银行家舍入，会在 1/8 这类比例上差 1 个百分点
+    progress = (done * 200 + total) // (2 * total) if total else 0
+    return json.dumps(items, ensure_ascii=False, separators=(",", ":")), progress
+
+
 def _read_body(table: str, payload: dict, partial=False):
     allowed = _columns(table)
     clean = {k: v for k, v in payload.items() if k in allowed and k not in _SERVER_COLUMNS}
@@ -606,6 +650,10 @@ def _read_body(table: str, payload: dict, partial=False):
         clean["executed_at"] = _normalize_executed_at(clean.get("executed_at"))
     if table == "sites":
         _validate_site(clean, partial)
+    # 待办子任务：新建一定写入空清单，编辑只在表单确实提交了该字段时整体替换；
+    # 完成度随清单重算，客户端提交的 subtask_progress 已被服务端只读列过滤
+    if table == "todos" and (not partial or "subtasks" in clean):
+        clean["subtasks"], clean["subtask_progress"] = _pack_subtasks(clean.get("subtasks"))
     return clean
 
 
@@ -1004,6 +1052,40 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
             raise HTTPException(404, "记录不存在")
         conn.commit()
         return {"ok": True}
+    finally:
+        conn.close()
+
+
+@router.patch("/todos/{item_id}/subtasks/{sub_id}")
+def toggle_subtask(item_id: str, sub_id: str, payload: dict, _=Depends(require_auth)):
+    """勾选单条子任务：事务内读改写，避免整条 PUT 覆盖同时进行的编辑。
+
+    子任务全部勾完只代表清单完成，待办自身状态仍由 /complete 决定。
+    返回更新后的整条记录，前端可就地替换列表行与详情，不必刷新整页。
+    """
+    if not _SUBTASK_ID_RE.fullmatch(sub_id):
+        raise HTTPException(400, "子任务编号不合法")
+    done = 1 if payload.get("done") in (1, True, "1", "true") else 0
+    conn = connect()
+    try:
+        # 同一待办的连续勾选串行化：先取写锁再读清单，避免两个请求各自覆盖对方的 done
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT subtasks FROM todos WHERE id=?", (item_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "待办不存在")
+        items = _parse_subtasks(row["subtasks"])
+        target = next((s for s in items if s["id"] == sub_id), None)
+        if not target:
+            raise HTTPException(404, "子任务不存在")
+        target["done"] = done
+        packed, progress = _pack_subtasks(items)
+        conn.execute(
+            "UPDATE todos SET subtasks=?, subtask_progress=?, updated_at=? WHERE id=?",
+            (packed, progress, now(), item_id),
+        )
+        updated = conn.execute("SELECT * FROM todos WHERE id=?", (item_id,)).fetchone()
+        conn.commit()
+        return dict(updated)
     finally:
         conn.close()
 

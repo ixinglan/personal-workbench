@@ -43,7 +43,11 @@ SCHEMAS = {
     "todos": {"columns": {
         "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "description": "TEXT",
         "priority": "TEXT", "due_date": "TEXT", "scope": "TEXT", "status": "TEXT",
-        "tags": "TEXT", "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        "tags": "TEXT",
+        # 子任务是记录内的轻量清单：JSON 数组 [{id,title,done}]，随父记录一起增删，
+        # 不单独建表，避免删除父待办时残留孤儿行。完成度是它的派生百分比，由服务端写入。
+        "subtasks": "TEXT", "subtask_progress": "INTEGER NOT NULL DEFAULT 0",
+        "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
     }},
     "ideas": {"columns": {
         "id": "TEXT PRIMARY KEY", "content": "TEXT NOT NULL", "tags": "TEXT",
