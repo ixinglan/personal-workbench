@@ -746,12 +746,14 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
 }
 
 export function Confirm({
-  text, confirmText = '确认删除', onConfirm, onCancel,
+  text, confirmText = '确认删除', onConfirm, onCancel, children,
 }: {
   text: string
   confirmText?: string
   onConfirm: () => void | Promise<void>
   onCancel: () => void
+  /** 确认前的补充信息 / 输入，例如重复待办里可改的「下一期日期」 */
+  children?: React.ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const run = async () => {
@@ -764,6 +766,7 @@ export function Confirm({
   return (
     <Modal title="确认操作" onClose={onCancel}>
       <div className="confirm-text"><span>{text}</span></div>
+      {children}
       <div className="modal-foot">
         <button className="btn" onClick={onCancel}>取消</button>
         <button className="btn btn-danger" disabled={busy} onClick={() => void run()}>
@@ -921,8 +924,72 @@ function CloseSmallIcon() {
   </svg>
 }
 
+/** 年月快速选择：月份 3×4、年份 3×4（当前十年 + 相邻年），日历弹层与日报迷你日历共用。
+ *  不创建第二个浮层，节点始终留在调用方容器内，避免与 Popover 的外部点击 / Esc 冲突。 */
+export function YearMonthPicker({
+  year, month, initialMode = 'months', compact = false, onPickYear, onPickMonth, onExit,
+}: {
+  year: number
+  month: number
+  initialMode?: 'months' | 'years'
+  compact?: boolean
+  onPickYear: (y: number) => void
+  onPickMonth: (y: number, m: number) => void
+  onExit: () => void
+}) {
+  const [mode, setMode] = useState<'months' | 'years'>(initialMode)
+  const [viewYear, setViewYear] = useState(year)
+  const [decade, setDecade] = useState(() => Math.floor(year / 10) * 10)
+  useEffect(() => { setViewYear(year); setDecade(Math.floor(year / 10) * 10) }, [year])
+  useEffect(() => { setMode(initialMode) }, [initialMode])
+
+  const shift = (delta: number) => {
+    if (mode === 'months') setViewYear(v => v + delta)
+    else setDecade(d => d + delta * 10)
+  }
+  const title = mode === 'months' ? `${viewYear} 年` : `${decade} – ${decade + 9}`
+  const years = Array.from({ length: 12 }, (_, i) => decade - 1 + i)
+  const thisYear = new Date().getFullYear()
+
+  return <div className={`ym-picker ${compact ? 'is-compact' : ''}`}>
+    <div className="ym-picker-head">
+      <button type="button" className="icon-btn" title={mode === 'months' ? '上一年' : '上一个十年'}
+        aria-label={mode === 'months' ? '上一年' : '上一个十年'} onClick={() => shift(-1)}>‹</button>
+      <button type="button" className="ym-picker-title"
+        title={mode === 'months' ? '切换到年份选择' : '切换到月份选择'}
+        aria-label={mode === 'months' ? '切换到年份选择' : '切换到月份选择'}
+        onClick={() => setMode(mode === 'months' ? 'years' : 'months')}>
+        {title}<span aria-hidden="true"> ▾</span>
+      </button>
+      <button type="button" className="icon-btn" title={mode === 'months' ? '下一年' : '下一个十年'}
+        aria-label={mode === 'months' ? '下一年' : '下一个十年'} onClick={() => shift(1)}>›</button>
+    </div>
+    {mode === 'months'
+      ? <div className="ym-grid ym-months">
+        {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+          <button type="button" key={m}
+            className={`ym-cell ${viewYear === year && m === month ? 'is-selected' : ''}`}
+            aria-pressed={viewYear === year && m === month} aria-label={`${viewYear}年${m}月`}
+            onClick={() => onPickMonth(viewYear, m)}>{m}月</button>
+        ))}
+      </div>
+      : <div className="ym-grid ym-years">
+        {years.map(y => (
+          <button type="button" key={y}
+            className={`ym-cell ${y === year ? 'is-selected' : ''} ${y < decade || y > decade + 9 ? 'is-adjacent' : ''} ${y === thisYear ? 'is-today' : ''}`}
+            aria-pressed={y === year} aria-label={`${y}年`}
+            onClick={() => { onPickYear(y); setViewYear(y); setMode('months') }}>{y}</button>
+        ))}
+      </div>}
+    <div className="ym-picker-foot">
+      <button type="button" onClick={onExit}>返回日历</button>
+    </div>
+  </div>
+}
+
 /**
  * 日期选择：自绘日历弹层，宽度与输入框完全一致；支持清空、回到今天。
+ * 头部年份 / 月份可点击直接进入年月选择面板，逐月翻页按钮保留。
  * withTime 时值为 YYYY-MM-DDTHH:mm，日历底部多一个时间输入；不传时行为与原纯日期一致。
  */
 export function DateField({
@@ -940,6 +1007,7 @@ export function DateField({
     : ''
   const compose = (day: string) => withTime ? `${day}T${timePart}` : day
   const [open, setOpen] = useState(false)
+  const [picker, setPicker] = useState<'days' | 'months' | 'years'>('days')
   const [view, setView] = useState(() => {
     const d = parseDate(datePart)
     return d ? new Date(d.getFullYear(), d.getMonth(), 1) : new Date()
@@ -963,34 +1031,46 @@ export function DateField({
   const today = formatDate(new Date())
   const pick = (d: number) => { onChange(compose(formatDate(new Date(y, m, d)))); setOpen(false) }
   const shift = (delta: number) => setView(new Date(y, m + delta, 1))
+  // 每次重新打开都回到日视图；关闭时不重置，出场残影保持当前画面
+  const toggle = () => { if (!open) setPicker('days'); setOpen(v => !v) }
 
   return (
     <div ref={ref} className={`datefield ${value ? 'has-value' : ''} ${open ? 'is-open' : ''} ${className}`}>
       <input className="datefield-input"
         value={withTime && value ? value.replace('T', ' ') : value}
         placeholder={placeholder} aria-label={placeholder}
-        readOnly onClick={() => setOpen(v => !v)} />
+        readOnly onClick={toggle} />
       <button type="button" className="icon-btn datefield-icon" title="选择日期" aria-label="选择日期"
-        onClick={() => setOpen(v => !v)}><CalendarIcon /></button>
+        onClick={toggle}><CalendarIcon /></button>
       {value && <button type="button" className="icon-btn datefield-clear" title="清空日期" aria-label="清空日期"
         onClick={() => { onChange(''); setOpen(false) }}><CloseSmallIcon /></button>}
       {open && (
         <Popover anchorRef={ref} onClose={() => setOpen(false)} className="datefield-panel" role="dialog" label="选择日期">
-          <div className="datefield-head">
-            <button type="button" className="icon-btn" title="上个月" aria-label="上个月" onClick={() => shift(-1)}>‹</button>
-            <span>{y}年{m + 1}月</span>
-            <button type="button" className="icon-btn" title="下个月" aria-label="下个月" onClick={() => shift(1)}>›</button>
-          </div>
-          <div className="datefield-week">{'一二三四五六日'.split('').map(d => <span key={d}>{d}</span>)}</div>
-          <div className="datefield-grid">
-            {cells.map((d, i) => {
-              if (!d) return <span key={i} className="datefield-day is-empty" />
-              const iso = formatDate(new Date(y, m, d))
-              return <button type="button" key={i}
-                className={`datefield-day ${iso === today ? 'is-today' : ''} ${iso === datePart ? 'is-selected' : ''}`}
-                onClick={() => pick(d)}>{d}</button>
-            })}
-          </div>
+          {picker === 'days' ? <>
+            <div className="datefield-head">
+              <button type="button" className="icon-btn" title="上个月" aria-label="上个月" onClick={() => shift(-1)}>‹</button>
+              <div className="datefield-head-pickers">
+                <button type="button" className="datefield-head-pick" title="选择年份" aria-label="选择年份"
+                  onClick={() => setPicker('years')}>{y} 年<span aria-hidden="true">▾</span></button>
+                <button type="button" className="datefield-head-pick" title="选择月份" aria-label="选择月份"
+                  onClick={() => setPicker('months')}>{m + 1} 月<span aria-hidden="true">▾</span></button>
+              </div>
+              <button type="button" className="icon-btn" title="下个月" aria-label="下个月" onClick={() => shift(1)}>›</button>
+            </div>
+            <div className="datefield-week">{'一二三四五六日'.split('').map(d => <span key={d}>{d}</span>)}</div>
+            <div className="datefield-grid">
+              {cells.map((d, i) => {
+                if (!d) return <span key={i} className="datefield-day is-empty" />
+                const iso = formatDate(new Date(y, m, d))
+                return <button type="button" key={i}
+                  className={`datefield-day ${iso === today ? 'is-today' : ''} ${iso === datePart ? 'is-selected' : ''}`}
+                  onClick={() => pick(d)}>{d}</button>
+              })}
+            </div>
+          </> : <YearMonthPicker year={y} month={m + 1} initialMode={picker}
+            onPickYear={ny => setView(new Date(ny, m, 1))}
+            onPickMonth={(ny, nm) => { setView(new Date(ny, nm - 1, 1)); setPicker('days') }}
+            onExit={() => setPicker('days')} />}
           <div className="datefield-foot">
             <button type="button" onClick={() => { onChange(''); setOpen(false) }}>清除</button>
             {withTime && <input type="time" className="datefield-time" value={timePart}

@@ -133,6 +133,10 @@ export const api = {
     const qs = qsOf(params)
     return request<any>(`/data/todos/view/${scope}${qs ? '?' + qs : ''}`)
   },
+  /** 重复待办的下一期日期：算法只在服务端有一份，前端不实现「加 N 月」 */
+  previewRecurrence: (rule: any, seq: number, completed_on?: string, next_due?: string) =>
+    request<import('./types').RecurrencePreview>('/data/todos/recurrence-preview',
+      { method: 'POST', body: JSON.stringify({ rule, seq, completed_on, next_due }) }),
   overview: () => request<any>('/data/overview'),
   upload: async (file: File, libraryType = 'library', groupId = '', note = '') => {
     const fd = new FormData()

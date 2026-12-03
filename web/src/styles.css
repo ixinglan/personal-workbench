@@ -1323,8 +1323,48 @@ body.wb-layer-open { overflow: hidden; }
   padding: 10px; background: var(--color-surface-2); border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md); box-shadow: var(--shadow-2);
 }
-.datefield-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.datefield-head span { font-size: var(--fs--1); font-weight: 600; }
+.datefield-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.datefield-head-pickers, .mini-cal-pickers { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+.datefield-head-pick, .mini-cal-pick {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 26px; padding: 2px 7px;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text); font: inherit;
+  font-size: var(--fs--1); font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.datefield-head-pick span, .mini-cal-pick span { color: var(--color-muted); font-size: 9px; }
+.datefield-head-pick:hover, .mini-cal-pick:hover,
+.datefield-head-pick:focus-visible, .mini-cal-pick:focus-visible {
+  border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent);
+}
+
+/* 年月快速选择：在日历面板内切换视图，不额外开第二层浮层 */
+.ym-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+.ym-picker-title {
+  flex: 1; min-width: 0; padding: 3px 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text); font: inherit;
+  font-size: var(--fs--1); font-weight: 600; cursor: pointer;
+}
+.ym-picker-title:hover, .ym-picker-title:focus-visible { color: var(--color-accent); }
+.ym-picker-title span { color: var(--color-muted); font-size: 9px; }
+.ym-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.ym-cell {
+  min-height: 32px; padding: 2px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text); font: inherit; font-size: 12px; cursor: pointer;
+  transition: background-color var(--dur-micro), transform 90ms;
+}
+.ym-cell:hover { background: var(--color-accent-soft); }
+.ym-cell.is-selected { background: var(--color-accent); color: var(--color-accent-ink); font-weight: 600; }
+.ym-cell.is-adjacent { color: var(--color-muted); opacity: .65; }
+.ym-cell.is-today:not(.is-selected) { box-shadow: inset 0 0 0 1px var(--color-accent); }
+.ym-cell:active { transform: scale(.96); }
+.ym-picker-foot { display: flex; justify-content: center; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--color-border); }
+.ym-picker-foot button { border: 0; background: transparent; color: var(--color-accent); cursor: pointer; font-size: 12px; }
+.ym-picker.is-compact .ym-grid { gap: 3px; }
+.ym-picker.is-compact .ym-cell { min-height: 28px; font-size: 11px; }
+@media (max-width: 640px), (pointer: coarse) {
+  .ym-cell { min-height: 40px; }
+  .datefield-head-pick, .mini-cal-pick { min-height: 36px; }
+}
 .datefield-week, .datefield-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .datefield-week span { text-align: center; font-size: 11px; color: var(--color-muted); padding: 4px 0; }
 .datefield-day {
@@ -1363,6 +1403,17 @@ body.wb-layer-open { overflow: hidden; }
 .icon-btn svg { width: 14px; height: 14px; }
 .copybtn { border-style: dotted; }
 .copybtn.is-ok, .copybtn.is-ok:hover { color: var(--color-ok); border-color: var(--color-ok); }
+
+/* ---- 待办：重复规则编辑、完成确认与列表徽标 ---- */
+.repeat-editor { display: flex; flex-direction: column; gap: 8px; }
+.repeat-end { display: flex; align-items: center; gap: 8px; }
+.repeat-end-sel { flex: 0 0 140px; }
+.repeat-end > .datefield { flex: 1; min-width: 0; }
+.repeat-note { font-size: 11px; line-height: 1.6; color: var(--color-muted); }
+.repeat-anchor { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text); cursor: pointer; }
+.repeat-chip { white-space: nowrap; border-color: transparent; background: var(--color-accent-soft); color: var(--color-accent); }
+.confirm-repeat { margin: 4px 0 14px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.confirm-repeat .repeat-note { margin-top: 8px; }
 
 /* ---- 待办：子任务清单与完成度 ----
    列表只显示紧凑进度，完整清单收在编辑 / 详情里，避免撑破固定行高 */

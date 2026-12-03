@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from . import vault
+from . import recurrence, vault
 from .auth import require_auth
 from .crypto import decrypt, encrypt, is_encrypted
 from .db import CASCADE, DATA_TABLES, SCHEMAS, SCOPE_EXPR, connect, now, rows_to_dicts
@@ -45,6 +45,8 @@ _SERVER_COLUMNS = {
     "path", "stored_name", "size",
     # 子任务完成度只能由服务端按清单重算，客户端整条快照不能伪造成 100%
     "subtask_progress",
+    # 重复系列由服务端在「完成」时维护，客户端整条快照不能伪造关联与期号
+    "series_id", "series_seq", "next_id", "generated",
 }
 # 文件/分组只能通过 app/files.py 的专用接口维护（含归属校验与磁盘清理）；
 # 密码本只能通过 app/vault_credentials.py，且已不在 DATA_TABLES 中（这里是纵深防御）
@@ -255,6 +257,29 @@ def overview(request: Request, _=Depends(require_auth)):
         }
     finally:
         conn.close()
+
+
+@router.post("/todos/recurrence-preview")
+def preview_recurrence(payload: dict, _=Depends(require_auth)):
+    """表单与完成确认弹窗的下一期预览：日期计算只在服务端做一份。
+
+    前端只负责编辑规则，不实现「加 N 月」，避免两端在月末 / 闰日上口径不一致。
+    """
+    try:
+        rule = recurrence.validate_rule(payload.get("rule"))
+    except ValueError as e:
+        raise HTTPException(400, f"重复规则不合法：{e}")
+    if not rule:
+        return {"next": None, "seq": None, "ended": True}
+    try:
+        return recurrence.preview(
+            rule,
+            seq=int(payload.get("seq") or 1),
+            completed_on=payload.get("completed_on") or date.today().isoformat(),
+            override=str(payload.get("next_due") or ""),
+        )
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, f"预览参数不合法：{e}")
 
 
 @router.get("/todos/view/{scope}")
@@ -654,6 +679,14 @@ def _read_body(table: str, payload: dict, partial=False):
     # 完成度随清单重算，客户端提交的 subtask_progress 已被服务端只读列过滤
     if table == "todos" and (not partial or "subtasks" in clean):
         clean["subtasks"], clean["subtask_progress"] = _pack_subtasks(clean.get("subtasks"))
+    # 重复规则统一由服务端校验并序列化：空串 = 不重复；非法规则直接 400，
+    # 不让它落库后污染「完成」链路。anchor 未带时用截止日兜底。
+    if table == "todos" and "recurrence" in clean:
+        try:
+            rule = recurrence.validate_rule(clean.get("recurrence"), clean.get("due_date") or "")
+        except ValueError as e:
+            raise HTTPException(400, f"重复规则不合法：{e}")
+        clean["recurrence"] = recurrence.dump_rule(rule)
     return clean
 
 
@@ -888,6 +921,12 @@ def create_item(table: str, payload: dict, _=Depends(require_auth)):
         clean["updated_at"] = now_str
     if "id" in _columns(table):
         clean["id"] = uuid.uuid4().hex
+    if table == "todos":
+        # 首期就是系列起点；后续期次由 complete_todo 复制规则生成，客户端不能指定关联
+        repeating = bool(clean.get("recurrence"))
+        clean["series_id"] = clean.get("id", "") if repeating else ""
+        clean["series_seq"] = 1 if repeating else 0
+        clean["next_id"] = ""
     conn = connect()
     try:
         if table in _SORT_ORDER_TABLES:
@@ -985,6 +1024,9 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
     clean = _read_body(table, payload, partial=True)
     if "updated_at" in _columns(table):
         clean["updated_at"] = now()
+    if table == "todos":
+        # 人工编辑过的自动期次不再允许「撤销完成」时静默删除，哪怕编辑发生在同一秒
+        clean["generated"] = 0
     if not clean:
         raise HTTPException(400, "无可更新字段")
     conn = connect()
@@ -1034,24 +1076,117 @@ def delete_item(table: str, item_id: str, _=Depends(require_auth)):
 
 @router.patch("/todos/{item_id}/complete")
 def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_auth)):
+    """完成 / 恢复待办；重复项在完成的同一事务内物化下一期。
+
+    幂等：next_id 已指向一条仍存在的待办时不再生成，防双击与请求重试。
+    撤销：恢复为待办时，只有「自动生成且从未被人工编辑」的下一期会被删除；
+    用户改过的下一期保留关联，避免再次完成时又多出一条。
+    """
     payload = payload or {}
     status = payload.get("status", "done")
+    if status not in ("done", "todo"):
+        raise HTTPException(400, "状态不合法")
+    override = str(payload.get("next_due") or "").strip()
+    if override and not recurrence.valid_date(override):
+        raise HTTPException(400, "下一期日期不合法")
+
     conn = connect()
+    pending_files: list[str] = []
     try:
-        if status == "done":
-            cur = conn.execute(
-                "UPDATE todos SET status=?, completed_at=?, updated_at=? WHERE id=?",
-                (status, now(), now(), item_id),
-            )
-        else:
-            cur = conn.execute(
-                "UPDATE todos SET status=?, completed_at=NULL, updated_at=? WHERE id=?",
-                (status, now(), item_id),
-            )
-        if cur.rowcount == 0:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM todos WHERE id=?", (item_id,)).fetchone()
+        if not row:
             raise HTTPException(404, "记录不存在")
-        conn.commit()
-        return {"ok": True}
+        todo = dict(row)
+        stamp = now()
+        result: dict = {"ok": True}
+
+        def finish(payload_out: dict):
+            conn.commit()
+            _remove_files_after_commit(pending_files)
+            return payload_out
+
+        if status == "todo":
+            keep_next = ""
+            next_id = todo.get("next_id") or ""
+            if next_id:
+                child = conn.execute("SELECT * FROM todos WHERE id=?", (next_id,)).fetchone()
+                if child and child["status"] != "done" and child["generated"] == 1:
+                    conn.execute("DELETE FROM todos WHERE id=?", (next_id,))
+                    # 下一期可能复制了带内嵌图片的描述，删除后顺带回收孤儿图片
+                    pending_files = _cleanup_orphan_images(conn)
+                    result["rolled_back"] = True
+                elif child:
+                    # 已被人工编辑 / 已完成：保留关联，防止重新完成时重复生成
+                    keep_next = next_id
+            conn.execute(
+                "UPDATE todos SET status='todo', completed_at=NULL, next_id=?, updated_at=? WHERE id=?",
+                (keep_next, stamp, item_id),
+            )
+            result.setdefault("rolled_back", False)
+            return finish(result)
+
+        if todo["status"] == "done":
+            # 双击 / 重试时返回已生成的那一期，保持幂等响应与首次完成一致
+            child_id = todo.get("next_id") or ""
+            if child_id:
+                child = conn.execute("SELECT id, due_date, status FROM todos WHERE id=?", (child_id,)).fetchone()
+                if child:
+                    result["next"] = {"id": child["id"], "due_date": child["due_date"], "status": child["status"]}
+            return finish(result)
+
+        conn.execute(
+            "UPDATE todos SET status='done', completed_at=?, updated_at=? WHERE id=?",
+            (stamp, stamp, item_id),
+        )
+        rule = recurrence.parse_rule(todo.get("recurrence"))
+        if not rule:
+            return finish(result)
+
+        existing = todo.get("next_id") or ""
+        if existing:
+            child = conn.execute("SELECT id, due_date, status FROM todos WHERE id=?", (existing,)).fetchone()
+            if child:
+                result["next"] = {"id": child["id"], "due_date": child["due_date"], "status": child["status"]}
+                return finish(result)
+            # 下一期已被用户删除：清掉悬空引用，本次重新生成
+            conn.execute("UPDATE todos SET next_id='' WHERE id=?", (item_id,))
+
+        try:
+            occ = recurrence.next_occurrence(
+                rule,
+                current_seq=int(todo.get("series_seq") or 1),
+                completed_on=date.today(),
+                override=override,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not occ:
+            result["next"] = None
+            result["skipped"] = True
+            return finish(result)
+
+        # 子任务只复制骨架：勾选状态与完成度归零，否则下一期一出生就是已完成
+        subs = _parse_subtasks(todo.get("subtasks"))
+        for sub in subs:
+            sub["done"] = 0
+        packed, progress = _pack_subtasks(subs)
+        new_id = uuid.uuid4().hex
+        conn.execute(
+            "INSERT INTO todos (id, title, description, priority, due_date, scope, status, tags, "
+            "subtasks, subtask_progress, completed_at, created_at, updated_at, "
+            "recurrence, series_id, series_seq, next_id, generated) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?, NULL, ?, ?, ?, ?, ?, '', 1)",
+            (
+                new_id, todo.get("title"), todo.get("description"), todo.get("priority"),
+                occ["due"], todo.get("scope"), todo.get("tags"), packed, progress,
+                stamp, stamp, recurrence.dump_rule(occ["rule"]),
+                todo.get("series_id") or item_id, occ["seq"],
+            ),
+        )
+        conn.execute("UPDATE todos SET next_id=? WHERE id=?", (new_id, item_id))
+        result["next"] = {"id": new_id, "due_date": occ["due"], "status": "todo", "seq": occ["seq"]}
+        return finish(result)
     finally:
         conn.close()
 
@@ -1080,7 +1215,7 @@ def toggle_subtask(item_id: str, sub_id: str, payload: dict, _=Depends(require_a
         target["done"] = done
         packed, progress = _pack_subtasks(items)
         conn.execute(
-            "UPDATE todos SET subtasks=?, subtask_progress=?, updated_at=? WHERE id=?",
+            "UPDATE todos SET subtasks=?, subtask_progress=?, generated=0, updated_at=? WHERE id=?",
             (packed, progress, now(), item_id),
         )
         updated = conn.execute("SELECT * FROM todos WHERE id=?", (item_id,)).fetchone()

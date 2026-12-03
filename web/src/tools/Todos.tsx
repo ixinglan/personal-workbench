@@ -1,16 +1,53 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { Modal, Field, Confirm, Pager, Subtabs, SideCard, PasteTextarea, contentSummary, DetailModal, MoreMenu, toast, Select, DateField, TagField, TagTabs, parseTags, usePagination, useSaving, usePersistedState, persistedValue } from '../components'
+import type { RecurrenceRule, RecurrencePreview } from '../types'
 
-const EMPTY = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo', tags: '', subtasks: [] }
+const EMPTY: any = { title: '', description: '', priority: '中', due_date: '', scope: 'personal', status: 'todo', tags: '', subtasks: [], recurrence: null }
 const PRIORITY_OPTS = [{ value: '高', label: '高' }, { value: '中', label: '中' }, { value: '低', label: '低' }]
 const SUBTASK_MAX = 50
 const SUBTASK_TITLE_MAX = 200
+const REPEAT_PRESETS = [
+  { value: '', label: '不重复' },
+  { value: 'day:1', label: '每天' },
+  { value: 'week:1', label: '每周' },
+  { value: 'month:1', label: '每月' },
+  { value: 'month:3', label: '每 3 个月' },
+  { value: 'year:1', label: '每年' },
+]
+const END_OPTS = [{ value: 'never', label: '永不结束' }, { value: 'until', label: '结束于' }]
 
 type Subtask = { id: string; title: string; done: boolean }
 
 const newSubtaskId = () => `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 const isDone = (v: any) => v === true || v === 1 || v === '1' || v === 'true'
+
+/** 库里的规则是 JSON 字符串；脏数据一律当作「不重复」，不能让列表渲染失败。 */
+function parseRule(raw: any): RecurrenceRule | null {
+  let v: any = raw
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v || '') } catch { return null }
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const freq = ['day', 'week', 'month', 'year'].includes(v.freq) ? v.freq as RecurrenceRule['freq'] : null
+  if (!freq || !/^\d{4}-\d{2}-\d{2}$/.test(String(v.anchor || ''))) return null
+  const interval = Math.min(120, Math.max(1, Math.round(Number(v.interval) || 1)))
+  const anchor_seq = Math.max(1, Math.round(Number(v.anchor_seq) || 1))
+  const end = v.end?.type === 'until' || v.end?.type === 'count' ? v.end : { type: 'never' as const }
+  return { mode: 'due', freq, interval, anchor: String(v.anchor), anchor_seq, end }
+}
+
+function ruleLabel(rule: RecurrenceRule | null): string {
+  if (!rule) return ''
+  if (rule.interval === 1) return `每${{ day: '天', week: '周', month: '月', year: '年' }[rule.freq]}`
+  const unit = rule.freq === 'month' ? '个月' : { day: '天', week: '周', year: '年' }[rule.freq]
+  return `每 ${rule.interval} ${unit}`
+}
+
+/** 表单里的 recurrence 统一是对象；落库前才序列化成 JSON 字符串。 */
+const toEdit = (it: any) => ({
+  ...it, recurrence: parseRule(it.recurrence), subtasks: parseSubtasks(it.subtasks),
+})
 
 /** 兼容库内 JSON 字符串、表单数组与历史脏数据：空标题行一律丢弃。 */
 function parseSubtasks(raw: any): Subtask[] {
@@ -107,6 +144,76 @@ function dayDiff(due: string, today: string): number | null {
   return Math.round((Date.UTC(y1, m1 - 1, d1) - Date.UTC(y2, m2 - 1, d2)) / 86400000)
 }
 
+/** 重复规则编辑：常用预设 + 自定义间隔 + 结束条件 + 服务端计算的下一期预览。
+ *  日期算法只在后端有一份，这里只展示结果，避免两端在月末 / 闰日上口径不一致。 */
+function RepeatEditor({ rule, dueDate, seq, isEdit, onChange, syncAnchor, onSyncAnchor }: {
+  rule: RecurrenceRule | null
+  dueDate: string
+  seq: number
+  isEdit: boolean
+  onChange: (r: RecurrenceRule | null) => void
+  syncAnchor: boolean
+  onSyncAnchor: (v: boolean) => void
+}) {
+  const [preview, setPreview] = useState<RecurrencePreview | null>(null)
+  const [loading, setLoading] = useState(false)
+  const sig = rule ? JSON.stringify(rule) : ''
+
+  useEffect(() => {
+    if (!rule || !dueDate) { setPreview(null); setLoading(false); return }
+    let alive = true
+    setLoading(true)
+    // 规则或截止日逐字变化时防抖；sig 是规则的稳定序列化，避免对象引用变化重复请求
+    const timer = window.setTimeout(() => {
+      api.previewRecurrence(rule, seq).then(r => {
+        if (alive) { setPreview(r); setLoading(false) }
+      }).catch(() => { if (alive) { setPreview(null); setLoading(false) } })
+    }, 200)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [sig, dueDate, seq])
+
+  const presetKey = rule ? `${rule.freq}:${rule.interval}` : ''
+  // 外部写入的非预设规则也要能显示当前值，但不再提供自定义编辑入口
+  const presetOptions = rule && !REPEAT_PRESETS.some(p => p.value === presetKey)
+    ? [...REPEAT_PRESETS, { value: presetKey, label: ruleLabel(rule) }]
+    : REPEAT_PRESETS
+  const makeRule = (freq: RecurrenceRule['freq'], interval: number): RecurrenceRule => ({
+    mode: 'due', freq, interval,
+    anchor: dueDate || rule?.anchor || '',
+    anchor_seq: seq || 1,
+    end: rule?.end || { type: 'never' },
+  })
+  const onPreset = (v: string) => {
+    if (!v) { onChange(null); return }
+    const [freq, n] = v.split(':')
+    onChange(makeRule(freq as RecurrenceRule['freq'], Number(n)))
+  }
+  const patch = (p: Partial<RecurrenceRule>) => { if (rule) onChange({ ...rule, ...p }) }
+
+  const note = !dueDate ? '请先设置截止日，完成后会自动生成下一期。'
+    : loading ? '正在计算下一期…'
+      : preview?.ended ? '按当前规则已没有下一期，完成后不再生成。'
+        : preview?.next ? `下一次：${preview.next} · 完成后自动生成，每一期的完成记录都会保留。`
+          : '完成后自动生成下一期，每一期的完成记录都会保留。'
+
+  return <Field label="重复">
+    <div className="repeat-editor">
+      <Select value={presetKey} options={presetOptions} onChange={onPreset} />
+      {rule && <div className="repeat-end">
+        <div className="repeat-end-sel"><Select value={rule.end.type === 'until' ? 'until' : 'never'} options={END_OPTS}
+          onChange={v => patch({ end: v === 'until' ? { type: 'until', until: dueDate || rule.anchor } : { type: 'never' } })} /></div>
+        {rule.end.type === 'until' && <DateField value={rule.end.until}
+          onChange={v => patch({ end: { type: 'until', until: v } })} placeholder="结束日期" />}
+      </div>}
+      {rule && <div className="repeat-note">{note}</div>}
+      {isEdit && rule && dueDate && dueDate !== rule.anchor && <label className="repeat-anchor">
+        <input type="checkbox" checked={syncAnchor} onChange={e => onSyncAnchor(e.target.checked)} />
+        把周期起算日改为 {dueDate}（后续从这天继续推算）
+      </label>}
+    </div>
+  </Field>
+}
+
 export function Todos() {
   const [scope, setScope] = usePersistedState('wb.ui.v1.todos.scope', 'personal', persistedValue.oneOf('personal', 'work'))
   const [view, setView] = useState<any>({
@@ -135,6 +242,12 @@ export function Todos() {
   const subtaskReq = useRef(0)
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「没有待处理事项」
   const [loaded, setLoaded] = useState(false)
+  // 重复待办：表单里的「重设起算日」勾选、完成确认弹窗里可手动改的下一期日期
+  const [syncAnchor, setSyncAnchor] = useState(false)
+  const [nextDue, setNextDue] = useState('')
+  const [nextEnded, setNextEnded] = useState(false)
+  const [nextLoading, setNextLoading] = useState(false)
+  const [overrideEnded, setOverrideEnded] = useState(false)
 
   const { page, pageSize, slice, pagerProps } = usePagination(
     view.total, `wb.ui.v1.todos.${scope}.${tab}`, [q, activeTag])
@@ -163,6 +276,34 @@ export function Todos() {
     return () => window.removeEventListener('wb-refresh', h)
   }, [])
   const reload = useCallback(() => setRevision(v => v + 1), [])
+  const openEdit = (it: any) => { setSyncAnchor(false); setEdit(toEdit(it)) }
+
+  // 打开完成确认时先算出下一期；用户可在这个弹窗里手动改日期
+  useEffect(() => {
+    setNextDue(''); setNextEnded(false)
+    const rule = confirmComplete ? parseRule(confirmComplete.recurrence) : null
+    if (!rule) { setNextLoading(false); return }
+    let alive = true
+    setNextLoading(true)
+    api.previewRecurrence(rule, Number(confirmComplete.series_seq) || 1)
+      .then(r => { if (alive) { setNextDue(r.next || ''); setNextEnded(r.ended); setNextLoading(false) } })
+      .catch(() => { if (alive) setNextLoading(false) })
+    return () => { alive = false }
+  }, [confirmComplete])
+
+  // 手动改过的下一期若越过「结束于」，确认前就告知用户本次不会再生成
+  useEffect(() => {
+    const rule = confirmComplete ? parseRule(confirmComplete.recurrence) : null
+    if (!rule || !nextDue) { setOverrideEnded(false); return }
+    let alive = true
+    const timer = window.setTimeout(() => {
+      api.previewRecurrence(rule, Number(confirmComplete.series_seq) || 1, undefined, nextDue)
+        .then(r => { if (alive) setOverrideEnded(r.ended) })
+        .catch(() => { if (alive) setOverrideEnded(false) })
+    }, 200)
+    return () => { alive = false; window.clearTimeout(timer) }
+  }, [nextDue, confirmComplete])
+
   // 总览焦点清单跳转带归属：兼容「目标页刚挂载」与「目标页已挂载」两种情况
   useEffect(() => {
     const apply = (s: string) => {
@@ -181,12 +322,18 @@ export function Todos() {
   const { saving, run } = useSaving()
   const save = () => run(async () => {
     if (!edit.title?.trim()) { toast('事项不能为空'); return }
-    // 表单里的空标题行不落库；服务端还会再归一化一次并重算完成度
-    const payload = { ...edit, subtasks: parseSubtasks(edit.subtasks) }
+    let rule = edit.recurrence as RecurrenceRule | null
+    if (rule && !/^\d{4}-\d{2}-\d{2}$/.test(edit.due_date || '')) { toast('重复待办需要先设置截止日'); return }
+    // 勾选后把本期截止日设为新的周期起算日，后续期次从它继续推算
+    if (rule && syncAnchor && edit.due_date) {
+      rule = { ...rule, anchor: edit.due_date, anchor_seq: Number(edit.series_seq) || 1 }
+    }
+    // 表单里的空标题行不落库；规则序列化后交给服务端再校验一次
+    const payload = { ...edit, subtasks: parseSubtasks(edit.subtasks), recurrence: rule ? JSON.stringify(rule) : '' }
     try {
       if (edit.id) await api.update('todos', edit.id, payload)
       else await api.create('todos', payload)
-      setEdit(null); reload(); toast('已保存')
+      setEdit(null); setSyncAnchor(false); reload(); toast('已保存')
     } catch (e: any) { toast(e.message, 'error') }
   })
 
@@ -207,9 +354,16 @@ export function Todos() {
   }
 
 
-  const doComplete = async (it: any) => {
-    await api.patch(`todos/${it.id}/complete`, { status: it.status === 'done' ? 'todo' : 'done' })
-    reload(); toast(it.status === 'done' ? '已恢复' : '已完成')
+  const doComplete = async (it: any, manualNext = '') => {
+    const restoring = it.status === 'done'
+    const body: any = { status: restoring ? 'todo' : 'done' }
+    if (!restoring && manualNext) body.next_due = manualNext
+    const r: any = await api.patch(`todos/${it.id}/complete`, body)
+    reload()
+    if (restoring) toast(r?.rolled_back ? '已恢复 · 自动生成的下一期已撤销' : '已恢复')
+    else if (r?.next?.due_date) toast(`已完成 · 下一期 ${String(r.next.due_date).slice(0, 10)} 已生成`)
+    else if (r?.skipped) toast('已完成 · 该周期已结束')
+    else toast('已完成')
   }
 
   const tabs = useMemo(() => [
@@ -221,6 +375,7 @@ export function Todos() {
   const allTags: string[] = view.all_tags || []
   const tagCounts: Record<string, number> = view.tags || {}
   const detailSubs = detail ? parseSubtasks(detail.subtasks) : []
+  const detailRule = parseRule(detail?.recurrence)
   const { total: detailTotal, done: detailDone, pct: detailPct } = progressOf(detailSubs, detail?.subtask_progress)
   const pageRows: any[] = slice<any>(view.items)
   const emptyText = activeTag
@@ -241,6 +396,7 @@ export function Todos() {
       const desc = contentSummary(it.description)
       const rowTags = parseTags(it.tags)
       const subs = parseSubtasks(it.subtasks)
+      const rule = parseRule(it.recurrence)
       const { total: subTotal, done: subDone, pct: subPct } = progressOf(subs, it.subtask_progress)
       return (
         <div key={it.id} className={`data-row ${overdue ? 'is-overdue' : dueToday ? 'due-soon' : ''} ${tab !== 'open' ? 'is-done' : ''}`}>
@@ -263,6 +419,7 @@ export function Todos() {
               <span className="todo-progress-count">{subDone}/{subTotal}</span>
             </button>}
             {tab === 'open' && <span className="chip">{it.priority}</span>}
+            {rule && <span className="chip repeat-chip" title={`${ruleLabel(rule)} · 完成后自动生成下一期`}>↻ {ruleLabel(rule)}</span>}
             {rowTags.length > 0 && <span className="data-row-tags">
               {rowTags.slice(0, 2).map(t => (
                 <button type="button" key={t} className="tag-chip" aria-pressed={activeTag === t}
@@ -277,7 +434,7 @@ export function Todos() {
           <div className="data-row-actions">
             <button className="btn btn-sm" onClick={() => setDetail(it)}>查看详情</button>
             <MoreMenu label={`「${it.title}」更多操作`} items={[
-              { label: '编辑', onClick: () => setEdit({ ...it, subtasks: parseSubtasks(it.subtasks) }) },
+              { label: '编辑', onClick: () => openEdit(it) },
               ...(tab !== 'open' ? [{ label: '恢复为待办', onClick: () => { void doComplete(it) } }] : []),
               { label: '删除', danger: true, onClick: () => setConfirm(it) },
             ]} />
@@ -294,7 +451,7 @@ export function Todos() {
         <div className="toolbar">
           <input className="input" placeholder="搜索待办 / 标签" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1 }} />
           <button className="btn btn-primary" aria-label="新建待办" title="新建待办"
-            onClick={() => setEdit({ ...EMPTY, scope, tags: activeTag })}>＋ 新建</button>
+            onClick={() => openEdit({ ...EMPTY, scope, tags: activeTag })}>＋ 新建</button>
         </div>
 
         <div className="seg-tabs" style={{ marginBottom: 8 }}>
@@ -324,6 +481,9 @@ export function Todos() {
           <Field label="优先级"><Select value={edit.priority || '中'} options={PRIORITY_OPTS} onChange={v => setEdit({ ...edit, priority: v })} /></Field>
           <Field label="截止日"><DateField value={edit.due_date || ''} onChange={v => setEdit({ ...edit, due_date: v })} placeholder="选择日期" /></Field>
         </div>
+        <RepeatEditor rule={edit.recurrence} dueDate={edit.due_date || ''} seq={Number(edit.series_seq) || 1}
+          isEdit={!!edit.id} onChange={r => setEdit({ ...edit, recurrence: r })}
+          syncAnchor={syncAnchor} onSyncAnchor={setSyncAnchor} />
         <TagField label="标签（逗号分隔）" value={edit.tags || ''} existing={allTags}
           placeholder="例如：产品, 工具, 生活" onChange={v => setEdit({ ...edit, tags: v })} />
         <SubtaskEditor value={edit.subtasks} onChange={v => setEdit({ ...edit, subtasks: v })} />
@@ -335,13 +495,14 @@ export function Todos() {
         meta={[
           { label: '优先级', value: detail.priority || '—' },
           { label: '截止日', value: detail.due_date || '—' },
+          { label: '重复', value: detailRule ? `${ruleLabel(detailRule)}${detail.series_seq ? ` · 第 ${detail.series_seq} 期` : ''}` : '—' },
           { label: '标签', value: parseTags(detail.tags).join('、') || '—' },
           { label: '子任务', value: detailTotal ? `${detailDone}/${detailTotal} · ${detailPct}%` : '—' },
           { label: '完成时间', value: detail.completed_at || '—' },
         ]}
         content={detail.description} empty="无描述"
         actions={<>
-          <button className="btn" onClick={() => { setEdit({ ...detail, subtasks: detailSubs }); setDetail(null) }}>编辑</button>
+          <button className="btn" onClick={() => { openEdit(detail); setDetail(null) }}>编辑</button>
           {detail.status === 'done' && <button className="btn btn-primary" onClick={() => { void doComplete(detail); setDetail(null) }}>恢复为待办</button>}
         </>}>
         <div className="subtask-detail">
@@ -370,7 +531,20 @@ export function Todos() {
         </div>
       </DetailModal>}
 
-      {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成" onCancel={() => setConfirmComplete(null)} onConfirm={async () => { await doComplete(confirmComplete); setConfirmComplete(null) }} />}
+      {confirmComplete && <Confirm text={`确认完成待办「${confirmComplete.title}」？`} confirmText="确认完成"
+        onCancel={() => setConfirmComplete(null)}
+        onConfirm={async () => { await doComplete(confirmComplete, nextDue); setConfirmComplete(null) }}>
+        {!!parseRule(confirmComplete.recurrence) && <div className="confirm-repeat">
+          {nextEnded && !nextLoading ? <div className="repeat-note">该周期已结束，完成后不再生成下一期。</div> : <>
+            <Field label="下一期日期（可手动调整）">
+              <DateField value={nextDue} onChange={setNextDue}
+                placeholder={nextLoading ? '正在计算…' : '选择日期'} />
+            </Field>
+            <div className="repeat-note">默认按原定周期推算；修改后系列将从新日期重新起算，清空则按原规则生成，历史每一期都会保留。</div>
+            {overrideEnded && <div className="repeat-note">该日期已超过重复结束日期，完成后将不再生成下一期。</div>}
+          </>}
+        </div>}
+      </Confirm>}
       {confirm && <Confirm text={`删除待办「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
     </div>
   )

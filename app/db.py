@@ -48,6 +48,13 @@ SCHEMAS = {
         # 不单独建表，避免删除父待办时残留孤儿行。完成度是它的派生百分比，由服务端写入。
         "subtasks": "TEXT", "subtask_progress": "INTEGER NOT NULL DEFAULT 0",
         "completed_at": "TEXT", "created_at": "TEXT", "updated_at": "TEXT",
+        # 重复待办：规则是紧凑 JSON（空串 = 不重复）；series_id 把每一期串成系列，
+        # series_seq 是期号，next_id 指向本期完成后生成的那一期（幂等 + 撤销回滚）。
+        # 老库由 init_db 自动补列，历史行这些值为空 / 0，行为与不重复完全一致。
+        "recurrence": "TEXT", "series_id": "TEXT",
+        "series_seq": "INTEGER NOT NULL DEFAULT 0", "next_id": "TEXT",
+        # 1 = 由完成动作自动生成、尚未被人工编辑；撤销完成时才能安全删除它
+        "generated": "INTEGER NOT NULL DEFAULT 0",
     }},
     "ideas": {"columns": {
         "id": "TEXT PRIMARY KEY", "content": "TEXT NOT NULL", "tags": "TEXT",

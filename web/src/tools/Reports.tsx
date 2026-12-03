@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { Modal, Field, Confirm, PasteTextarea, RichText, contentSummary, DetailModal, MoreMenu, toast, Subtabs, usePersistedState, persistedValue } from '../components'
+import { Modal, Field, Confirm, PasteTextarea, RichText, contentSummary, DetailModal, MoreMenu, toast, Subtabs, usePersistedState, persistedValue, YearMonthPicker } from '../components'
 
 const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -40,8 +40,11 @@ function DailyReports() {
   // 首次数据返回前不渲染「还没有记录」，避免切页瞬间闪一下空状态
   const [loaded, setLoaded] = useState(false)
 
-  // 当前选中月份
+  // 当前选中月份；calPicker 是迷你日历的「年月直选」视图，days 为原本的月历
   const [ym, setYm] = useState(() => todayStr().slice(0, 7))
+  const [calPicker, setCalPicker] = useState<'days' | 'months' | 'years'>('days')
+  const [calYear, calMonth] = ym.split('-').map(Number)
+  const setYmFrom = (y: number, m: number) => setYm(`${y}-${String(m).padStart(2, '0')}`)
 
   const load = () => api.dailyReports().then(setReports).finally(() => setLoaded(true))
   useEffect(() => { load() }, [])
@@ -155,28 +158,38 @@ function DailyReports() {
 
         <aside className="side daily-side" aria-label="日期导航">
           <div className="card mini-cal">
-            <div className="mini-cal-head">
-              <button className="icon-btn" title="上个月" aria-label="上个月" onClick={() => moveMonth(-1)}>‹</button>
-              <span className="mono">{ym}</span>
-              <button className="icon-btn" title="下个月" aria-label="下个月" onClick={() => moveMonth(1)}>›</button>
-            </div>
-            <div className="cal-grid">
-              {WEEK_CN.map(w => <div key={w} className="cal-head">{w}</div>)}
-              {cells.map((c, i) => {
-                if (c.other) return <div key={`o${i}`} className="cal-cell is-other" />
-                const has = !!reportByDate[c.date]
-                return (
-                  <div key={c.date}
-                    className={`cal-cell ${c.date === todayStr() ? 'is-today' : ''} ${c.date === selected ? 'is-active' : ''} ${has ? 'is-has' : ''}`}
-                    onClick={() => { setSelected(c.date); setYm(c.date.slice(0, 7)) }} title={c.date}>
-                    <span>{c.day}</span>
-                    {has && <span className="cal-dot" />}
-                  </div>
-                )
-              })}
-            </div>
+            {calPicker === 'days' ? <>
+              <div className="mini-cal-head">
+                <button className="icon-btn" title="上个月" aria-label="上个月" onClick={() => moveMonth(-1)}>‹</button>
+                <div className="mini-cal-pickers">
+                  <button type="button" className="mini-cal-pick" title="选择年份" aria-label="选择年份"
+                    onClick={() => setCalPicker('years')}>{calYear} 年<span aria-hidden="true">▾</span></button>
+                  <button type="button" className="mini-cal-pick" title="选择月份" aria-label="选择月份"
+                    onClick={() => setCalPicker('months')}>{calMonth} 月<span aria-hidden="true">▾</span></button>
+                </div>
+                <button className="icon-btn" title="下个月" aria-label="下个月" onClick={() => moveMonth(1)}>›</button>
+              </div>
+              <div className="cal-grid">
+                {WEEK_CN.map(w => <div key={w} className="cal-head">{w}</div>)}
+                {cells.map((c, i) => {
+                  if (c.other) return <div key={`o${i}`} className="cal-cell is-other" />
+                  const has = !!reportByDate[c.date]
+                  return (
+                    <div key={c.date}
+                      className={`cal-cell ${c.date === todayStr() ? 'is-today' : ''} ${c.date === selected ? 'is-active' : ''} ${has ? 'is-has' : ''}`}
+                      onClick={() => { setSelected(c.date); setYm(c.date.slice(0, 7)) }} title={c.date}>
+                      <span>{c.day}</span>
+                      {has && <span className="cal-dot" />}
+                    </div>
+                  )
+                })}
+              </div>
+            </> : <YearMonthPicker compact year={calYear} month={calMonth} initialMode={calPicker}
+              onPickYear={y => setYmFrom(y, calMonth)}
+              onPickMonth={(y, m) => { setYmFrom(y, m); setCalPicker('days') }}
+              onExit={() => setCalPicker('days')} />}
             <div className="mini-cal-foot">
-              <button className="btn btn-sm" onClick={() => { setYm(todayStr().slice(0, 7)); setSelected(todayStr()) }}>回到今天</button>
+              <button className="btn btn-sm" onClick={() => { setYm(todayStr().slice(0, 7)); setSelected(todayStr()); setCalPicker('days') }}>回到今天</button>
               <span className="mini-cal-legend"><i className="cal-dot" />有记录</span>
             </div>
           </div>

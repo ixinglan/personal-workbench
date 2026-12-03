@@ -37,4 +37,21 @@ export interface ListMeta {
   sort_orders: Record<string, string>
 }
 
+/** 重复待办规则。期次由 anchor + (seq - anchor_seq) * interval 推出，
+ *  月/年在目标月无该日时裁剪到月末；mode 预留「按完成日」扩展。 */
+export interface RecurrenceRule {
+  mode: 'due'
+  freq: 'day' | 'week' | 'month' | 'year'
+  interval: number
+  anchor: string
+  anchor_seq: number
+  end: { type: 'never' } | { type: 'until'; until: string } | { type: 'count'; count: number }
+}
+
+export interface RecurrencePreview {
+  next: string | null
+  seq: number | null
+  ended: boolean
+}
+
 export const SCOPES = { personal: '个人', work: '工作' } as const
