@@ -160,6 +160,20 @@ export const api = {
     return request<Page<any> & { total_all: number }>(`/files/list/${lib}?${qs.toString()}`)
   },
   deleteFile: (id: string) => request<any>(`/files/${id}`, { method: 'DELETE' }),
+  /** Word/Excel/PPT 预览：服务端转 PDF 后以 Blob 返回，交给 iframe 的 objectURL 展示。
+   *  不走 request()：二进制响应不能按 JSON 解析，但 423 私档锁定事件仍要统一广播。 */
+  officePreview: async (id: string, signal?: AbortSignal): Promise<Blob> => {
+    const res = await fetch(BASE + `/files/${id}/preview/rendered`,
+      { credentials: 'same-origin', signal })
+    if (!res.ok) {
+      if (res.status === 423) window.dispatchEvent(new CustomEvent('wb-vault-locked'))
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `预览生成失败 ${res.status}`)
+    }
+    return res.blob()
+  },
   renameFile: (id: string, name: string, lib: string) =>
     request<{ ok: boolean; name: string }>(`/files/${id}/name`, {
       method: 'PATCH', body: JSON.stringify({ name, library_type: lib }),

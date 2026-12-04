@@ -1869,7 +1869,7 @@ body.wb-layer-open { overflow: hidden; }
 /* PDF / A4 版式由 iframe 自己滚动，外层不再套一层滚动条 */
 .deployment-preview-body.is-document { padding: 0; overflow: hidden; background: #fff; }
 .deployment-preview-frame { display: block; width: 100%; height: 100%; min-height: 56vh; border: 0; background: #fff; }
-.deployment-preview-error {
+.deployment-preview-error, .file-preview-error {
   min-height: 180px; display: flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 12px;
 }

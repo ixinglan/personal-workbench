@@ -9,7 +9,7 @@ export DATA_DIR="${DATA_DIR:-$PWD/data}"
 export PYTHONUNBUFFERED=1
 
 ensure_data() {
-  mkdir -p "$DATA_DIR" "$DATA_DIR/uploads" "$DATA_DIR/thumbs" "$DATA_DIR/backups" "$DATA_DIR/vault"
+  mkdir -p "$DATA_DIR" "$DATA_DIR/uploads" "$DATA_DIR/thumbs" "$DATA_DIR/backups" "$DATA_DIR/vault" "$DATA_DIR/previews"
 }
 
 need_uv() {

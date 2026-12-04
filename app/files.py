@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from . import vault
+from . import office_preview, vault
 from .auth import require_auth
 from .crud import content_field_references
 from .db import connect, now
@@ -247,6 +247,46 @@ def preview(request: Request, file_id: str, _=Depends(require_auth)):
     return FileResponse(path, media_type=mime, headers=headers)
 
 
+@router.get("/{file_id}/preview/rendered")
+def preview_rendered(request: Request, file_id: str, _=Depends(require_auth)):
+    """Word/Excel/PPT → PDF 预览：权限 / 私档锁 / 路径校验口径与 /preview 完全一致。
+
+    Office 文件不进入 PREVIEW_MIMES，浏览器拿到的永远是服务端转换后的 PDF，
+    而不是可能夹带脚本或外部资源的原始 OOXML。
+    """
+    conn = connect()
+    try:
+        row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(404, "文件不存在")
+    _guard_row(request, row)
+    item = dict(row)
+    path = _safe_stored_path(item)
+    if not path or not path.is_file():
+        raise HTTPException(404, "文件不存在或存储路径非法")
+    ext = office_preview.office_extension(item)
+    if not ext:
+        raise HTTPException(415, "该类型不支持预览，请下载")
+    try:
+        pdf = office_preview.render_pdf(file_id, path, ext)
+    except office_preview.OfficePreviewUnavailable:
+        raise HTTPException(503, "服务端缺少 LibreOffice，无法生成 Office 预览")
+    except office_preview.OfficePreviewBusy:
+        raise HTTPException(503, "文档转换排队中，请稍后重试")
+    except office_preview.OfficePreviewFailed as e:
+        raise HTTPException(422, str(e))
+    except OSError:
+        raise HTTPException(500, "预览生成失败，请下载原文件查看")
+    # 锁档后不能命中浏览器缓存，与 /preview 保持一致
+    return FileResponse(
+        pdf, media_type="application/pdf",
+        headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline",
+                 "Cache-Control": "no-store"},
+    )
+
+
 @router.get("/{file_id}/download")
 def download(request: Request, file_id: str, _=Depends(require_auth)):
     conn = connect()
@@ -292,6 +332,7 @@ def delete_file(request: Request, file_id: str, _=Depends(require_auth)):
             path.unlink()
         except OSError:
             pass
+    office_preview.drop_cache(file_id)
     return {"ok": True}
 
 

@@ -9,6 +9,8 @@ THUMB_DIR = DATA_DIR / "thumbs"
 BACKUP_DIR = DATA_DIR / "backups"
 VAULT_DIR = DATA_DIR / "vault"
 SECRET_PATH = DATA_DIR / "secret.key"
+# Office → PDF 转换产物缓存：只存派生文件，原文件永远不动
+PREVIEW_DIR = DATA_DIR / "previews"
 WEB_DIST = BASE_DIR / "web" / "dist"
 
 # 内联预览严格白名单：未列出的类型一律只可下载，防止伪造 MIME 绕过 CSP
@@ -17,9 +19,36 @@ PREVIEW_MIMES = {
     "image/svg+xml", "image/bmp", "image/avif", "image/tiff", "image/x-icon",
     "text/markdown", "text/plain", "text/html", "application/xhtml+xml",
 }
+# Word/Excel/PPT 不能原生内联渲染，只能经 /preview/rendered 转成 PDF 后展示。
+# 故意不并入 PREVIEW_MIMES：否则原始 OOXML 会被当成可内联文档绕过 CSP 白名单。
+# MIME → 交给 LibreOffice 使用的扩展名（上传时 Content-Type 常被浏览器写错或写空）。
+OFFICE_MIME_EXTS = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.ms-word.document.macroenabled.12": ".docm",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template": ".dotx",
+    "application/vnd.ms-word.template.macroenabled.12": ".dotm",
+    "application/msword": ".doc",
+    "application/vnd.oasis.opendocument.text": ".odt",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
+    "application/vnd.ms-excel.sheet.binary.macroenabled.12": ".xlsb",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.template": ".xltx",
+    "application/vnd.ms-excel": ".xls",
+    "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.ms-powerpoint.presentation.macroenabled.12": ".pptm",
+    "application/vnd.openxmlformats-officedocument.presentationml.slideshow": ".ppsx",
+    "application/vnd.ms-powerpoint": ".ppt",
+    "application/vnd.oasis.opendocument.presentation": ".odp",
+    "application/rtf": ".rtf", "text/rtf": ".rtf",
+}
+# 白名单扩展名：MIME 缺失（application/octet-stream）时按文件名兜底，含旧版 Office 格式
+OFFICE_EXTS = set(OFFICE_MIME_EXTS.values()) | {
+    ".dot", ".xlt", ".pps", ".rtf",
+}
 MAX_UPLOAD = 100 * 1024 * 1024
 
 
 def ensure_dirs():
-    for p in (DATA_DIR, UPLOAD_DIR, THUMB_DIR, BACKUP_DIR, VAULT_DIR):
+    for p in (DATA_DIR, UPLOAD_DIR, THUMB_DIR, BACKUP_DIR, VAULT_DIR, PREVIEW_DIR):
         p.mkdir(parents=True, exist_ok=True)

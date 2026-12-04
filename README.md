@@ -30,7 +30,7 @@
 ./start.sh logs
 ```
 
-数据卷是 `./data`，容器里跑单进程 uvicorn。镜像装了 pango/cairo 和中文字体，用于部署记录的 PDF 导出；本地缺这些库时，点 PDF 会打开浏览器打印窗口，选「另存为 PDF」即可。
+数据卷是 `./data`，容器里跑单进程 uvicorn。镜像装了 pango/cairo 和精简后的中文无衬线字体，用于部署记录的 PDF 导出，并内置 LibreOffice headless（nogui 版 Writer/Calc/Impress）把 Word/Excel/PPT 转成 PDF 在线预览；本地开发未装 LibreOffice 时，Office 预览会提示缺少转换组件，其余功能不受影响。本地缺 PDF 渲染组件时，点 PDF 会打开浏览器打印窗口，选「另存为 PDF」即可。
 
 ## 页面
 
@@ -38,7 +38,7 @@
 
 ## 数据与备份
 
-`data/` 下有 `work.db`、`uploads/`、`vault/`、`backups/`、`secret.key`（服务器与站点密码的加密密钥）。该目录已写进 `.gitignore`，不要提交。
+`data/` 下有 `work.db`、`uploads/`、`vault/`、`backups/`、`secret.key`（服务器与站点密码的加密密钥）和 `previews/`（Office 转 PDF 的缓存，可随时清空）。该目录已写进 `.gitignore`，不要提交。
 
 ```bash
 ./start.sh backup

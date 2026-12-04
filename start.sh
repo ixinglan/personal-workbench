@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 ACTION="${1:-up}"
 
 ensure_data() {
-  mkdir -p data/uploads data/thumbs data/backups data/vault
+  mkdir -p data/uploads data/thumbs data/backups data/vault data/previews
 }
 
 case "$ACTION" in

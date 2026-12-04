@@ -14,18 +14,54 @@ const PREVIEWABLE = new Set([
   'application/xhtml+xml', ...IMAGE_MIMES,
 ])
 
+// Word/Excel/PPT 由服务端转 PDF 后预览：浏览器只拿派生 PDF，不接触原始 OOXML
+const OFFICE_MIMES = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-word.document.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+  'application/vnd.ms-word.template.macroenabled.12',
+  'application/msword',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel.sheet.macroenabled.12',
+  'application/vnd.ms-excel.sheet.binary.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+  'application/vnd.ms-excel',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-powerpoint.presentation.macroenabled.12',
+  'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/rtf', 'text/rtf',
+])
+const OFFICE_EXTS = /\.(docx?|dotx?|docm|xlsx?|xltx?|xlsm|xlsb|ppsx?|pptx?|pptm|odt|ods|odp|rtf)$/i
+// 浏览器对 OOXML 常返回 application/octet-stream：按文件名兜底，避免同一文档失去预览
+const isOfficeDocument = (file: any) =>
+  OFFICE_MIMES.has(String(file?.mime || '').split(';')[0].trim().toLowerCase()) ||
+  OFFICE_EXTS.test(String(file?.original_name || ''))
 const isImage = (mime = '') => IMAGE_MIMES.has(mime)
-const isPreviewable = (mime = '') => isImage(mime) || PREVIEWABLE.has(mime)
+const isPreviewable = (file: any) =>
+  isImage(file?.mime) || PREVIEWABLE.has(file?.mime) || isOfficeDocument(file)
 const isTextDocument = (mime = '') => mime === 'text/markdown' || mime === 'text/plain'
 // 浏览器上传 .md 时可能声明 text/plain：按扩展名补齐，避免同一份文档失去排版视图
 const isMarkdownDocument = (file: any) =>
   file.mime === 'text/markdown' ||
   (file.mime === 'text/plain' && /\.(md|markdown|mdown|mkd)$/i.test(file.original_name || ''))
-const kindLabel = (mime = '') => {
+const officeKindLabel = (file: any) => {
+  const name = String(file?.original_name || '').toLowerCase()
+  const mime = String(file?.mime || '').toLowerCase()
+  if (/\.(xlsx?|xltx?|xlsm|xlsb|ods)$/.test(name) || /spreadsheet|ms-excel|opendocument\.spreadsheet/.test(mime)) return 'XLS'
+  if (/\.(pptx?|ppsx?|pptm|odp)$/.test(name) || /presentation|ms-powerpoint|opendocument\.presentation/.test(mime)) return 'PPT'
+  return 'WORD'
+}
+const kindLabel = (file: any) => {
+  const mime = file?.mime || ''
   if (isImage(mime)) return 'IMG'
   if (mime.includes('pdf')) return 'PDF'
   if (mime.includes('markdown')) return 'MD'
   if (mime.includes('html')) return 'HTML'
+  if (isOfficeDocument(file)) return officeKindLabel(file)
   return 'DOC'
 }
 
@@ -149,8 +185,55 @@ function MarkdownModeSwitch({ value, onChange }: {
   )
 }
 
+/** Word/Excel/PPT：服务端转 PDF 后用 blob URL 展示；错误可重试，关闭即释放 URL。 */
+function OfficePreviewPane({ file }: { file: any }) {
+  const [blob, setBlob] = useState<Blob | null>(null)
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setBlob(null)
+    setError(null)
+    setLoading(true)
+    api.officePreview(file.id, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setBlob(value) })
+      .catch((e: any) => {
+        if (!controller.signal.aborted && e?.name !== 'AbortError') {
+          setError(e?.message || '预览生成失败，请下载原文件查看')
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [file.id, attempt])
+
+  // objectURL 与组件同生命周期：重试 / 关闭弹窗都自动释放，避免内存泄漏
+  useEffect(() => {
+    if (!blob) { setPdfUrl(null); return }
+    const url = URL.createObjectURL(blob)
+    setPdfUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+
+  if (loading) {
+    return <div className="file-preview-status" role="status">正在生成文档预览（首次转换可能需要几秒）…</div>
+  }
+  if (error) {
+    return <div className="file-preview-error empty" role="alert">
+      <span>{error}</span>
+      <button type="button" className="btn btn-sm" onClick={() => setAttempt(n => n + 1)}>重试</button>
+    </div>
+  }
+  return pdfUrl
+    ? <iframe className="file-preview-frame" src={pdfUrl} title={`${file.original_name} · PDF 预览`} />
+    : null
+}
+
 function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void }) {
   const isTextFile = isTextDocument(file.mime)
+  const isOffice = isOfficeDocument(file)
   const isMarkdown = isMarkdownDocument(file)
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -211,6 +294,8 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
     const active = ['text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)
     body = <iframe className="file-preview-frame" src={url} title={file.original_name}
       sandbox={active ? '' : undefined} />
+  } else if (isOffice) {
+    body = <OfficePreviewPane file={file} />
   } else if (loading) {
     body = <div className="file-preview-status" role="status">正在加载预览…</div>
   } else if (error) {
@@ -233,6 +318,9 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
       {isMarkdown && <div className="file-preview-toolbar">
         <span className="file-preview-toolbar-label">查看方式</span>
         <MarkdownModeSwitch value={mode} onChange={setMode} />
+      </div>}
+      {isOffice && <div className="file-preview-toolbar">
+        <span className="file-preview-toolbar-label">PDF 版式预览 · 复杂格式以原文件为准</span>
       </div>}
       <div ref={bodyRef} className={`file-preview-body ${showRendered ? 'is-rendered' : ''}`}>{body}</div>
       <div className="modal-foot">
@@ -760,16 +848,16 @@ export function FileLibraryPanel({
                   <div key={f.id} className="thumb">
                     <input type="checkbox" className="file-check" aria-label={`选择 ${f.original_name}`}
                       checked={selected.includes(f.id)} onChange={() => toggleSelect(f.id)} />
-                    <div className={`file-thumb-click ${isPreviewable(f.mime) ? 'is-zoomable' : ''}`}
-                      onClick={() => isPreviewable(f.mime) && setPreview(f)}>
+                    <div className={`file-thumb-click ${isPreviewable(f) ? 'is-zoomable' : ''}`}
+                      onClick={() => isPreviewable(f) && setPreview(f)}>
                       {isImage(f.mime)
                         ? <img src={`/api/files/${f.id}/preview`} alt={f.original_name} />
-                        : <div className="thumb-file">{kindLabel(f.mime)}</div>}
+                        : <div className="thumb-file">{kindLabel(f)}</div>}
                     </div>
                     <div className="thumb-meta">
                       {renderName(f)}
                       <div className="thumb-actions">
-                        {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
+                        {isPreviewable(f) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                         <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
                         <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
                         <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
@@ -807,7 +895,7 @@ export function FileLibraryPanel({
                     <td className="mono">{(f.size / 1024).toFixed(0)} KB</td>
                     <td className="mono">{f.uploaded_at?.slice(0, 10)}</td>
                     <td><div className="actions">
-                      {isPreviewable(f.mime) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
+                      {isPreviewable(f) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                       <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
                       <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
                       <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
