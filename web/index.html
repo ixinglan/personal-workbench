@@ -5,15 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#E7E9E0" />
-    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
-    <link rel="shortcut icon" href="favicon.ico" />
-    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="__APP_BASE__favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="__APP_BASE__favicon-32.png" />
+    <link rel="shortcut icon" href="__APP_BASE__favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="__APP_BASE__apple-touch-icon.png" />
     <style>
       /* 首屏壁纸：与 blog-site 同一张默认图。写进 CSS 而不是靠 JS 赋值，
          内联脚本被拦 / 抛错时背景也不会退化成一片纯色。
-         相对路径按文档 URL 解析：根路径部署 → /assets/...，/workbench/ 部署 → /workbench/assets/... */
-      :root { --wb-bg-url: url('assets/bg/wallpaper-default.jpg'); }
+         __APP_BASE__ 由 vite.config.ts 在构建时替换为 '/' 或 '/workbench/'：
+         --wb-bg-url 最终在外部 CSS 的 var() 处展开，相对 URL 会按样式表基准
+         解析成 /assets/api/...，所以这里必须用带前缀的绝对 URL。 */
+      :root { --wb-bg-url: url('__APP_BASE__assets/bg/wallpaper-default.jpg'); }
     </style>
     <script>
       /* 首屏主题：React 挂载前定好 data-theme，避免暗色用户刷新时「先亮后暗」闪烁。
@@ -32,10 +34,12 @@
       /* 背景壁纸：默认本地图零请求；点「换一张」才走与 blog-site 相同的上游接口
          （经本站 /api/bg 同源代理，绕开上游的 Origin 白名单）。seed 存 sessionStorage，
          同一次浏览内换页保持同一张图，关标签页回到默认图。
-         接口与背景图都用相对路径，随文档所在前缀自动解析。 */
+         接口与背景图都用带前缀的绝对 URL：同一字符串既要给 CSS url()（在外部样式表
+         的 var() 处展开）也要给 link.href / Image.src（按文档解析），只有绝对 URL
+         才能同时正确。 */
       (function () {
-        var BASE = 'api/bg/image?v=2'
-        var DEFAULT = "url('assets/bg/wallpaper-default.jpg')"
+        var BASE = '__APP_BASE__api/bg/image?v=2'
+        var DEFAULT = "url('__APP_BASE__assets/bg/wallpaper-default.jpg')"
         var MODE_KEY = 'wb.bg.mode'
         var root = document.documentElement
         var preload = null
