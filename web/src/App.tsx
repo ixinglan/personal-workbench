@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { api } from './api'
+import { withBase } from './base'
 import type { Tool } from './types'
 import { toast, Modal, Confirm, closeTop, hasLayer, hasPopover, useLayer, safeStorage } from './components'
 import { Dashboard } from './tools/Dashboard'
@@ -52,7 +53,7 @@ function LoginStage({ children }: { children: React.ReactNode }) {
 /** 图标单独包一层：入场弹跳作用于容器，悬停的小幅歪头作用于图片，两条动画互不覆盖。 */
 function LoginMark() {
   return <span className="login-mark" aria-hidden="true">
-    <img className="brand-mark" src="/favicon.svg" alt="" />
+    <img className="brand-mark" src={withBase('/favicon.svg')} alt="" />
   </span>
 }
 
@@ -451,7 +452,7 @@ function Shell({ entering = false }: { entering?: boolean }) {
       </div>}
       <a className="skip-link" href="#main-content">跳到主内容</a>
       <header className="brandbar">
-        <img className="brand-mark" src="/favicon.svg" alt="" aria-hidden="true" />
+        <img className="brand-mark" src={withBase('/favicon.svg')} alt="" aria-hidden="true" />
         <span className="brand-name">个人工作台</span>
         <div className="brand-actions">
           <button className="btn btn-sm" onClick={() => setPalette(true)}>⌘K 捕获</button>

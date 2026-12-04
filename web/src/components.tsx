@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
+import { withBaseUrl } from './base'
 import type { ListMeta } from './types'
 
 /* ------------------------------------------------------------------
@@ -570,7 +571,7 @@ function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
   useLayer(onClose, ref)
   return createPortal(
     <div ref={ref} className="rich-lightbox" onClick={onClose} role="dialog" aria-label="图片预览">
-      <img src={url} alt="图片大图" />
+      <img src={withBaseUrl(url)} alt="图片大图" />
       <span className="rich-lightbox-hint">点击任意处关闭 · Esc</span>
     </div>,
     document.body,
@@ -589,7 +590,7 @@ export function RichText({ value, className = '' }: { value?: string; className?
           ? <span key={i}>{p}</span>
           : <button key={i} type="button" className="rich-thumb" title={p.alt || '查看大图'}
               onClick={() => setLightbox(p.url)}>
-              <img src={p.url} alt={p.alt || '图片附件'} loading="lazy" />
+              <img src={withBaseUrl(p.url)} alt={p.alt || '图片附件'} loading="lazy" />
             </button>)}
       </div>
       {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
@@ -734,7 +735,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
         {images.map((im, i) => <div key={`${im.url}-${i}`} className="paste-thumb">
           <button type="button" className="paste-thumb-preview" title={`预览 ${im.alt || '图片'}`}
             aria-label={`预览 ${im.alt || '图片'}`} onClick={() => setPreview(im.url)}>
-            <img src={im.url} alt={im.alt || '附件'} />
+            <img src={withBaseUrl(im.url)} alt={im.alt || '附件'} />
           </button>
           <button type="button" className="paste-thumb-remove" aria-label="移除这张图片"
             onClick={() => removeImage(im.raw)}>✕</button>

@@ -1,4 +1,5 @@
 import type { Item, ListMeta, Page } from './types'
+import { withBase } from './base'
 
 /** 部署预览的三种结果：MD 原文、真实 PDF、无 PDF 渲染能力时的 A4 版式 HTML。 */
 export type DeploymentPreview =
@@ -6,7 +7,7 @@ export type DeploymentPreview =
   | { kind: 'pdf'; blob: Blob }
   | { kind: 'html'; html: string }
 
-const BASE = '/api'
+const BASE = withBase('/api')
 
 /** 空值不下推：后端会把它当成「不加这个筛选条件」 */
 const qsOf = (params: Record<string, any>) =>
@@ -144,7 +145,7 @@ export const api = {
     fd.append('library_type', libraryType)
     fd.append('group_id', groupId)
     fd.append('note', note)
-    const res = await fetch('/api/files/upload', { method: 'POST', credentials: 'same-origin', body: fd })
+    const res = await fetch(withBase('/api/files/upload'), { method: 'POST', credentials: 'same-origin', body: fd })
     if (!res.ok) {
       const raw = await res.text()
       let detail = ''

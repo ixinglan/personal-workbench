@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
+import { withBase, withBaseUrl } from './base'
 import { Confirm, Field, Modal, Pager, Popover, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
@@ -125,12 +126,18 @@ function loadMarkdownRenderer(): Promise<MarkdownRenderer> {
             node.setAttribute('rel', 'noopener noreferrer')
           } else {
             node.removeAttribute('target')
+            // 正文里的站内链接按根路径存储，渲染时补部署前缀
+            if (href.startsWith('/') && !href.startsWith('//')) node.setAttribute('href', withBaseUrl(href))
           }
         }
         if (node.tagName === 'IMG') {
           const src = (node.getAttribute('src') || '').trim()
           if (/^(?:data|blob):/i.test(src) && !SAFE_DATA_IMAGE_SRC.test(src)) node.removeAttribute('src')
-          else node.setAttribute('loading', 'lazy')
+          else {
+            node.setAttribute('loading', 'lazy')
+            // 兼容历史根路径图片引用（/api/files/{id}/preview）
+            if (src.startsWith('/') && !src.startsWith('//')) node.setAttribute('src', withBaseUrl(src))
+          }
         }
         if (node.tagName === 'PRE') {
           const code = node.querySelector('code[class*="language-"]')
@@ -246,7 +253,7 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
     'wb.ui.v1.file.markdownPreviewMode', 'source', persistedValue.oneOf('source', 'rendered'),
   )
   const bodyRef = useRef<HTMLDivElement>(null)
-  const url = `/api/files/${file.id}/preview`
+  const url = withBase(`/api/files/${file.id}/preview`)
 
   useEffect(() => {
     if (!isTextFile) return
@@ -325,7 +332,7 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
       <div ref={bodyRef} className={`file-preview-body ${showRendered ? 'is-rendered' : ''}`}>{body}</div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>关闭</button>
-        <a className="btn btn-primary" href={`/api/files/${file.id}/download`}>下载</a>
+        <a className="btn btn-primary" href={withBase(`/api/files/${file.id}/download`)}>下载</a>
       </div>
     </Modal>
   )
@@ -851,7 +858,7 @@ export function FileLibraryPanel({
                     <div className={`file-thumb-click ${isPreviewable(f) ? 'is-zoomable' : ''}`}
                       onClick={() => isPreviewable(f) && setPreview(f)}>
                       {isImage(f.mime)
-                        ? <img src={`/api/files/${f.id}/preview`} alt={f.original_name} />
+                        ? <img src={withBase(`/api/files/${f.id}/preview`)} alt={f.original_name} />
                         : <div className="thumb-file">{kindLabel(f)}</div>}
                     </div>
                     <div className="thumb-meta">
@@ -859,7 +866,7 @@ export function FileLibraryPanel({
                       <div className="thumb-actions">
                         {isPreviewable(f) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                         <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
-                        <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
+                        <a className="btn btn-sm" href={withBase(`/api/files/${f.id}/download`)}>下载</a>
                         <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
                       </div>
                     </div>
@@ -897,7 +904,7 @@ export function FileLibraryPanel({
                     <td><div className="actions">
                       {isPreviewable(f) && <button className="btn btn-sm" onClick={() => setPreview(f)}>预览</button>}
                       <button className="btn btn-sm" onClick={() => openMove([f.id])}>改组</button>
-                      <a className="btn btn-sm" href={`/api/files/${f.id}/download`}>下载</a>
+                      <a className="btn btn-sm" href={withBase(`/api/files/${f.id}/download`)}>下载</a>
                       <button className="btn btn-sm btn-danger" onClick={() => setConfirmFile(f)}>删除</button>
                     </div></td>
                   </tr>

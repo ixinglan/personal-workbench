@@ -5,6 +5,9 @@ RUN npm config set registry https://registry.npmmirror.com
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci 2>/dev/null || npm install
 COPY web/ ./
+# 部署前缀：默认根路径；demo 部署由 compose build args 传 /workbench/
+ARG VITE_APP_BASE=/
+ENV VITE_APP_BASE=${VITE_APP_BASE}
 RUN npm run build
 
 # Python 依赖只在构建阶段解析：runtime 不带 uv 二进制与下载缓存（约省 42MB）

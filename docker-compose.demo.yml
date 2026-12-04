@@ -4,8 +4,14 @@
 # 3) 收紧 Office 转换并发、排队与缓存，避免单 worker 被刷爆
 services:
   workbench:
+    # 子路径部署：构建时把前端资源与接口路径统一加上 /workbench/ 前缀
+    build:
+      args:
+        VITE_APP_BASE: ${VITE_APP_BASE:-/workbench/}
     environment:
       - WORKBENCH_DEMO=1
+      # 请求经自己的 Nginx（location /workbench/）转发，按 X-Real-IP 区分访客
+      - WORKBENCH_DEMO_TRUST_PROXY=1
       - WORKBENCH_DEMO_MAX_FILE_MB=${WORKBENCH_DEMO_MAX_FILE_MB:-5}
       - WORKBENCH_DEMO_MAX_STORAGE_MB=${WORKBENCH_DEMO_MAX_STORAGE_MB:-200}
       - WORKBENCH_DEMO_MAX_ROWS=${WORKBENCH_DEMO_MAX_ROWS:-2000}

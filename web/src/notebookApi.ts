@@ -1,4 +1,5 @@
 import { api } from './api'
+import { withBase } from './base'
 
 export type NbFolder = {
   id: string; name: string; parent_id: string; sort_order: number
@@ -35,7 +36,7 @@ export type NbReplaceResult = {
   ok: boolean; notes: number; hits: number; ids: string[]
 }
 
-const BASE = '/api/notebook'
+const BASE = withBase('/api/notebook')
 
 /** 与 api.ts 的请求约定保持一致：同源凭证、统一错误文案、423 广播私档锁定。 */
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {

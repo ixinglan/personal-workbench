@@ -71,6 +71,8 @@ DEMO_MAX_ROWS = _env_int("WORKBENCH_DEMO_MAX_ROWS", 2000, 1, 1_000_000)
 DEMO_WRITE_RPM = _env_int("WORKBENCH_DEMO_WRITE_RPM", 30, 1, 10_000)
 DEMO_UPLOAD_RPM = _env_int("WORKBENCH_DEMO_UPLOAD_RPM", 5, 1, 10_000)
 DEMO_CPU_RPM = _env_int("WORKBENCH_DEMO_CPU_RPM", 10, 1, 10_000)
+# 仅在确认请求只经过自己的反向代理时开启：从可信头里取真实来源 IP
+DEMO_TRUST_PROXY = _env_flag("WORKBENCH_DEMO_TRUST_PROXY")
 
 
 def ensure_dirs():

@@ -3,6 +3,7 @@ import MindElixir from 'mind-elixir'
 import type { MindElixirData, NodeObj, Theme, MainLineParams, SubLineParams } from 'mind-elixir'
 import nodeMenu from '@mind-elixir/node-menu'
 import { api } from '../api'
+import { withBase } from '../base'
 import { Modal, Field, Confirm, Pager, SideCard, Subtabs, toast, useLayer, Popover, usePagedList, usePersistedState, persistedValue, safeStorage } from '../components'
 import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
 import '../mindmap.css'
@@ -503,7 +504,7 @@ export function Mindmaps() {
     const seq = ++seqRef.current
     dirtyRef.current = false
     try {
-      fetch(`/api/data/mindmaps/${c.id}`, {
+      fetch(withBase(`/api/data/mindmaps/${c.id}`), {
         method: 'PUT', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: titleRef.current, data_json: JSON.stringify(fromME(m.getData())) }),

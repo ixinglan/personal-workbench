@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from .db import SCHEMAS, connect
 from .settings import (
     DATA_DIR, DEMO_CPU_RPM, DEMO_MAX_FILE_MB, DEMO_MAX_ROWS, DEMO_MAX_STORAGE_MB,
-    DEMO_MODE, DEMO_UPLOAD_RPM, DEMO_WRITE_RPM,
+    DEMO_MODE, DEMO_TRUST_PROXY, DEMO_UPLOAD_RPM, DEMO_WRITE_RPM,
 )
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -58,7 +58,20 @@ def _allow(key: tuple[str, str], limit: int) -> bool:
 
 
 def _client_ip(request: Request) -> str:
-    # 不信任 X-Forwarded-For（客户端可伪造绕过限流）；经反代时限流退化为全局，配额仍生效
+    """反代后取真实来源 IP；无反代时默认仍用直连地址。
+
+    优先 X-Real-IP（Nginx 以 $remote_addr 覆盖，客户端伪造不了），
+    再取 X-Forwarded-For 的最后一跳（$proxy_add_x_forwarded_for 追加的真实 IP），
+    不把客户端自己塞在最前面的伪造值当身份。开关默认关闭，仅在确认只经过
+    自己的反向代理时开启，否则直连请求可伪造这些头绕过限流。
+    """
+    if DEMO_TRUST_PROXY:
+        real = (request.headers.get("x-real-ip") or "").strip()
+        if real:
+            return real.split(",")[0].strip()
+        forwarded = (request.headers.get("x-forwarded-for") or "").strip()
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Confirm, Field, Modal, MoreMenu, Select, toast, usePersistedState, persistedValue, hasPopover } from '../components'
+import { withBaseUrl } from '../base'
 import { renderMarkdown } from '../FileLibrary'
 import {
   notebookApi, type NbFolder, type NbImage, type NbNote, type NbNoteDetail,
@@ -372,7 +373,7 @@ function ImagePicker({ onClose, onPick }: {
             : items.map(im => (
               <button type="button" key={im.id} className="nb-picker-item" title={im.name}
                 onClick={() => { onPick(im); onClose() }}>
-                <img src={im.url} alt={im.alt} loading="lazy" />
+                <img src={withBaseUrl(im.url)} alt={im.alt} loading="lazy" />
                 <span className="nb-picker-name">{im.name}</span>
                 <span className="nb-picker-lib">{im.library_type === 'work_library' ? '工作资料库' : '资料库'}</span>
               </button>

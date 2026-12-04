@@ -62,7 +62,26 @@
 
   `PUT/PATCH/DELETE` 不受条数上限约束，用户始终可以删到限额以内；备份新建与备份恢复在 demo 下直接禁用（403）。Office 转换并发、排队时长与缓存份数也一并收紧。
 
-- 公开 demo 的口令是共享的，所有访客共用一个会话：限流按来源 IP、配额按全库累计。请不要在演示环境录入真实口令或资料；私档与密码本同样会在定时重置时清空。若服务器前面已有反向代理且未透传真实 IP，限流会退化为全局，配额仍然生效。
+- 公开 demo 的口令是共享的，所有访客共用一个会话：限流按来源 IP、配额按全库累计。请不要在演示环境录入真实口令或资料；私档与密码本同样会在定时重置时清空。反代场景见下节的真实 IP 处理。
+
+### 子路径部署（`https://ixinglan.com/workbench`）
+
+服务器用 Nginx 反代到子路径时，`./start.sh demo` 会自动以 `VITE_APP_BASE=/workbench/` 构建前端：JS/CSS/图标/接口请求全部带 `/workbench/` 前缀；Nginx 剥掉前缀后，后端看到的仍是根路径，后端路由不用改。
+
+```nginx
+location = /workbench { return 301 /workbench/; }
+location /workbench/ {
+    proxy_pass http://127.0.0.1:18089/;   # 末尾斜杠负责剥离前缀
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+- 前缀可用 `VITE_APP_BASE=/别的路径/ ./start.sh demo` 覆盖。不设该变量、或用 `./local.sh` / `./start.sh up` 时一律按根路径 `/` 构建与运行，本地开发完全不变。
+- `docker-compose.demo.yml` 已开启 `WORKBENCH_DEMO_TRUST_PROXY=1`：守卫优先读 `X-Real-IP`（Nginx 用 `$remote_addr` 覆盖，客户端伪造不了）区分访客，避免所有人共用一个限流桶；直连容器、不经过自己反代时不要开这个开关。
+- 正文里保存的图片引用始终是根路径 `/api/files/{id}/preview`（兼容历史数据），渲染时才补前缀，换部署路径不需要迁移数据。
 
 ## 页面
 
