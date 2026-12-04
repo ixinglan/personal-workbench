@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from . import office_preview, vault
+from . import demo, office_preview, vault
 from .auth import require_auth
 from .crud import content_field_references
 from .db import connect, now
@@ -127,6 +127,7 @@ async def upload(
             raise HTTPException(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024}MB")
     if not buf:
         raise HTTPException(400, "空文件")
+    demo.check_upload(len(buf))
     if library_type not in ("library", "work_library", "vault"):
         raise HTTPException(400, "unknown library_type")
     _guard_lib(request, library_type)

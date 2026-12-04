@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (auth, background, backup, crud, drafts, export, files, notebook,
+from . import (auth, background, backup, crud, demo, drafts, export, files, notebook,
                site_settings, vault, vault_credentials)
 from .db import init_db
 from .settings import WEB_DIST
@@ -13,6 +13,9 @@ from .settings import WEB_DIST
 # 同源部署（生产由本服务托管前端，开发走 Vite proxy），无需 CORS，
 # 避免 allow_origins=* + credentials 组合带来的跨站凭证风险。
 app = FastAPI(title="个人工具工作台", version="1.0.0")
+
+# demo 部署才挂守卫：本地与正式部署不注册中间件，零额外开销
+demo.install(app)
 
 init_db()
 # 预置初始口令（若设置了 WORKBENCH_INITIAL_PASSWORD）：在服务监听前锁定，消除首次部署的无口令窗口

@@ -49,6 +49,30 @@ OFFICE_EXTS = set(OFFICE_MIME_EXTS.values()) | {
 MAX_UPLOAD = 100 * 1024 * 1024
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    """非法/越界的配置退回默认值或夹紧，避免拼错环境变量导致服务起不来。"""
+    try:
+        value = int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+    return max(low, min(high, value))
+
+
+# Demo 模式：本地默认关闭（零开销），服务器用 docker-compose.demo.yml 开启。
+# 只做应用层限制，不引入网关：网关看不到「累计条数 / 累计存储」这类业务配额。
+DEMO_MODE = _env_flag("WORKBENCH_DEMO")
+DEMO_MAX_FILE_MB = _env_int("WORKBENCH_DEMO_MAX_FILE_MB", 5, 1, 100)
+DEMO_MAX_STORAGE_MB = _env_int("WORKBENCH_DEMO_MAX_STORAGE_MB", 200, 1, 4096)
+DEMO_MAX_ROWS = _env_int("WORKBENCH_DEMO_MAX_ROWS", 2000, 1, 1_000_000)
+DEMO_WRITE_RPM = _env_int("WORKBENCH_DEMO_WRITE_RPM", 30, 1, 10_000)
+DEMO_UPLOAD_RPM = _env_int("WORKBENCH_DEMO_UPLOAD_RPM", 5, 1, 10_000)
+DEMO_CPU_RPM = _env_int("WORKBENCH_DEMO_CPU_RPM", 10, 1, 10_000)
+
+
 def ensure_dirs():
     for p in (DATA_DIR, UPLOAD_DIR, THUMB_DIR, BACKUP_DIR, VAULT_DIR, PREVIEW_DIR):
         p.mkdir(parents=True, exist_ok=True)

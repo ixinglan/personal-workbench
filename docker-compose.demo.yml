@@ -1,0 +1,24 @@
+# Demo 部署覆盖层：本地不用这个文件，服务器用 ./start.sh demo 启动。
+# 1) 数据放 256MB tmpfs：写满即失败，绝不占宿主磁盘；重建容器即回到空库
+# 2) 开启应用层守卫（限流 / 条数与存储配额 / 禁用备份恢复）
+# 3) 收紧 Office 转换并发、排队与缓存，避免单 worker 被刷爆
+services:
+  workbench:
+    environment:
+      - WORKBENCH_DEMO=1
+      - WORKBENCH_DEMO_MAX_FILE_MB=${WORKBENCH_DEMO_MAX_FILE_MB:-5}
+      - WORKBENCH_DEMO_MAX_STORAGE_MB=${WORKBENCH_DEMO_MAX_STORAGE_MB:-200}
+      - WORKBENCH_DEMO_MAX_ROWS=${WORKBENCH_DEMO_MAX_ROWS:-2000}
+      - WORKBENCH_DEMO_WRITE_RPM=${WORKBENCH_DEMO_WRITE_RPM:-30}
+      - WORKBENCH_DEMO_UPLOAD_RPM=${WORKBENCH_DEMO_UPLOAD_RPM:-5}
+      - WORKBENCH_DEMO_CPU_RPM=${WORKBENCH_DEMO_CPU_RPM:-10}
+      - WORKBENCH_OFFICE_CONCURRENCY=1
+      - WORKBENCH_OFFICE_QUEUE_TIMEOUT=5
+      - WORKBENCH_OFFICE_CACHE_MAX=20
+      # 首次启动就落好口令，消除公网无口令窗口；部署时建议改 DEMO_PASSWORD
+      - WORKBENCH_INITIAL_PASSWORD=${DEMO_PASSWORD:-demo-2026}
+    volumes:
+      - type: tmpfs
+        target: /app/data
+        tmpfs:
+          size: 268435456
