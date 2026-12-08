@@ -1,17 +1,31 @@
-"""笔记本：两级目录、笔记实时保存、资料库图片检索。
+"""笔记本：两级目录、笔记实时保存、资料库图片检索、Markdown 批量导入。
 
 独立于通用 CRUD 的原因：
 - 目录有一级子结构与同级拖动排序，删除父目录时子目录同删、笔记回落到「未分类」；
 - 笔记正文按字段增量保存，updated_at 一律由服务端生成，避免客户端整条快照覆盖时间戳；
-- 图片检索只查资料库 / 工作资料库，私档（vault）无论解锁与否都不出现在结果里。
+- 图片检索只查资料库 / 工作资料库，私档（vault）无论解锁与否都不出现在结果里；
+- 导入要一次处理多个文件 / zip、把附件存入资料库分组并重写正文引用。
 """
+import io
+import json
+import posixpath
 import re
 import uuid
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
+from . import demo
 from .auth import require_auth
 from .db import connect, now
+from .export import (
+    NB_ASSET_GROUP, NB_ASSET_MIMES, NB_MD_EXTS, _safe_name,
+    nb_asset_id, nb_external_url, nb_rewrite_refs,
+)
+from .files import store_upload
+from .settings import MAX_UPLOAD
 
 router = APIRouter(prefix="/api/notebook", tags=["notebook"])
 
@@ -538,3 +552,407 @@ def search_images(request: Request, q: str = "", limit: int = 60, _=Depends(requ
         } for r in rows]
     finally:
         conn.close()
+
+
+# ---- Markdown 导入：多个 .md / 导出的 zip / 整个文件夹 ------------------------
+_NB_IMPORT_MAX_FILES = 300
+_NB_IMPORT_MAX_FILE = MAX_UPLOAD
+_NB_IMPORT_TOTAL = 200 * 1024 * 1024
+_NB_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
+
+
+def _nb_clean_path(raw) -> str:
+    """把客户端给的相对路径收进一个虚拟根目录：不吃绝对路径、不许 .. 逃出去。"""
+    parts = []
+    for seg in str(raw or "").replace("\\", "/").split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return "/".join(parts)[:300]
+
+
+def _nb_decode(data: bytes) -> str:
+    """UTF-8 BOM / UTF-8 / GB18030 依次尝试，兼容 Windows 导出的中文 Markdown。"""
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _nb_split_title(text: str, fallback: str, expected: str = ""):
+    """文首一级标题作为笔记标题并从正文移除（编辑区已有独立标题栏，避免重复）。"""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    index = 0
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    head = re.match(r"^#\s+(.+?)\s*#*\s*$", lines[index].strip()) if index < len(lines) else None
+    if not head:
+        return (expected or fallback)[:200] or "无标题笔记", text
+    heading = head.group(1).strip()[:200]
+    if expected and heading != expected:
+        # 首行是正文自己的标题，不是导出时补的标题栏，保持原文不动
+        return expected[:200] or heading or fallback, text
+    rest = lines[index + 1:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return expected[:200] or heading or fallback, "\n".join(rest)
+
+
+def _nb_manifest(entries: dict):
+    """读导出包里的 manifest：路径一律按 manifest 所在目录解析。"""
+    for path in sorted(k for k in entries if Path(k).name.lower() == "manifest.json"):
+        try:
+            data = json.loads(_nb_decode(entries[path]))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("notes"), list):
+            continue
+        base = posixpath.dirname(path)
+        notes = {}
+        for item in data["notes"]:
+            if not isinstance(item, dict):
+                continue
+            rel = _nb_clean_path(str(item.get("file") or ""))
+            if rel:
+                notes[_nb_clean_path(posixpath.join(base, rel))] = item
+        raw_assets = data.get("assets")
+        assets = []
+        if isinstance(raw_assets, list):
+            for item in raw_assets:
+                if not isinstance(item, dict):
+                    continue
+                rel = _nb_clean_path(str(item.get("path") or ""))
+                if rel:
+                    assets.append(_nb_clean_path(posixpath.join(base, rel)))
+        return notes, assets
+    return {}, None
+
+
+def _nb_ensure_asset_group() -> str:
+    """资料库里没有「笔记资料」分组时才创建，导入纯文本笔记不会凭空建组。"""
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT id FROM groups WHERE library_type='library' AND name=? "
+            "AND COALESCE(parent_id,'')='' ORDER BY rowid LIMIT 1", (NB_ASSET_GROUP,)
+        ).fetchone()
+        if row:
+            gid = row["id"]
+        else:
+            gid = uuid.uuid4().hex
+            order = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) FROM groups "
+                "WHERE library_type='library' AND COALESCE(parent_id,'')=''"
+            ).fetchone()[0] + 1
+            conn.execute(
+                "INSERT INTO groups (id,name,library_type,parent_id,created_at,sort_order) "
+                "VALUES (?,?,?,?,?,?)", (gid, NB_ASSET_GROUP, "library", "", now(), order),
+            )
+        conn.commit()
+        return gid
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _nb_make_folder(conn, name: str, parent_id: str, state: dict) -> str:
+    """同级同名目录直接复用；目标已是子目录时不再往下建（只支持一层子目录）。"""
+    row = conn.execute(
+        "SELECT id FROM notebook_folders WHERE name=? AND COALESCE(parent_id,'')=?",
+        (name, parent_id),
+    ).fetchone()
+    if row:
+        return row["id"]
+    if parent_id:
+        parent = conn.execute(
+            "SELECT parent_id FROM notebook_folders WHERE id=?", (parent_id,)
+        ).fetchone()
+        if parent and (parent["parent_id"] or "").strip():
+            return parent_id
+    fid = uuid.uuid4().hex
+    order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), -1) FROM notebook_folders "
+        "WHERE COALESCE(parent_id,'')=?", (parent_id,)
+    ).fetchone()[0] + 1
+    stamp = now()
+    conn.execute(
+        "INSERT INTO notebook_folders (id,name,parent_id,sort_order,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,?)", (fid, name, parent_id, order, stamp, stamp),
+    )
+    state["folders"] += 1
+    return fid
+
+
+def _nb_folder_target(conn, parts, base_id: str, state: dict) -> str:
+    names = [str(x).strip()[:60] for x in (parts or []) if str(x).strip()][:2]
+    if not names:
+        return base_id
+    if base_id:
+        base = conn.execute(
+            "SELECT parent_id FROM notebook_folders WHERE id=?", (base_id,)
+        ).fetchone()
+        if base and (base["parent_id"] or "").strip():
+            return base_id
+        if len(names) > 1:
+            names = [" / ".join(names)][:1]
+    parent = base_id
+    for name in names:
+        nxt = _nb_make_folder(conn, name, parent, state)
+        if nxt == parent:
+            break
+        parent = nxt
+    return parent
+
+
+def _nb_stamp(value, fallback: str) -> str:
+    return value[:32] if isinstance(value, str) and _NB_STAMP_RE.match(value) else fallback
+
+
+@router.post("/import")
+async def import_notes(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    paths: str = Form("[]"),
+    folder_id: str = Form(""),
+    keep_folders: str = Form("1"),
+    _=Depends(require_auth),
+):
+    """导入 Markdown 笔记到选中目录（未选目录时进「未分类」）。
+
+    - 只收 .md / .markdown 以及本工作台导出的 zip；也可一次选整个文件夹，
+      用相对路径解析附件引用，外链（CDN）原样保留。
+    - 引用的本地图片 / PDF / Word / Excel / HTML / PPT 上传到资料库「笔记资料」分组，
+      正文改成 /api/files/{id}/preview；其它类型只提示、不入库。
+    - 导出包里的 manifest.json 可还原目录结构、标题与时间戳。
+    """
+    if not files or len(files) > _NB_IMPORT_MAX_FILES:
+        raise HTTPException(400, f"一次最多导入 {_NB_IMPORT_MAX_FILES} 个文件")
+    try:
+        rel_paths = json.loads(paths)
+    except ValueError:
+        raise HTTPException(400, "文件路径参数不合法")
+    if not isinstance(rel_paths, list) or any(not isinstance(p, str) for p in rel_paths):
+        raise HTTPException(400, "文件路径参数不合法")
+    if not rel_paths:
+        rel_paths = [f.filename or "" for f in files]
+    if len(rel_paths) != len(files):
+        raise HTTPException(400, "文件路径与文件数量不一致")
+
+    folder_id = str(folder_id or "").strip()[:64]
+    if folder_id in ("all", "__none__", "__recent__"):
+        folder_id = ""
+    restore_folders = str(keep_folders).strip().lower() not in ("0", "false", "no", "off")
+    if folder_id:
+        # 先确认目标目录存在，避免附件已经入库后才发现目录不对、留下孤立文件
+        conn = connect()
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM notebook_folders WHERE id=?", (folder_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+        if not exists:
+            raise HTTPException(404, "目录不存在")
+
+    # 1) 把上传文件与 zip 展开成一张虚拟路径表，解析前不碰数据库
+    entries: dict[str, bytes] = {}
+    total, skipped = 0, 0
+    for idx, (upload, rel) in enumerate(zip(files, rel_paths)):
+        data = await upload.read(_NB_IMPORT_MAX_FILE + 1)
+        if len(data) > _NB_IMPORT_MAX_FILE:
+            raise HTTPException(413, f"文件超过 {_NB_IMPORT_MAX_FILE // 1024 // 1024}MB")
+        total += len(data)
+        if total > _NB_IMPORT_TOTAL:
+            raise HTTPException(413, "导入内容总体积超过 200MB")
+        if not data:
+            skipped += 1
+            continue
+        name = _nb_clean_path(rel or upload.filename or f"file-{idx}")
+        if not name:
+            skipped += 1
+            continue
+        if name.lower().endswith(".zip"):
+            prefix = _safe_name(Path(name).stem) or f"导入包-{idx}"
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    infos = [i for i in zf.infolist() if not i.is_dir()]
+                    if len(infos) > _NB_IMPORT_MAX_FILES:
+                        raise HTTPException(400, "压缩包内容过多")
+                    total += sum(i.file_size for i in infos)
+                    if total > _NB_IMPORT_TOTAL:
+                        raise HTTPException(413, "压缩包解压后过大")
+                    for info in infos:
+                        clean = _nb_clean_path(info.filename)
+                        base_name = Path(clean).name
+                        # 跳过资源派生文件与符号链接，防止 zip-slip / 链接逃逸
+                        if (not clean or clean.startswith("__MACOSX/")
+                                or base_name in (".DS_Store", "Thumbs.db")
+                                or ((info.external_attr >> 16) & 0o170000) == 0o120000):
+                            skipped += 1
+                            continue
+                        raw = zf.read(info)
+                        if len(raw) > _NB_IMPORT_MAX_FILE:
+                            skipped += 1
+                            continue
+                        key = _nb_clean_path(f"{prefix}/{clean}")
+                        if key in entries:
+                            key = _nb_clean_path(f"{prefix}-{idx}/{clean}")
+                        entries[key] = raw
+            except zipfile.BadZipFile:
+                raise HTTPException(400, f"不是有效的 zip 包：{Path(name).name}")
+        else:
+            entries[name] = data
+
+    md_paths = sorted(k for k in entries if Path(k).suffix.lower() in NB_MD_EXTS)
+    if not md_paths:
+        raise HTTPException(400, "没有找到 Markdown 文件（仅支持 .md / .markdown 与导出的 zip 包）")
+    manifest_notes, manifest_assets = _nb_manifest(entries)
+    # 有 manifest 时只认登记过的附件，避免把 PDF 导出物当成附件重复入库
+    preload = manifest_assets if manifest_assets is not None else [
+        k for k in entries if Path(k).suffix.lower() in NB_ASSET_MIMES and k not in md_paths
+    ]
+    demo.check_batch(len(md_paths) + len(preload) + 2)
+
+    conn = connect()
+    try:
+        known_ids = {r["id"] for r in conn.execute(
+            "SELECT id FROM files WHERE COALESCE(library_type,'')<>'vault'")}
+    finally:
+        conn.close()
+
+    warnings: list[str] = []
+    warned = set()
+
+    def warn(msg: str):
+        if msg not in warned and len(warned) < 12:
+            warned.add(msg)
+            warnings.append(msg)
+
+    group = {"id": ""}
+    asset_cache: dict[str, str] = {}
+
+    def store_asset(path: str) -> str:
+        if path in asset_cache:
+            return asset_cache[path]
+        ext = Path(path).suffix.lower()
+        mime = NB_ASSET_MIMES.get(ext)
+        if not mime or path not in entries:
+            warn(f"已跳过不支持的附件类型：{Path(path).name}")
+            asset_cache[path] = ""
+            return ""
+        if not group["id"]:
+            group["id"] = _nb_ensure_asset_group()
+        res = store_upload(entries[path], Path(path).name, mime,
+                           "library", group["id"], "笔记导入")
+        asset_cache[path] = res["url"]
+        return res["url"]
+
+    for path in preload:
+        if path in entries:
+            store_asset(path)
+
+    # 2) 逐篇解析正文、把本地附件换成站内引用；先落附件，再开写事务
+    prepared = []
+    for md_path in md_paths:
+        meta = manifest_notes.get(md_path, {})
+        text = _nb_decode(entries[md_path])
+        fallback = re.sub(r"^\d{2,}-", "", Path(md_path).stem)[:200] or "无标题笔记"
+        expected = str(meta.get("title") or "").strip()[:200]
+        title, body = _nb_split_title(text, fallback, expected)
+        note_dir = posixpath.dirname(md_path)
+
+        def resolve(url: str, note_dir=note_dir, md_path=md_path):
+            if nb_external_url(url):
+                return None
+            fid = nb_asset_id(url)
+            if fid:
+                if fid in known_ids:
+                    return None
+                warn(f"引用了工作台里不存在的附件：{url}")
+                return None
+            clean = unquote(url.split("#")[0].split("?")[0]).strip()
+            if not clean:
+                return None
+            candidates = [
+                _nb_clean_path(posixpath.join(note_dir, clean)),
+                _nb_clean_path(clean),
+            ]
+            hits = [c for c in candidates if c in entries and c != md_path]
+            if not hits:
+                base = Path(clean).name
+                hits = [k for k in entries if Path(k).name == base and k != md_path]
+            if not hits:
+                warn(f"找不到引用的附件：{clean}")
+                return None
+            target = hits[0]
+            if Path(target).suffix.lower() in NB_MD_EXTS:
+                return None  # 笔记之间的相对链接保持原样
+            if Path(target).suffix.lower() not in NB_ASSET_MIMES:
+                warn(f"不支持的附件类型：{Path(target).name}")
+                return None
+            return store_asset(target) or None
+
+        body = nb_rewrite_refs(body, resolve)
+        if len(body) > _MAX_CONTENT:
+            warn(f"「{title}」正文超过 {_MAX_CONTENT} 字，已截断")
+            body = body[:_MAX_CONTENT]
+        prepared.append({
+            "title": title, "body": body,
+            "parts": meta.get("folder_path") if restore_folders else [],
+            "created_at": meta.get("created_at"), "updated_at": meta.get("updated_at"),
+        })
+
+    # 3) 目录与笔记在单事务里写入，失败不留半套结构
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if folder_id and not conn.execute(
+            "SELECT 1 FROM notebook_folders WHERE id=?", (folder_id,)
+        ).fetchone():
+            raise HTTPException(404, "目录不存在")
+        state = {"folders": 0}
+        orders: dict[str, int] = {}
+        first_id = ""
+        for item in prepared:
+            target = _nb_folder_target(conn, item["parts"], folder_id, state)
+            order = orders.get(target)
+            if order is None:
+                order = conn.execute(
+                    "SELECT COALESCE(MAX(sort_order), -1) FROM notebook_notes "
+                    "WHERE COALESCE(folder_id,'')=?", (target,)
+                ).fetchone()[0] + 1
+            else:
+                order += 1
+            orders[target] = order
+            nid, stamp = uuid.uuid4().hex, now()
+            created = _nb_stamp(item["created_at"], stamp)
+            conn.execute(
+                "INSERT INTO notebook_notes "
+                "(id,folder_id,title,content,sort_order,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (nid, target, item["title"], item["body"], order, created,
+                 _nb_stamp(item["updated_at"], created)),
+            )
+            if not first_id:
+                first_id = nid
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return {
+        "ok": True, "notes": len(prepared), "folders": state["folders"],
+        "assets": sum(1 for v in asset_cache.values() if v),
+        "skipped": skipped, "warnings": warnings, "first_note_id": first_id,
+    }

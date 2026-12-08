@@ -107,6 +107,61 @@ def _guard_row(request: Request, row):
         vault.require_unlock(request)
 
 
+def store_upload(data: bytes, filename: str, content_type: str | None,
+                 library_type: str = "library", group_id: str = "",
+                 note: str = "") -> dict:
+    """落盘 + 入库的唯一入口：HTTP 上传、粘贴图片与笔记导入共用这套规则。
+
+    调用方负责鉴权（私档解锁由 /upload 的 _guard_lib 处理）；这里只做
+    大小 / 库归属 / 分组校验、安全存储名、单事务写盘与入库。
+    """
+    if not data:
+        raise HTTPException(400, "空文件")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024}MB")
+    if library_type not in ("library", "work_library", "vault"):
+        raise HTTPException(400, "unknown library_type")
+    demo.check_upload(len(data))
+
+    mime = _norm_mime(content_type)
+    ext = mimetypes.guess_extension(mime) or ""
+    if not re.fullmatch(r"(\.[A-Za-z0-9]{1,10})?", ext):
+        ext = ""
+    stored = uuid.uuid4().hex + ext
+    path = _dir_for(library_type) / stored
+    fid = uuid.uuid4().hex
+    conn = connect()
+    try:
+        # 分组归属校验与入库在同一写事务里，消除 TOCTOU
+        conn.execute("BEGIN IMMEDIATE")
+        if group_id:
+            grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (group_id,)).fetchone()
+            if not grp or grp["library_type"] != library_type:
+                raise HTTPException(400, "分组不属于该资料库")
+        path.write_bytes(data)
+        try:
+            conn.execute(
+                "INSERT INTO files (id,original_name,stored_name,path,mime,size,group_id,library_type,note,uploaded_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (fid, _sanitize_filename(filename), stored, str(path), mime,
+                 len(data), group_id, library_type, note, now()),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            path.unlink(missing_ok=True)  # 入库失败不留孤儿磁盘文件
+            raise
+    finally:
+        conn.close()
+    return {
+        "id": fid,
+        "name": _sanitize_filename(filename),
+        "url": f"/api/files/{fid}/preview",
+        "mime": mime,
+        "size": len(data),
+    }
+
+
 @router.post("/upload")
 async def upload(
     request: Request,
@@ -127,49 +182,8 @@ async def upload(
             raise HTTPException(413, f"文件超过 {MAX_UPLOAD // 1024 // 1024}MB")
     if not buf:
         raise HTTPException(400, "空文件")
-    demo.check_upload(len(buf))
-    if library_type not in ("library", "work_library", "vault"):
-        raise HTTPException(400, "unknown library_type")
     _guard_lib(request, library_type)
-
-    mime = _norm_mime(file.content_type)
-    ext = mimetypes.guess_extension(mime) or ""
-    if not re.fullmatch(r"(\.[A-Za-z0-9]{1,10})?", ext):
-        ext = ""
-    stored = uuid.uuid4().hex + ext
-    target_dir = _dir_for(library_type)
-    path = target_dir / stored
-    fid = uuid.uuid4().hex
-    conn = connect()
-    try:
-        # 分组归属校验与入库在同一写事务里，消除 TOCTOU
-        conn.execute("BEGIN IMMEDIATE")
-        if group_id:
-            grp = conn.execute("SELECT library_type FROM groups WHERE id=?", (group_id,)).fetchone()
-            if not grp or grp["library_type"] != library_type:
-                raise HTTPException(400, "分组不属于该资料库")
-        path.write_bytes(buf)
-        try:
-            conn.execute(
-                "INSERT INTO files (id,original_name,stored_name,path,mime,size,group_id,library_type,note,uploaded_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (fid, _sanitize_filename(file.filename), stored, str(path), mime,
-                 len(buf), group_id, library_type, note, now()),
-            )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            path.unlink(missing_ok=True)  # 入库失败不留孤儿磁盘文件
-            raise
-    finally:
-        conn.close()
-    return {
-        "id": fid,
-        "name": file.filename,
-        "url": f"/api/files/{fid}/preview",
-        "mime": mime,
-        "size": len(buf),
-    }
+    return store_upload(bytes(buf), file.filename, file.content_type, library_type, group_id, note)
 
 
 @router.get("/list/{library_type}")

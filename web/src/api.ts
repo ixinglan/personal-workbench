@@ -35,7 +35,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 /** 解析 Content-Disposition（中文名走 RFC 5987 filename*）并触发浏览器下载 */
-async function saveResponse(res: Response): Promise<void> {
+export async function saveResponse(res: Response): Promise<void> {
   const blob = await res.blob()
   const cd = res.headers.get('Content-Disposition') || ''
   const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)
@@ -54,7 +54,7 @@ async function saveResponse(res: Response): Promise<void> {
  * 自带打印引擎「另存为 PDF」。不新开标签页、不依赖 pango/cairo，中文由
  * 浏览器系统字体渲染；打印默认文件名取部署标题。
  */
-function printHtmlDocument(html: string, title: string): void {
+export function printHtmlDocument(html: string, title: string): void {
   const iframe = document.createElement('iframe')
   iframe.setAttribute('aria-hidden', 'true')
   iframe.setAttribute('title', 'PDF 打印预览')

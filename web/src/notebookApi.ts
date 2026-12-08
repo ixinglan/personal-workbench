@@ -1,4 +1,4 @@
-import { api } from './api'
+import { api, printHtmlDocument, saveResponse } from './api'
 import { withBase } from './base'
 
 export type NbFolder = {
@@ -36,7 +36,23 @@ export type NbReplaceResult = {
   ok: boolean; notes: number; hits: number; ids: string[]
 }
 
+/** 导出范围：指定笔记 / 某个目录（含子目录） / 全部 */
+export type NbExportRequest = {
+  format: 'md' | 'pdf'
+  scope: 'notes' | 'folder' | 'all'
+  ids?: string[]
+  folder_id?: string
+}
+
+export type NbImportFile = { file: File; path: string }
+
+export type NbImportResult = {
+  ok: boolean; notes: number; folders: number; assets: number
+  skipped: number; warnings: string[]; first_note_id: string
+}
+
 const BASE = withBase('/api/notebook')
+const EXPORT_BASE = withBase('/api/export/notebook')
 
 /** 与 api.ts 的请求约定保持一致：同源凭证、统一错误文案、423 广播私档锁定。 */
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -89,4 +105,47 @@ export const notebookApi = {
   reorderNotes: (data: { folder_id: string; moved_id: string; target_id: string; position: 'before' | 'after' }) =>
     request<{ ok: boolean; items: { id: string; sort_order: number }[] }>('/notes/order',
       { method: 'PUT', ...json(data) }),
+
+  /** 导出：单篇无附件直接给 .md / .pdf，批量或带附件给 zip；PDF 缺渲染组件时降级打印 */
+  exportNotes: async (req: NbExportRequest): Promise<'downloaded' | 'printed'> => {
+    const res = await fetch(`${EXPORT_BASE}/${req.format}`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: req.scope, ids: req.ids || [], folder_id: req.folder_id || '' }),
+    })
+    if (!res.ok) {
+      if (res.status === 423) window.dispatchEvent(new CustomEvent('wb-vault-locked'))
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `导出失败 ${res.status}`)
+    }
+    if (res.headers.get('X-Export-Fallback') === 'print') {
+      printHtmlDocument(await res.text(), '笔记本导出')
+      return 'printed'
+    }
+    await saveResponse(res)
+    return 'downloaded'
+  },
+
+  /** 导入：一次带全部文件与它们的相对路径，服务端按路径还原附件引用 */
+  importNotes: async (items: NbImportFile[], folderId: string,
+    keepFolders: boolean): Promise<NbImportResult> => {
+    const fd = new FormData()
+    fd.append('folder_id', folderId)
+    fd.append('keep_folders', keepFolders ? '1' : '0')
+    fd.append('paths', JSON.stringify(items.map(x => x.path)))
+    items.forEach(x => fd.append('files', x.file, x.file.name))
+    const res = await fetch(`${BASE}/import`, {
+      method: 'POST', credentials: 'same-origin', body: fd,
+    })
+    if (!res.ok) {
+      if (res.status === 423) window.dispatchEvent(new CustomEvent('wb-vault-locked'))
+      const raw = await res.text()
+      let detail = ''
+      try { detail = JSON.parse(raw).detail || raw } catch { detail = raw }
+      throw new Error(detail || `导入失败 ${res.status}`)
+    }
+    return res.json()
+  },
 }

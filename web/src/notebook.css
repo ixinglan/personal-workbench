@@ -471,6 +471,89 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- 导入 / 导出弹窗：范围卡片 + 格式分段 + 拖放区 ---------- */
+.nb-io-modal { width: min(580px, 100%); }
+.nb-io-section { margin-top: 14px; }
+.nb-io-label {
+  margin-bottom: 8px; color: var(--color-muted);
+  font-size: 10px; letter-spacing: var(--ls-label); text-transform: uppercase;
+}
+.nb-io-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.nb-io-option {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-surface-2); color: var(--color-text);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: border-color var(--dur-micro), background var(--dur-micro), box-shadow var(--dur-micro);
+}
+.nb-io-option:hover:not(:disabled), .nb-io-option:focus-visible {
+  border-color: var(--color-accent); background: var(--color-accent-soft);
+}
+.nb-io-option.is-active {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent-soft) 70%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+.nb-io-option:disabled { opacity: .45; cursor: not-allowed; }
+.nb-io-option-top {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: var(--fs--1);
+}
+.nb-io-option-top span { color: var(--color-muted); font-family: var(--font-data); font-size: 11px; }
+.nb-io-hint { color: var(--color-muted); font-size: 11px; line-height: 1.45; }
+.nb-io-segment {
+  display: inline-flex; padding: 3px; gap: 3px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+.nb-io-segment button {
+  min-width: 108px; padding: 7px 14px; border: 0;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent; color: var(--color-muted);
+  font: inherit; font-size: var(--fs--1); cursor: pointer;
+  transition: background var(--dur-micro), color var(--dur-micro);
+}
+.nb-io-segment button:hover { color: var(--color-text); }
+.nb-io-segment button.is-active {
+  background: var(--color-accent); color: var(--color-accent-ink); font-weight: 600;
+}
+.nb-io-footnote { margin: 12px 0 0; color: var(--color-muted); font-size: 11px; line-height: 1.6; }
+.nb-io-footnote + .nb-io-footnote { margin-top: 4px; }
+.nb-io-drop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  min-height: 126px; margin-top: 4px; padding: 16px;
+  border: 1px dashed var(--color-border-strong); border-radius: var(--radius-md);
+  background: var(--color-surface-2); color: var(--color-text);
+  font-size: var(--fs--1); text-align: center; cursor: pointer;
+  transition: border-color var(--dur-micro), background var(--dur-micro), transform var(--dur-micro);
+}
+.nb-io-drop:hover, .nb-io-drop:focus-visible, .nb-io-drop.is-over {
+  border-color: var(--color-accent); background: var(--color-accent-soft);
+}
+.nb-io-drop.is-over { transform: scale(1.01); }
+.nb-io-drop span:last-child { color: var(--color-muted); font-size: 11px; }
+.nb-io-drop-icon { font-size: 24px; line-height: 1; color: var(--color-accent); }
+.nb-io-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.nb-io-files {
+  margin-top: 10px; padding: 8px 10px; max-height: 150px; overflow-y: auto;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+.nb-io-files-head { margin-bottom: 4px; color: var(--color-muted); font-family: var(--font-data); font-size: 11px; }
+.nb-io-file {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--color-text); font-size: 11px; line-height: 1.7;
+}
+.nb-io-file.is-more { color: var(--color-muted); }
+.nb-io-check {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px;
+  color: var(--color-text); font-size: var(--fs--1); cursor: pointer;
+}
+.nb-io-check input { width: 15px; height: 15px; accent-color: var(--color-accent); }
+@media (max-width: 560px) {
+  .nb-io-options { grid-template-columns: 1fr; }
+}
+
 /* ---------- 窄屏：三栏改为纵向堆叠，分隔条失去意义 ---------- */
 @media (max-width: 1080px) {
   .nb-shell {

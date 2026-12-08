@@ -3,7 +3,8 @@ import { Confirm, Field, Modal, MoreMenu, Select, toast, usePersistedState, pers
 import { withBaseUrl } from '../base'
 import { renderMarkdown } from '../FileLibrary'
 import {
-  notebookApi, type NbFolder, type NbImage, type NbNote, type NbNoteDetail,
+  notebookApi, type NbExportRequest, type NbFolder, type NbImage,
+  type NbImportFile, type NbNote, type NbNoteDetail,
 } from '../notebookApi'
 import '../notebook.css'
 
@@ -384,6 +385,156 @@ function ImagePicker({ onClose, onPick }: {
   )
 }
 
+type IoScope = 'note' | 'list' | 'folder' | 'all'
+type IoFormat = 'md' | 'pdf'
+
+/* ---------- 导入 / 导出弹窗 ----------
+ * 范围与格式用卡片 + 分段控件一次选完，避免在三栏的窄工具栏里塞一串下拉菜单；
+ * 弹窗里同时说明附件去向（assets 目录 / 资料库分组），导入前先让用户看清目标目录。 */
+
+type ExportDialogProps = {
+  initial: { scope: IoScope; format: IoFormat }
+  counts: Record<IoScope, number>
+  folderLabel: string
+  hasFolder: boolean
+  busy: boolean
+  onClose: () => void
+  onSubmit: (scope: IoScope, format: IoFormat) => void
+}
+
+function ExportDialog({ initial, counts, folderLabel, hasFolder, busy, onClose, onSubmit }: ExportDialogProps) {
+  const [scope, setScope] = useState<IoScope>(initial.scope)
+  const [format, setFormat] = useState<IoFormat>(initial.format)
+  const scopes: { key: IoScope; label: string; hint: string }[] = [
+    { key: 'note', label: '当前笔记', hint: '只导出正在编辑的这一篇' },
+    { key: 'list', label: '当前列表', hint: '按当前目录、检索与排序结果' },
+    { key: 'folder', label: '当前目录', hint: hasFolder ? `「${folderLabel}」及其子目录，忽略检索` : '先在左侧选中一个具体目录' },
+    { key: 'all', label: '全部笔记', hint: '整个笔记本，按原目录结构' },
+  ]
+  const disabled = (key: IoScope) => !counts[key] || (key === 'folder' && !hasFolder)
+  const hint = counts[scope] > 1
+    ? '多篇会打包成一个 zip：笔记按目录摆放，附件统一放 assets/，并带 manifest.json 可原样导回。'
+    : format === 'pdf'
+      ? '图片内嵌进 PDF；若含文件附件，会连同 Markdown 原件一起打包成 zip。'
+      : '单篇无附件时直接下载 .md；含附件时打包成 zip，正文用相对路径引用 assets/。'
+  return (
+    <Modal title="导出笔记" onClose={onClose} className="nb-io-modal">
+      <p className="nb-picker-note">
+        外链（CDN 等）原样保留；站内引用的图片与文件会一并带出，离线打开也不会丢图。
+      </p>
+      <div className="nb-io-section">
+        <div className="nb-io-label">导出范围</div>
+        <div className="nb-io-options" role="radiogroup" aria-label="导出范围">
+          {scopes.map(o => (
+            <button type="button" key={o.key} role="radio" aria-checked={scope === o.key}
+              className={`nb-io-option ${scope === o.key ? 'is-active' : ''}`}
+              disabled={disabled(o.key)} onClick={() => setScope(o.key)}>
+              <span className="nb-io-option-top"><strong>{o.label}</strong><span>{counts[o.key]} 篇</span></span>
+              <span className="nb-io-hint">{o.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="nb-io-section">
+        <div className="nb-io-label">格式</div>
+        <div className="nb-io-segment" role="radiogroup" aria-label="导出格式">
+          {([['md', 'Markdown'], ['pdf', 'PDF']] as [IoFormat, string][]).map(([key, label]) => (
+            <button type="button" key={key} role="radio" aria-checked={format === key}
+              className={format === key ? 'is-active' : ''} onClick={() => setFormat(key)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <p className="nb-io-footnote">{hint}</p>
+      <p className="nb-io-footnote">PDF 一次最多 100 篇；本机缺 PDF 渲染组件时会自动打开打印窗口另存为 PDF。</p>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="button" className="btn btn-primary" disabled={busy || disabled(scope)}
+          onClick={() => onSubmit(scope, format)}>{busy ? '正在导出…' : '开始导出'}</button>
+      </div>
+    </Modal>
+  )
+}
+
+const IMPORT_EXTS = /(\.md|\.markdown|\.zip|\.png|\.jpe?g|\.gif|\.webp|\.bmp|\.svg|\.avif|\.tiff?|\.ico|\.pdf|\.docx?|\.xlsx?|\.html?|\.pptx?)$/i
+
+type ImportDialogProps = {
+  targetLabel: string
+  busy: boolean
+  onClose: () => void
+  onSubmit: (items: NbImportFile[], keepFolders: boolean) => void
+}
+
+function ImportDialog({ targetLabel, busy, onClose, onSubmit }: ImportDialogProps) {
+  const [items, setItems] = useState<NbImportFile[]>([])
+  const [keepFolders, setKeepFolders] = useState(true)
+  const [dragging, setDragging] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const folderRef = useRef<HTMLInputElement>(null)
+  const pathOf = (f: File) =>
+    (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name
+  const add = (picked: File[]) => {
+    const accepted = picked.filter(f => IMPORT_EXTS.test(f.name))
+    if (accepted.length < picked.length) toast(`已忽略 ${picked.length - accepted.length} 个不支持的文件`, 'error')
+    setItems(prev => {
+      const next = [...prev, ...accepted.map(f => ({ file: f, path: pathOf(f) }))]
+      if (next.length > 300) { toast('一次最多导入 300 个文件，多余的已忽略', 'error'); return next.slice(0, 300) }
+      return next
+    })
+  }
+  const size = items.reduce((sum, x) => sum + x.file.size, 0)
+  return (
+    <Modal title="导入笔记" onClose={onClose} className="nb-io-modal">
+      <p className="nb-picker-note">
+        导入到 <strong>{targetLabel}</strong>；未选中具体目录时进入「未分类」。
+        文首一级标题会作为笔记标题，CDN 等外链原样保留。
+      </p>
+      <div className={`nb-io-drop ${dragging ? 'is-over' : ''}`} role="button" tabIndex={0}
+        aria-label="选择或拖入要导入的文件"
+        onClick={() => fileRef.current?.click()}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click() } }}
+        onDragOver={e => { e.preventDefault(); setDragging(true) }}
+        onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
+        onDrop={e => {
+          e.preventDefault(); setDragging(false)
+          const files = Array.from(e.dataTransfer.files || [])
+          if (files.length) add(files)
+        }}>
+        <span className="nb-io-drop-icon" aria-hidden="true">⇧</span>
+        <strong>拖入文件，或点击选择</strong>
+        <span>支持 .md / .markdown、导出的 .zip，以及同目录下的附件</span>
+      </div>
+      <input ref={fileRef} type="file" multiple hidden
+        accept=".md,.markdown,.zip,.png,.jpg,.jpeg,.gif,.webp,.bmp,.svg,.avif,.tif,.tiff,.ico,.pdf,.doc,.docx,.xls,.xlsx,.htm,.html,.ppt,.pptx"
+        onChange={e => { if (e.target.files?.length) add(Array.from(e.target.files)); e.target.value = '' }} />
+      <input ref={folderRef} type="file" multiple hidden
+        {...({ webkitdirectory: '', directory: '' } as any)}
+        onChange={e => { if (e.target.files?.length) add(Array.from(e.target.files)); e.target.value = '' }} />
+      <div className="nb-io-actions">
+        <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>选择文件</button>
+        <button type="button" className="btn btn-sm" onClick={() => folderRef.current?.click()}>选择文件夹（含附件）</button>
+        {items.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setItems([])}>清空</button>}
+      </div>
+      {items.length > 0 && <div className="nb-io-files">
+        <div className="nb-io-files-head">{items.length} 个文件 · {(size / 1024 / 1024).toFixed(2)} MB</div>
+        {items.slice(0, 6).map((x, i) => <div className="nb-io-file" key={`${x.path}-${i}`} title={x.path}>{x.path}</div>)}
+        {items.length > 6 && <div className="nb-io-file is-more">还有 {items.length - 6} 个…</div>}
+      </div>}
+      <label className="nb-io-check">
+        <input type="checkbox" checked={keepFolders} onChange={e => setKeepFolders(e.target.checked)} />
+        <span>保留导出包里的目录结构（在目标目录下重建）</span>
+      </label>
+      <p className="nb-io-footnote">
+        仅支持 Markdown 文档；引用的图片与 PDF / Word / Excel / HTML / PPT 会存入资料库「笔记资料」分组（没有时自动创建），其它类型只提示不入库。
+      </p>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={onClose}>取消</button>
+        <button type="button" className="btn btn-primary" disabled={busy || !items.length}
+          onClick={() => onSubmit(items, keepFolders)}>{busy ? '正在导入…' : '开始导入'}</button>
+      </div>
+    </Modal>
+  )
+}
+
 export function Notebook() {
   /* ---------- 需要记住的 UI 状态 ---------- */
   const [folderKey, setFolderKey] = usePersistedState('wb.ui.v1.notebook.folder', ALL, persistedValue.text(80))
@@ -435,6 +586,9 @@ export function Notebook() {
   const [folderForm, setFolderForm] = useState<FolderForm | null>(null)
   const [moveId, setMoveId] = useState<string | null>(null)
   const [picker, setPicker] = useState(false)
+  const [exportDialog, setExportDialog] = useState<{ scope: IoScope; format: IoFormat } | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [ioBusy, setIoBusy] = useState(false)
   const [dragFolder, setDragFolder] = useState<string | null>(null)
   const [dropFolder, setDropFolder] = useState<DropMark>(null)
   const [dragNote, setDragNote] = useState<string | null>(null)
@@ -755,15 +909,14 @@ export function Notebook() {
     return notes.filter(n => ids.includes(n.folder_id)).length
   }, [notes, isOrphan, childrenOf])
 
-  const visibleNotes = useMemo(() => {
-    let list = notes.filter(n => {
-      if (folderKey === ALL) return true
-      if (folderKey === NONE) return isOrphan(n)
-      if (folderKey === RECENT) return recentSet.has(n.id)
-      return [folderKey, ...childrenOf(folderKey).map(c => c.id)].includes(n.folder_id)
-    })
-    // 正文命中由服务端给出 id 集合；当前目录筛选只做交集，切目录不重新请求
-    if (keyword) list = searchState ? list.filter(n => searchState.ids.has(n.id)) : []
+  const notesOfFolder = useCallback((key: string) => notes.filter(n => {
+    if (key === ALL) return true
+    if (key === NONE) return isOrphan(n)
+    if (key === RECENT) return recentSet.has(n.id)
+    return [key, ...childrenOf(key).map(c => c.id)].includes(n.folder_id)
+  }), [notes, isOrphan, recentSet, childrenOf])
+
+  const sortNotes = useCallback((list: NbNote[]) => {
     const sorted = [...list]
     if (sortKey === 'custom') {
       sorted.sort((a, b) => (a.sort_order - b.sort_order)
@@ -776,7 +929,81 @@ export function Notebook() {
     }
     if (sortKey !== 'custom' && sortDir === 'desc') sorted.reverse()
     return sorted
-  }, [notes, folderKey, keyword, searchState, sortKey, sortDir, isOrphan, recentSet, childrenOf])
+  }, [sortKey, sortDir])
+
+  const visibleNotes = useMemo(() => {
+    // 正文命中由服务端给出 id 集合；当前目录筛选只做交集，切目录不重新请求
+    let list = notesOfFolder(folderKey)
+    if (keyword) list = searchState ? list.filter(n => searchState.ids.has(n.id)) : []
+    return sortNotes(list)
+  }, [notesOfFolder, folderKey, keyword, searchState, sortNotes])
+
+  /** 切目录时默认打开该目录的第一篇；重复点当前目录则保留手动选中的那一篇。
+   *  「第一篇」跟随列表当前的排序与检索结果，所见即所得；检索在途时退回目录全量。
+   *  只在用户主动切换目录时触发，刷新后仍恢复上次打开的笔记。 */
+  const chooseFolder = useCallback((key: string) => {
+    if (key === folderKey) return
+    let pool = notesOfFolder(key)
+    if (keyword && searchState) pool = pool.filter(n => searchState.ids.has(n.id))
+    const first = sortNotes(pool)[0]
+    setFolderKey(key)
+    void selectNote(first?.id || '')
+  }, [folderKey, notesOfFolder, keyword, searchState, sortNotes, setFolderKey, selectNote])
+
+  /* ---------- 导入 / 导出 ---------- */
+  const hasFolder = ![ALL, NONE, RECENT].includes(folderKey) && folders.some(f => f.id === folderKey)
+  const importTargetId = hasFolder ? folderKey : ''
+  const importTargetLabel = hasFolder ? (folderName(folderKey) || '未分类') : '未分类'
+  const ioCounts: Record<IoScope, number> = {
+    note: selectedId && notes.some(n => n.id === selectedId) ? 1 : 0,
+    list: visibleNotes.length,
+    folder: hasFolder ? notesOfFolder(folderKey).length : 0,
+    all: notes.length,
+  }
+
+  const runExport = useCallback(async (scope: IoScope, format: IoFormat) => {
+    if (ioBusy) return
+    let req: NbExportRequest
+    if (scope === 'folder') req = { format, scope: 'folder', folder_id: folderKey }
+    else if (scope === 'all') req = { format, scope: 'all' }
+    else {
+      const ids = scope === 'note'
+        ? (selectedId ? [selectedId] : [])
+        : visibleNotes.slice(0, 1000).map(n => n.id)
+      if (!ids.length) { toast('当前没有可导出的笔记', 'error'); return }
+      req = { format, scope: 'notes', ids }
+    }
+    setIoBusy(true)
+    try {
+      const mode = await notebookApi.exportNotes(req)
+      toast(mode === 'printed'
+        ? '已打开打印窗口，选择「另存为 PDF」'
+        : `已导出 ${format === 'md' ? 'Markdown' : 'PDF'}`)
+      setExportDialog(null)
+    } catch (e: any) {
+      toast('导出失败：' + (e?.message || '未知错误'), 'error')
+    } finally { setIoBusy(false) }
+  }, [ioBusy, selectedId, visibleNotes, folderKey])
+
+  const runImport = useCallback(async (items: NbImportFile[], keepFolders: boolean) => {
+    if (ioBusy || !items.length) return
+    setIoBusy(true)
+    try {
+      const res = await notebookApi.importNotes(items, importTargetId, keepFolders)
+      toast(`已导入 ${res.notes} 篇笔记${res.assets ? ` · ${res.assets} 个附件` : ''}${res.folders ? ` · 新建 ${res.folders} 个目录` : ''}`)
+      if (res.warnings.length) toast(`部分内容未处理：${res.warnings.slice(0, 2).join('；')}`, 'error')
+      setImportOpen(false)
+      await loadState()
+      // 导入后立即打开第一篇；同时把视图切到目标目录，避免列表与编辑区指向不同范围
+      if (res.first_note_id) {
+        if (importTargetId) setFolderKey(importTargetId)
+        else if (folderKey !== ALL && folderKey !== NONE) setFolderKey(NONE)
+        void selectNote(res.first_note_id)
+      }
+    } catch (e: any) {
+      toast('导入失败：' + (e?.message || '未知错误'), 'error')
+    } finally { setIoBusy(false) }
+  }, [ioBusy, importTargetId, folderKey, loadState, selectNote, setFolderKey])
 
   /* ---------- 单篇查找 / 替换 ---------- */
   const findMatches = useMemo(
@@ -1135,7 +1362,7 @@ export function Notebook() {
         const created = await notebookApi.createFolder(name, form.parentId)
         setFolders(prev => [...prev, created])
         if (form.parentId) setCollapsed(m => ({ ...m, [form.parentId]: false }))
-        setFolderKey(created.id)
+        chooseFolder(created.id)
       }
       setFolderForm(null)
       void loadState()
@@ -1321,9 +1548,9 @@ export function Notebook() {
         <div role="button" tabIndex={0} draggable
           className={`nb-tree-item ${child ? 'nb-tree-child' : ''} ${folderKey === f.id ? 'is-active' : ''} ${dragFolder === f.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
           aria-current={folderKey === f.id ? 'true' : undefined}
-          title={`${f.name} · 点击筛选，拖动调整顺序`}
-          onClick={() => setFolderKey(f.id)}
-          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFolderKey(f.id) } }}
+          title={`${f.name} · 点击进入并打开第一篇，拖动调整顺序`}
+          onClick={() => chooseFolder(f.id)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseFolder(f.id) } }}
           onDragStart={e => {
             e.dataTransfer.effectAllowed = 'move'
             e.dataTransfer.setData('text/plain', f.id)
@@ -1398,8 +1625,8 @@ export function Notebook() {
             <div key={s.key} role="button" tabIndex={0}
               className={`nb-tree-item ${folderKey === s.key ? 'is-active' : ''}`}
               aria-current={folderKey === s.key ? 'true' : undefined}
-              onClick={() => setFolderKey(s.key)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFolderKey(s.key) } }}>
+              onClick={() => chooseFolder(s.key)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseFolder(s.key) } }}>
               <span className="nb-tree-caret" aria-hidden="true">{s.icon}</span>
               <span className="nb-tree-name">{s.label}</span>
               <span className="nb-tree-count">{countOf(s.key)}</span>
@@ -1425,6 +1652,10 @@ export function Notebook() {
           </h2>
           <span className="nb-pane-sub">{visibleNotes.length} 篇</span>
           <div className="nb-head-actions">
+            <button type="button" className="nb-icon-btn" title="导入 Markdown 笔记" aria-label="导入笔记"
+              onClick={() => setImportOpen(true)}>⇧</button>
+            <button type="button" className="nb-icon-btn" title="导出笔记（Markdown / PDF）" aria-label="导出笔记"
+              onClick={() => setExportDialog({ scope: 'list', format: 'md' })}>⇩</button>
             <button type="button" className="nb-icon-btn is-primary" title="新建笔记" aria-label="新建笔记"
               onClick={() => void createNote()}>＋</button>
           </div>
@@ -1590,6 +1821,8 @@ export function Notebook() {
                   window.clearTimeout(timerRef.current); firstDirtyRef.current = 0
                   void flushRef.current()
                 } },
+                { label: '导出 Markdown', onClick: () => void runExport('note', 'md') },
+                { label: '导出 PDF', onClick: () => void runExport('note', 'pdf') },
                 { label: '删除笔记', danger: true, onClick: () => {
                   const n = notes.find(x => x.id === draft.id)
                   if (n) removeNote(n)
@@ -1747,6 +1980,13 @@ export function Notebook() {
 
       {picker && <ImagePicker onClose={() => setPicker(false)}
         onPick={im => insertRefs([`![${mdAlt(im.alt || im.name)}](${im.url})`])} />}
+
+      {exportDialog && <ExportDialog initial={exportDialog} counts={ioCounts}
+        folderLabel={folderName(folderKey)} hasFolder={hasFolder} busy={ioBusy}
+        onClose={() => setExportDialog(null)} onSubmit={(s, f) => void runExport(s, f)} />}
+
+      {importOpen && <ImportDialog targetLabel={importTargetLabel} busy={ioBusy}
+        onClose={() => setImportOpen(false)} onSubmit={(items, keep) => void runImport(items, keep)} />}
     </div>
   )
 }

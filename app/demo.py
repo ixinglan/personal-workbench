@@ -29,6 +29,8 @@ _ALLOWLIST = {
 }
 # 备份恢复能一次性替换整库、新建备份会占磁盘：demo 下直接关闭，配额管不住它们
 _FORBIDDEN_WRITES = {"/api/system/restore", "/api/system/backup"}
+# 会往磁盘写文件的上传入口：除了单文件限流，还要按 Content-Length 早拒绝
+_UPLOAD_PATHS = {"/api/files/upload", "/api/notebook/import"}
 # 除会话 / 配置 / 预置工具外都算「内容」，含 files、groups、笔记本、密码本
 _COUNT_TABLES = [t for t in SCHEMAS
                  if t not in ("tools", "settings", "sessions", "vault_sessions")]
@@ -81,6 +83,7 @@ def _is_cpu_path(path: str) -> bool:
         path.endswith("/preview/rendered")
         or path.startswith("/api/export/notes/")
         or (path.startswith("/api/export/deployment/") and path.endswith("/pdf"))
+        or (path.startswith("/api/export/notebook/") and path.endswith("/pdf"))
     )
 
 
@@ -124,6 +127,14 @@ def check_upload(size: int) -> None:
         raise HTTPException(429, "演示环境存储已达上限，演示数据会定时重置，请删除部分资料后再试")
 
 
+def check_batch(rows: int) -> None:
+    """批量导入一次会新增多行：写库前把整批算进内容条数，避免单次请求打穿配额。"""
+    if not DEMO_MODE or rows <= 0:
+        return
+    if _row_count() + rows > DEMO_MAX_ROWS:
+        raise HTTPException(429, "演示环境内容数量已达上限，演示数据会定时重置，请删除部分内容后再试")
+
+
 class DemoGuard:
     """拦截 /api/ 下的写请求与 CPU 密集请求；静态资源与 GET 列表不受影响。"""
 
@@ -157,7 +168,7 @@ class DemoGuard:
             return None
         if not _allow((ip, "write"), DEMO_WRITE_RPM):
             return _deny(429, "演示环境写入过于频繁，请稍后再试")
-        if path == "/api/files/upload":
+        if path in _UPLOAD_PATHS:
             if not _allow((ip, "upload"), DEMO_UPLOAD_RPM):
                 return _deny(429, "演示环境上传过于频繁，请稍后再试")
             # multipart 有边界开销，留 64KB 余量做早拒绝；精确大小由 check_upload 校验
