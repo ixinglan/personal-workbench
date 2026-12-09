@@ -22,6 +22,15 @@ const SEARCH_LIMIT = 2000
 const LIST_RENDER_LIMIT = 200
 const DEFAULT_OUTLINE_WIDTH = 224
 const OUTLINE_LIMIT = { min: 160, max: 360 }
+const RAIL_W = 44
+const PEEK_IN_DELAY = 220
+const PEEK_OUT_DELAY = 240
+
+const SMART_FOLDERS = [
+  { key: ALL, label: '全部笔记', icon: '◈' },
+  { key: RECENT, label: '最近编辑', icon: '◷' },
+  { key: NONE, label: '未分类', icon: '◇' },
+]
 
 type SortKey = 'created' | 'updated' | 'title' | 'custom'
 type SortDir = 'asc' | 'desc'
@@ -270,8 +279,30 @@ function OutlinePane({ items, visible, collapsed, onToggle, activeOffset, onJump
   )
 }
 
-/** 分隔条：指针拖拽（含触屏）、双击复位、方向键微调；宽度按像素持久化。 */
-function Splitter({ label, value, min, max, defaultValue, onChange, reverse = false }: {
+/** ≤860px 时三栏改为纵向堆叠，rail 概念失效：这段期间强制按展开渲染，状态原样保留。 */
+function useNarrowLayout() {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 860px)')
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches)
+    mq.addEventListener('change', onChange)
+    setNarrow(mq.matches)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
+/** 图标条上的目录 / 笔记标识：中文取首字，英文取首字母。 */
+function railGlyph(name: string) {
+  const t = (name || '').trim()
+  if (!t) return '·'
+  return /^[a-z]/i.test(t) ? t[0].toUpperCase() : t[0]
+}
+
+/** 分隔条：指针拖拽（含触屏）、双击复位、方向键微调；宽度按像素持久化。
+ *  对应栏折叠成图标条时禁用拖拽，但仍占位，避免 grid 列错位。 */
+function Splitter({ label, value, min, max, defaultValue, onChange, reverse = false, disabled = false }: {
   label: string
   value: number
   min: number
@@ -280,6 +311,7 @@ function Splitter({ label, value, min, max, defaultValue, onChange, reverse = fa
   onChange: (v: number) => void
   /** 分隔条右侧的列：向右拖应让它变窄，位移符号取反 */
   reverse?: boolean
+  disabled?: boolean
 }) {
   const [active, setActive] = useState(false)
   const dragging = useRef(false)
@@ -292,11 +324,12 @@ function Splitter({ label, value, min, max, defaultValue, onChange, reverse = fa
   }
   return (
     <div role="separator" aria-orientation="vertical" aria-label={label}
-      aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} tabIndex={0}
-      className={`nb-splitter ${active ? 'is-active' : ''}`}
-      title="拖动调整宽度 · 双击恢复默认 · 方向键微调"
+      aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled || undefined}
+      className={`nb-splitter ${active ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''}`}
+      title={disabled ? '展开该栏后可拖动调整宽度' : '拖动调整宽度 · 双击恢复默认 · 方向键微调'}
       onPointerDown={e => {
-        if (e.button !== 0) return
+        if (disabled || e.button !== 0) return
         dragging.current = true
         origin.current = { x: e.clientX, v: value }
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -309,8 +342,9 @@ function Splitter({ label, value, min, max, defaultValue, onChange, reverse = fa
         onChange(clamp(origin.current.v + (reverse ? -delta : delta), min, max))
       }}
       onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-      onDoubleClick={() => onChange(defaultValue)}
+      onDoubleClick={() => { if (!disabled) onChange(defaultValue) }}
       onKeyDown={e => {
+        if (disabled) return
         const step = e.shiftKey ? 40 : 12
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault()
@@ -321,6 +355,33 @@ function Splitter({ label, value, min, max, defaultValue, onChange, reverse = fa
           onChange(defaultValue)
         }
       }} />
+  )
+}
+
+/** 图标条按钮：无原生 title（避免与自定义 tooltip 双弹），→ 键把完整栏飞出给键盘用户。 */
+function RailButton({ label, glyph, active, onClick, onPeek, onTip, onTipOff, className = '' }: {
+  label: string
+  glyph: string
+  active?: boolean
+  onClick: () => void
+  onPeek?: () => void
+  onTip?: (el: HTMLElement, text: string) => void
+  onTipOff?: () => void
+  className?: string
+}) {
+  return (
+    <button type="button"
+      className={`nb-rail-btn ${active ? 'is-active' : ''} ${className}`}
+      aria-label={label} aria-current={active ? 'true' : undefined}
+      aria-keyshortcuts={onPeek ? 'ArrowRight' : undefined}
+      onMouseEnter={e => onTip?.(e.currentTarget, label)}
+      onMouseLeave={() => onTipOff?.()}
+      onFocus={e => onTip?.(e.currentTarget, label)}
+      onBlur={() => onTipOff?.()}
+      onKeyDown={e => {
+        if (e.key === 'ArrowRight' && onPeek) { e.preventDefault(); onPeek() }
+      }}
+      onClick={onClick}>{glyph}</button>
   )
 }
 
@@ -558,6 +619,23 @@ export function Notebook() {
     v => isRecord(v) && typeof v.folders === 'number' && typeof v.list === 'number'
       && Number.isFinite(v.folders) && Number.isFinite(v.list)
       && v.folders >= 100 && v.folders <= 600 && v.list >= 120 && v.list <= 700)
+  // 与目录树的 collapsed 分开：这里是「整栏折叠成图标条」，不是节点展开态
+  const [rail, setRail] = usePersistedState('wb.ui.v1.notebook.rail', { folders: false, list: false },
+    v => isRecord(v) && typeof v.folders === 'boolean' && typeof v.list === 'boolean')
+  const narrow = useNarrowLayout()
+  const folderRail = rail.folders && !narrow
+  const listRail = rail.list && !narrow
+  // peek：鼠标停在图标条上临时飞出完整栏，移开自动收回；不是 Modal，不进浮层栈
+  const [peek, setPeek] = useState<'folders' | 'list' | null>(null)
+  const peekTimer = useRef<number | null>(null)
+  const peekRef = useRef<HTMLDivElement | null>(null)
+  const folderPaneRef = useRef<HTMLElement | null>(null)
+  const listPaneRef = useRef<HTMLElement | null>(null)
+  const railRef = useRef(rail)
+  railRef.current = rail
+  const narrowRef = useRef(narrow)
+  narrowRef.current = narrow
+  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null)
 
   /* ---------- 数据 ---------- */
   const [folders, setFolders] = useState<NbFolder[]>([])
@@ -793,6 +871,16 @@ export function Notebook() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase()
+      // ⌘/Ctrl + \ 专注模式：一次收起两栏，再按恢复；窄屏三栏已纵向堆叠，不生效
+      if ((e.metaKey || e.ctrlKey) && (key === '\\' || e.code === 'Backslash')) {
+        if (narrowRef.current) return
+        e.preventDefault()
+        const both = railRef.current.folders && railRef.current.list
+        setRail(both ? { folders: false, list: false } : { folders: true, list: true })
+        setPeek(null)
+        setTip(null)
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && key === 's') {
         e.preventDefault()
         window.clearTimeout(timerRef.current)
@@ -863,6 +951,8 @@ export function Notebook() {
   }, [loaded, selectedId, setSelectedId, loadState])
 
   const selectNote = useCallback(async (id: string) => {
+    setPeek(null)
+    setTip(null)
     if (id === selectedId || deletedRef.current.has(id)) return
     const seq = ++switchSeqRef.current
     window.clearTimeout(timerRef.current)
@@ -942,6 +1032,8 @@ export function Notebook() {
    *  「第一篇」跟随列表当前的排序与检索结果，所见即所得；检索在途时退回目录全量。
    *  只在用户主动切换目录时触发，刷新后仍恢复上次打开的笔记。 */
   const chooseFolder = useCallback((key: string) => {
+    setPeek(null)
+    setTip(null)
     if (key === folderKey) return
     let pool = notesOfFolder(key)
     if (keyword && searchState) pool = pool.filter(n => searchState.ids.has(n.id))
@@ -949,6 +1041,75 @@ export function Notebook() {
     setFolderKey(key)
     void selectNote(first?.id || '')
   }, [folderKey, notesOfFolder, keyword, searchState, sortNotes, setFolderKey, selectNote])
+
+  /* ---------- 图标条折叠 / hover 飞出 ----------
+   * rail 与 peek 是两个兄弟节点（peek 绝对定位挂在 shell 上），因此进入/离开都带
+   * 一点延迟，鼠标跨过两者之间的空隙时不会闪；flyout 一出现就取消收起计时。 */
+  const clearPeekTimer = useCallback(() => {
+    if (peekTimer.current !== null) window.clearTimeout(peekTimer.current)
+    peekTimer.current = null
+  }, [])
+  const closePeek = useCallback(() => {
+    clearPeekTimer()
+    setPeek(null)
+    setTip(null)
+  }, [clearPeekTimer])
+  const keepPeek = useCallback((key: 'folders' | 'list') => {
+    clearPeekTimer()
+    setPeek(key)
+  }, [clearPeekTimer])
+  const schedulePeek = useCallback((key: 'folders' | 'list', delay: number) => {
+    if (narrowRef.current) return
+    clearPeekTimer()
+    peekTimer.current = window.setTimeout(() => { setPeek(key); setTip(null) }, delay)
+  }, [clearPeekTimer])
+  const schedulePeekClose = useCallback(() => {
+    clearPeekTimer()
+    peekTimer.current = window.setTimeout(() => setPeek(null), PEEK_OUT_DELAY)
+  }, [clearPeekTimer])
+  const toggleRail = useCallback((key: 'folders' | 'list') => {
+    if (narrowRef.current) return
+    setRail(m => ({ ...m, [key]: !m[key] }))
+    closePeek()
+  }, [setRail, closePeek])
+  /** 键盘用户：在图标上按 → 飞出完整栏并把焦点送进去，Tab 顺序紧挨该栏。 */
+  const openPeekByKeyboard = useCallback((key: 'folders' | 'list') => {
+    clearPeekTimer()
+    setTip(null)
+    setPeek(key)
+    window.setTimeout(() => peekRef.current?.querySelector<HTMLElement>('button, input')?.focus(), 0)
+  }, [clearPeekTimer])
+  const showTip = useCallback((el: HTMLElement, text: string) => {
+    const r = el.getBoundingClientRect()
+    setTip({ text, x: r.right + 10, y: r.top + r.height / 2 })
+  }, [])
+
+  useEffect(() => () => {
+    if (peekTimer.current !== null) window.clearTimeout(peekTimer.current)
+  }, [])
+  useEffect(() => {
+    if (!peek) return
+    const pane = peek === 'folders' ? folderPaneRef.current : listPaneRef.current
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node
+      if (peekRef.current?.contains(t) || pane?.contains(t)) return
+      closePeek()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closePeek() }
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [peek, closePeek])
+  /** 焦点离开「图标条 + flyout」这一整组时收起，键盘操作不会留下悬浮层。 */
+  const onRailGroupBlur = (key: 'folders' | 'list') => (e: React.FocusEvent) => {
+    const next = e.relatedTarget as Node | null
+    const pane = key === 'folders' ? folderPaneRef.current : listPaneRef.current
+    if (next && (peekRef.current?.contains(next) || pane?.contains(next))) return
+    schedulePeekClose()
+  }
 
   /* ---------- 导入 / 导出 ---------- */
   const hasFolder = ![ALL, NONE, RECENT].includes(folderKey) && folders.some(f => f.id === folderKey)
@@ -1599,175 +1760,281 @@ export function Notebook() {
   const saveDotClass = saveState === 'saving' ? 'is-saving'
     : saveState === 'dirty' ? 'is-dirty' : saveState === 'error' ? 'is-error' : ''
 
+  /* ---------- 可复用栏内容：展开态与 hover 飞出共用同一份 JSX ---------- */
+  const tipOff = () => setTip(null)
+
+  const renderFolderBody = (inPeek: boolean) => (
+    <>
+      <div className="nb-pane-head">
+        <h2 className="nb-pane-title">目录</h2>
+        <span className="nb-pane-sub">{roots.length} 个笔记本</span>
+        <div className="nb-head-actions">
+          <button type="button" className="nb-icon-btn is-primary" title="新建目录" aria-label="新建目录"
+            onClick={() => { closePeek(); setFolderForm({ name: '', parentId: '' }) }}>＋</button>
+          <button type="button" className="nb-icon-btn nb-collapse-btn" disabled={narrow}
+            title={narrow ? '窄屏下已按展开布局显示' : inPeek ? '固定展开目录栏' : '收起为图标条（悬停可临时飞出）'}
+            aria-label={inPeek ? '固定展开目录栏' : '收起目录栏为图标条'}
+            aria-expanded={!folderRail} aria-controls="nb-folder-pane"
+            onClick={() => toggleRail('folders')}>{inPeek ? '⇥' : '‹'}</button>
+        </div>
+      </div>
+      <div className="nb-scroll nb-tree">
+        <div className="nb-tree-label">智能分类</div>
+        {SMART_FOLDERS.map(s => (
+          <div key={s.key} role="button" tabIndex={0}
+            className={`nb-tree-item ${folderKey === s.key ? 'is-active' : ''}`}
+            aria-current={folderKey === s.key ? 'true' : undefined}
+            onClick={() => chooseFolder(s.key)}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseFolder(s.key) } }}>
+            <span className="nb-tree-caret" aria-hidden="true">{s.icon}</span>
+            <span className="nb-tree-name">{s.label}</span>
+            <span className="nb-tree-count">{countOf(s.key)}</span>
+          </div>
+        ))}
+        <div className="nb-tree-label">笔记本</div>
+        {roots.length === 0
+          ? <div className="nb-tree-empty">还没有目录，点右上角 ＋ 新建一个</div>
+          : roots.map(f => renderFolderRow(f))}
+      </div>
+    </>
+  )
+
+  const renderListBody = (inPeek: boolean) => (
+    <>
+      <div className="nb-pane-head">
+        <h2 className="nb-pane-title">
+          {folderKey === ALL ? '全部笔记' : folderKey === RECENT ? '最近编辑'
+            : folderKey === NONE ? '未分类' : folderName(folderKey) || '笔记'}
+        </h2>
+        <span className="nb-pane-sub">{visibleNotes.length} 篇</span>
+        <div className="nb-head-actions">
+          <button type="button" className="nb-icon-btn" title="导入 Markdown 笔记" aria-label="导入笔记"
+            onClick={() => { closePeek(); setImportOpen(true) }}>⇧</button>
+          <button type="button" className="nb-icon-btn" title="导出笔记（Markdown / PDF）" aria-label="导出笔记"
+            onClick={() => { closePeek(); setExportDialog({ scope: 'list', format: 'md' }) }}>⇩</button>
+          <button type="button" className="nb-icon-btn is-primary" title="新建笔记" aria-label="新建笔记"
+            onClick={() => { closePeek(); void createNote() }}>＋</button>
+          <button type="button" className="nb-icon-btn nb-collapse-btn" disabled={narrow}
+            title={narrow ? '窄屏下已按展开布局显示' : inPeek ? '固定展开笔记列表' : '收起为图标条（悬停可临时飞出）'}
+            aria-label={inPeek ? '固定展开笔记列表' : '收起笔记列表为图标条'}
+            aria-expanded={!listRail} aria-controls="nb-list-pane"
+            onClick={() => toggleRail('list')}>{inPeek ? '⇥' : '‹'}</button>
+        </div>
+      </div>
+      <div className="nb-toolbar nb-search-toolbar">
+        <div className="nb-search-line">
+          <div className="nb-search">
+            <input className="input" placeholder="搜索标题与正文" value={q}
+              onChange={e => setQ(e.target.value)} aria-label="搜索笔记" />
+            {q && <button type="button" className="nb-search-clear" aria-label="清空搜索" onClick={() => setQ('')}>✕</button>}
+          </div>
+          <button type="button" className={`nb-icon-btn ${replaceOpen ? 'is-active' : ''}`}
+            title={replaceOpen ? '收起全局替换' : '展开全局替换'} aria-label="展开全局替换"
+            aria-expanded={replaceOpen} onClick={() => setReplaceOpen(v => !v)}>⇄</button>
+        </div>
+        {replaceOpen && <div className="nb-replace-line">
+          <input className="input" placeholder="替换为…（仅正文）" value={replaceTerm}
+            maxLength={500} onChange={e => setReplaceTerm(e.target.value)} aria-label="替换为" />
+          <button type="button" className="btn btn-sm btn-primary"
+            disabled={!keyword || searching || !visibleNotes.length}
+            onClick={openReplaceAll}>全部替换</button>
+        </div>}
+        <div className="nb-sort-line">
+          <Select value={sortKey} options={SORT_OPTIONS} className="nb-sort-select"
+            onChange={v => setSortKey(v as SortKey)} />
+          <button type="button" className="nb-icon-btn" disabled={sortKey === 'custom'}
+            title={sortKey === 'custom' ? '自定义顺序不支持升降序' : sortDir === 'desc' ? '当前降序，点击切为升序' : '当前升序，点击切为降序'}
+            aria-label={sortDir === 'desc' ? '切换为升序' : '切换为降序'}
+            onClick={() => setSortDir(d => d === 'desc' ? 'asc' : 'desc')}>
+            {sortKey === 'custom' ? '⇅' : sortDir === 'desc' ? '↓' : '↑'}
+          </button>
+        </div>
+        {keyword && <div className="nb-search-status" role="status">
+          {searching ? '正在检索…'
+            : searchErr ? `检索失败：${searchErr}`
+              : `找到 ${searchState?.total ?? 0} 篇${searchState?.truncated ? ` · 结果较多，仅取前 ${SEARCH_LIMIT} 篇` : ''}`}
+        </div>}
+      </div>
+      <div className="nb-scroll">
+        {!loaded ? null : loadErr && notes.length === 0
+          ? <div className="nb-empty"><strong>加载失败</strong><span className="nb-empty-hint">{loadErr}</span></div>
+          : keyword && searching && !searchState
+            ? <div className="nb-empty"><strong>正在检索…</strong><span className="nb-empty-hint">由服务端在笔记正文中查找</span></div>
+            : searchErr
+              ? <div className="nb-empty"><strong>检索失败</strong><span className="nb-empty-hint">{searchErr}</span></div>
+              : visibleNotes.length === 0
+                ? <div className="nb-empty">
+                  <strong>{keyword ? '没有匹配的笔记' : '这里还没有笔记'}</strong>
+                  <span className="nb-empty-hint">{keyword ? '试试正文里的其它词，或清空搜索' : '点右上角 ＋ 新建一篇，正文会自动保存'}</span>
+                  {!keyword && <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>}
+                </div>
+                : <>
+                  {visibleNotes.slice(0, LIST_RENDER_LIMIT).map(n => {
+                    const mark = dropNote && dropNote.id === n.id ? dropNote.position : null
+                    const snippet = keyword ? searchState?.snippets.get(n.id) : undefined
+                    return (
+                      <div key={n.id} role="button" tabIndex={0}
+                        draggable={sortKey === 'custom'}
+                        className={`nb-note-item ${selectedId === n.id ? 'is-active' : ''} ${dragNote === n.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
+                        aria-current={selectedId === n.id ? 'true' : undefined}
+                        title={sortKey === 'custom' ? '拖动可调整顺序' : noteTitle(n)}
+                        onClick={() => selectNote(n.id)}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNote(n.id) } }}
+                        onDragStart={e => {
+                          if (sortKey !== 'custom') return
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', n.id)
+                          setDragNote(n.id)
+                        }}
+                        onDragEnd={() => { setDragNote(null); setDropNote(null) }}
+                        onDragOver={e => {
+                          const m = noteDropMark(e, n)
+                          if (m) { e.preventDefault(); setDropNote(m) }
+                        }}
+                        onDragLeave={() => setDropNote(m => m?.id === n.id ? null : m)}
+                        onDrop={e => {
+                          const m = noteDropMark(e, n)
+                          if (!m) return
+                          e.preventDefault()
+                          void dropOnNote(n, m.position)
+                        }}>
+                        <div className="nb-note-top">
+                          <span className="nb-note-title"><Highlight text={noteTitle(n)} term={keyword} /></span>
+                          <span className="nb-note-time">{shortTime(sortKey === 'created' ? n.created_at : n.updated_at)}</span>
+                        </div>
+                        <div className="nb-note-summary">
+                          {snippet !== undefined
+                            ? <Highlight text={snippet} term={keyword} />
+                            : (n.summary || '（空白笔记）')}
+                        </div>
+                        <div className="nb-note-foot">
+                          <span className="nb-note-folder">{n.folder_id ? (folderName(n.folder_id) || '未分类') : '未分类'}</span>
+                          {keyword && <span className="nb-hit-count">×{searchState?.hits.get(n.id) ?? 0}</span>}
+                          <span className="nb-note-ops">
+                            <button type="button" className="nb-icon-btn" title="移动到目录" aria-label={`移动 ${noteTitle(n)} 到目录`}
+                              onClick={e => { e.stopPropagation(); setMoveId(n.id) }}>↪</button>
+                            <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${noteTitle(n)}`}
+                              onClick={e => { e.stopPropagation(); removeNote(n) }}>✕</button>
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                  {visibleNotes.length > LIST_RENDER_LIMIT &&
+                    <div className="nb-list-more">仅显示前 {LIST_RENDER_LIMIT} 篇，共 {visibleNotes.length} 篇；缩小关键词可看全</div>}
+                </>}
+      </div>
+    </>
+  )
+
+  const renderFolderRail = () => (
+    <div className="nb-rail">
+      <RailButton label="固定展开目录栏" glyph="»" className="is-control"
+        onClick={() => toggleRail('folders')} onPeek={() => openPeekByKeyboard('folders')}
+        onTip={showTip} onTipOff={tipOff} />
+      <div className="nb-rail-scroll" role="group" aria-label="目录快捷入口">
+        {SMART_FOLDERS.map(s => (
+          <RailButton key={s.key} label={`${s.label} · ${countOf(s.key)} 篇`} glyph={s.icon}
+            active={folderKey === s.key} onClick={() => chooseFolder(s.key)}
+            onPeek={() => openPeekByKeyboard('folders')} onTip={showTip} onTipOff={tipOff} />
+        ))}
+        <span className="nb-rail-divider" aria-hidden="true" />
+        {roots.length === 0
+          ? <span className="nb-rail-empty" aria-hidden="true">—</span>
+          : roots.map(f => (
+            <RailButton key={f.id} label={`${f.name} · ${countOf(f.id)} 篇`} glyph={railGlyph(f.name)}
+              active={folderKey === f.id} onClick={() => chooseFolder(f.id)}
+              onPeek={() => openPeekByKeyboard('folders')} onTip={showTip} onTipOff={tipOff} />
+          ))}
+      </div>
+      <RailButton label="新建目录" glyph="＋" className="is-primary"
+        onClick={() => { closePeek(); setFolderForm({ name: '', parentId: '' }) }}
+        onPeek={() => openPeekByKeyboard('folders')} onTip={showTip} onTipOff={tipOff} />
+    </div>
+  )
+
+  const renderListRail = () => {
+    // 列表很长时，当前打开的笔记也要在图标条上可见（顶到最前）
+    const shown = visibleNotes.slice(0, 40)
+    const current = visibleNotes.find(n => n.id === selectedId)
+    if (current && !shown.some(n => n.id === current.id)) shown.unshift(current)
+    return (
+      <div className="nb-rail">
+        <RailButton label="固定展开笔记列表" glyph="»" className="is-control"
+          onClick={() => toggleRail('list')} onPeek={() => openPeekByKeyboard('list')}
+          onTip={showTip} onTipOff={tipOff} />
+        <div className="nb-rail-scroll" role="group" aria-label="笔记快捷入口">
+          {shown.length === 0
+            ? <span className="nb-rail-empty" aria-hidden="true">—</span>
+            : shown.map(n => (
+              <RailButton key={n.id} label={noteTitle(n)} glyph={railGlyph(noteTitle(n))}
+                active={selectedId === n.id} onClick={() => selectNote(n.id)}
+                onTip={showTip} onTipOff={tipOff} />
+            ))}
+          {visibleNotes.length > 40 && <span className="nb-rail-more" aria-hidden="true">···</span>}
+        </div>
+        <RailButton label="导入 Markdown 笔记" glyph="⇧"
+          onClick={() => { closePeek(); setImportOpen(true) }} onTip={showTip} onTipOff={tipOff} />
+        <RailButton label="导出笔记（Markdown / PDF）" glyph="⇩"
+          onClick={() => { closePeek(); setExportDialog({ scope: 'list', format: 'md' }) }}
+          onTip={showTip} onTipOff={tipOff} />
+        <RailButton label="新建笔记" glyph="＋" className="is-primary"
+          onClick={() => { closePeek(); void createNote() }} onTip={showTip} onTipOff={tipOff} />
+      </div>
+    )
+  }
+
+  const renderPeek = (key: 'folders' | 'list') => (
+    <div ref={peekRef}
+      className={`nb-peek nb-peek-${key}`}
+      style={{ '--nb-peek-w': `${key === 'folders' ? widths.folders : widths.list}px` } as React.CSSProperties}
+      role="group" aria-label={key === 'folders' ? '目录栏飞出面板' : '笔记列表飞出面板'}
+      onMouseEnter={() => keepPeek(key)} onMouseLeave={() => schedulePeekClose()}
+      onFocus={() => keepPeek(key)} onBlur={onRailGroupBlur(key)}>
+      {key === 'folders' ? renderFolderBody(true) : renderListBody(true)}
+      <div className="nb-peek-foot">移开自动收起 · 点 ⇥ 固定展开 · Esc 关闭</div>
+    </div>
+  )
+
   return (
-    <div className="nb-shell" style={{
-      '--nb-folder-w': `${widths.folders}px`,
-      '--nb-list-w': `${widths.list}px`,
-    } as React.CSSProperties}>
+    <div className={`nb-shell ${folderRail ? 'is-folder-rail' : ''} ${listRail ? 'is-list-rail' : ''}`}
+      style={{
+        '--nb-folder-w': `${widths.folders}px`,
+        '--nb-list-w': `${widths.list}px`,
+        '--nb-rail-w': `${RAIL_W}px`,
+      } as React.CSSProperties}>
 
       {/* 01 目录 */}
-      <section className="nb-pane nb-folder-pane" aria-label="笔记本目录">
-        <div className="nb-pane-head">
-          <h2 className="nb-pane-title">目录</h2>
-          <span className="nb-pane-sub">{roots.length} 个笔记本</span>
-          <div className="nb-head-actions">
-            <button type="button" className="nb-icon-btn is-primary" title="新建目录" aria-label="新建目录"
-              onClick={() => setFolderForm({ name: '', parentId: '' })}>＋</button>
-          </div>
-        </div>
-        <div className="nb-scroll nb-tree">
-          <div className="nb-tree-label">智能分类</div>
-          {[
-            { key: ALL, label: '全部笔记', icon: '◈' },
-            { key: RECENT, label: '最近编辑', icon: '◷' },
-            { key: NONE, label: '未分类', icon: '◇' },
-          ].map(s => (
-            <div key={s.key} role="button" tabIndex={0}
-              className={`nb-tree-item ${folderKey === s.key ? 'is-active' : ''}`}
-              aria-current={folderKey === s.key ? 'true' : undefined}
-              onClick={() => chooseFolder(s.key)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chooseFolder(s.key) } }}>
-              <span className="nb-tree-caret" aria-hidden="true">{s.icon}</span>
-              <span className="nb-tree-name">{s.label}</span>
-              <span className="nb-tree-count">{countOf(s.key)}</span>
-            </div>
-          ))}
-          <div className="nb-tree-label">笔记本</div>
-          {roots.length === 0
-            ? <div className="nb-tree-empty">还没有目录，点右上角 ＋ 新建一个</div>
-            : roots.map(f => renderFolderRow(f))}
-        </div>
+      <section id="nb-folder-pane" ref={folderPaneRef}
+        className={`nb-pane nb-folder-pane ${folderRail ? 'is-rail' : ''}`}
+        aria-label="笔记本目录"
+        onMouseEnter={folderRail ? () => schedulePeek('folders', PEEK_IN_DELAY) : undefined}
+        onMouseLeave={folderRail ? () => schedulePeekClose() : undefined}
+        onMouseDown={folderRail ? clearPeekTimer : undefined}
+        onBlur={folderRail ? onRailGroupBlur('folders') : undefined}>
+        {folderRail ? renderFolderRail() : renderFolderBody(false)}
       </section>
 
       <Splitter label="调整目录栏宽度" value={widths.folders}
         min={FOLDER_LIMIT.min} max={FOLDER_LIMIT.max} defaultValue={DEFAULT_WIDTHS.folders}
-        onChange={v => setWidths(m => ({ ...m, folders: v }))} />
+        onChange={v => setWidths(m => ({ ...m, folders: v }))} disabled={folderRail} />
+      {peek === 'folders' && renderPeek('folders')}
 
       {/* 02 笔记列表 */}
-      <section className="nb-pane nb-list-pane" aria-label="笔记列表">
-        <div className="nb-pane-head">
-          <h2 className="nb-pane-title">
-            {folderKey === ALL ? '全部笔记' : folderKey === RECENT ? '最近编辑'
-              : folderKey === NONE ? '未分类' : folderName(folderKey) || '笔记'}
-          </h2>
-          <span className="nb-pane-sub">{visibleNotes.length} 篇</span>
-          <div className="nb-head-actions">
-            <button type="button" className="nb-icon-btn" title="导入 Markdown 笔记" aria-label="导入笔记"
-              onClick={() => setImportOpen(true)}>⇧</button>
-            <button type="button" className="nb-icon-btn" title="导出笔记（Markdown / PDF）" aria-label="导出笔记"
-              onClick={() => setExportDialog({ scope: 'list', format: 'md' })}>⇩</button>
-            <button type="button" className="nb-icon-btn is-primary" title="新建笔记" aria-label="新建笔记"
-              onClick={() => void createNote()}>＋</button>
-          </div>
-        </div>
-        <div className="nb-toolbar nb-search-toolbar">
-          <div className="nb-search-line">
-            <div className="nb-search">
-              <input className="input" placeholder="搜索标题与正文" value={q}
-                onChange={e => setQ(e.target.value)} aria-label="搜索笔记" />
-              {q && <button type="button" className="nb-search-clear" aria-label="清空搜索" onClick={() => setQ('')}>✕</button>}
-            </div>
-            <button type="button" className={`nb-icon-btn ${replaceOpen ? 'is-active' : ''}`}
-              title={replaceOpen ? '收起全局替换' : '展开全局替换'} aria-label="展开全局替换"
-              aria-expanded={replaceOpen} onClick={() => setReplaceOpen(v => !v)}>⇄</button>
-          </div>
-          {replaceOpen && <div className="nb-replace-line">
-            <input className="input" placeholder="替换为…（仅正文）" value={replaceTerm}
-              maxLength={500} onChange={e => setReplaceTerm(e.target.value)} aria-label="替换为" />
-            <button type="button" className="btn btn-sm btn-primary"
-              disabled={!keyword || searching || !visibleNotes.length}
-              onClick={openReplaceAll}>全部替换</button>
-          </div>}
-          <div className="nb-sort-line">
-            <Select value={sortKey} options={SORT_OPTIONS} className="nb-sort-select"
-              onChange={v => setSortKey(v as SortKey)} />
-            <button type="button" className="nb-icon-btn" disabled={sortKey === 'custom'}
-              title={sortKey === 'custom' ? '自定义顺序不支持升降序' : sortDir === 'desc' ? '当前降序，点击切为升序' : '当前升序，点击切为降序'}
-              aria-label={sortDir === 'desc' ? '切换为升序' : '切换为降序'}
-              onClick={() => setSortDir(d => d === 'desc' ? 'asc' : 'desc')}>
-              {sortKey === 'custom' ? '⇅' : sortDir === 'desc' ? '↓' : '↑'}
-            </button>
-          </div>
-          {keyword && <div className="nb-search-status" role="status">
-            {searching ? '正在检索…'
-              : searchErr ? `检索失败：${searchErr}`
-                : `找到 ${searchState?.total ?? 0} 篇${searchState?.truncated ? ` · 结果较多，仅取前 ${SEARCH_LIMIT} 篇` : ''}`}
-          </div>}
-        </div>
-        <div className="nb-scroll">
-          {!loaded ? null : loadErr && notes.length === 0
-            ? <div className="nb-empty"><strong>加载失败</strong><span className="nb-empty-hint">{loadErr}</span></div>
-            : keyword && searching && !searchState
-              ? <div className="nb-empty"><strong>正在检索…</strong><span className="nb-empty-hint">由服务端在笔记正文中查找</span></div>
-              : searchErr
-                ? <div className="nb-empty"><strong>检索失败</strong><span className="nb-empty-hint">{searchErr}</span></div>
-                : visibleNotes.length === 0
-                  ? <div className="nb-empty">
-                    <strong>{keyword ? '没有匹配的笔记' : '这里还没有笔记'}</strong>
-                    <span className="nb-empty-hint">{keyword ? '试试正文里的其它词，或清空搜索' : '点右上角 ＋ 新建一篇，正文会自动保存'}</span>
-                    {!keyword && <button type="button" className="btn btn-primary btn-sm" onClick={() => void createNote()}>＋ 新建笔记</button>}
-                  </div>
-                  : <>
-                    {visibleNotes.slice(0, LIST_RENDER_LIMIT).map(n => {
-                      const mark = dropNote && dropNote.id === n.id ? dropNote.position : null
-                      const snippet = keyword ? searchState?.snippets.get(n.id) : undefined
-                      return (
-                        <div key={n.id} role="button" tabIndex={0}
-                          draggable={sortKey === 'custom'}
-                          className={`nb-note-item ${selectedId === n.id ? 'is-active' : ''} ${dragNote === n.id ? 'is-dragging' : ''} ${mark === 'before' ? 'is-drop-before' : ''} ${mark === 'after' ? 'is-drop-after' : ''}`}
-                          aria-current={selectedId === n.id ? 'true' : undefined}
-                          title={sortKey === 'custom' ? '拖动可调整顺序' : noteTitle(n)}
-                          onClick={() => selectNote(n.id)}
-                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNote(n.id) } }}
-                          onDragStart={e => {
-                            if (sortKey !== 'custom') return
-                            e.dataTransfer.effectAllowed = 'move'
-                            e.dataTransfer.setData('text/plain', n.id)
-                            setDragNote(n.id)
-                          }}
-                          onDragEnd={() => { setDragNote(null); setDropNote(null) }}
-                          onDragOver={e => {
-                            const m = noteDropMark(e, n)
-                            if (m) { e.preventDefault(); setDropNote(m) }
-                          }}
-                          onDragLeave={() => setDropNote(m => m?.id === n.id ? null : m)}
-                          onDrop={e => {
-                            const m = noteDropMark(e, n)
-                            if (!m) return
-                            e.preventDefault()
-                            void dropOnNote(n, m.position)
-                          }}>
-                          <div className="nb-note-top">
-                            <span className="nb-note-title"><Highlight text={noteTitle(n)} term={keyword} /></span>
-                            <span className="nb-note-time">{shortTime(sortKey === 'created' ? n.created_at : n.updated_at)}</span>
-                          </div>
-                          <div className="nb-note-summary">
-                            {snippet !== undefined
-                              ? <Highlight text={snippet} term={keyword} />
-                              : (n.summary || '（空白笔记）')}
-                          </div>
-                          <div className="nb-note-foot">
-                            <span className="nb-note-folder">{n.folder_id ? (folderName(n.folder_id) || '未分类') : '未分类'}</span>
-                            {keyword && <span className="nb-hit-count">×{searchState?.hits.get(n.id) ?? 0}</span>}
-                            <span className="nb-note-ops">
-                              <button type="button" className="nb-icon-btn" title="移动到目录" aria-label={`移动 ${noteTitle(n)} 到目录`}
-                                onClick={e => { e.stopPropagation(); setMoveId(n.id) }}>↪</button>
-                              <button type="button" className="nb-icon-btn" title="删除" aria-label={`删除 ${noteTitle(n)}`}
-                                onClick={e => { e.stopPropagation(); removeNote(n) }}>✕</button>
-                            </span>
-                          </div>
-                        </div>
-                      )
-                    })}
-                    {visibleNotes.length > LIST_RENDER_LIMIT &&
-                      <div className="nb-list-more">仅显示前 {LIST_RENDER_LIMIT} 篇，共 {visibleNotes.length} 篇；缩小关键词可看全</div>}
-                  </>}
-        </div>
+      <section id="nb-list-pane" ref={listPaneRef}
+        className={`nb-pane nb-list-pane ${listRail ? 'is-rail' : ''}`}
+        aria-label="笔记列表"
+        onMouseEnter={listRail ? () => schedulePeek('list', PEEK_IN_DELAY) : undefined}
+        onMouseLeave={listRail ? () => schedulePeekClose() : undefined}
+        onMouseDown={listRail ? clearPeekTimer : undefined}
+        onBlur={listRail ? onRailGroupBlur('list') : undefined}>
+        {listRail ? renderListRail() : renderListBody(false)}
       </section>
 
       <Splitter label="调整笔记列表宽度" value={widths.list}
         min={LIST_LIMIT.min} max={LIST_LIMIT.max} defaultValue={DEFAULT_WIDTHS.list}
-        onChange={v => setWidths(m => ({ ...m, list: v }))} />
+        onChange={v => setWidths(m => ({ ...m, list: v }))} disabled={listRail} />
+      {peek === 'list' && renderPeek('list')}
 
       {/* 03 内容编辑区 */}
       <section className="nb-pane nb-editor-pane" aria-label="笔记内容">
@@ -1987,6 +2254,10 @@ export function Notebook() {
 
       {importOpen && <ImportDialog targetLabel={importTargetLabel} busy={ioBusy}
         onClose={() => setImportOpen(false)} onSubmit={(items, keep) => void runImport(items, keep)} />}
+
+      {/* 图标条说明：fixed 定位，不受面板 overflow / backdrop-filter 裁剪 */}
+      {tip && !peek && <div className="nb-rail-tip" role="tooltip"
+        style={{ left: tip.x, top: tip.y }}>{tip.text}</div>}
     </div>
   )
 }

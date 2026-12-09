@@ -5,18 +5,24 @@
    ============================================================ */
 
 .nb-shell {
-  /* 两处宽度由组件按用户拖动结果写入；CSS 再按视口夹紧但不改写已保存的值 */
+  /* 两处宽度由组件按用户拖动结果写入；CSS 再按视口夹紧但不改写已保存的值。
+     折叠只改「列宽变量」，grid 列数与 DOM 顺序恒定，分隔条不会错位。 */
   --nb-folder-w: 216px;
   --nb-list-w: 300px;
+  --nb-rail-w: 44px;
+  --nb-folder-col: clamp(168px, var(--nb-folder-w), 360px);
+  --nb-list-col: clamp(220px, var(--nb-list-w), 460px);
+  position: relative;
   display: grid;
   grid-template-columns:
-    clamp(168px, var(--nb-folder-w), 360px) 7px
-    clamp(220px, var(--nb-list-w), 460px) 7px
-    minmax(0, 1fr);
+    var(--nb-folder-col) 7px var(--nb-list-col) 7px minmax(0, 1fr);
   height: calc(100vh - 196px);
   min-height: 560px;
   margin-top: 2px;
 }
+/* 特异性高于下面各断点里的 .nb-shell，折叠态不会被 clamp 夹回正常宽度 */
+.nb-shell.is-folder-rail { --nb-folder-col: var(--nb-rail-w); }
+.nb-shell.is-list-rail { --nb-list-col: var(--nb-rail-w); }
 
 .nb-pane {
   display: flex; flex-direction: column;
@@ -50,6 +56,42 @@
 .nb-splitter:hover::after, .nb-splitter.is-active::after { opacity: .85; background: var(--color-accent); }
 .nb-splitter:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -3px; }
 body.nb-resizing { cursor: col-resize; user-select: none; }
+/* 折叠成图标条后分隔条仍占位，但不再可拖 / 可聚焦 */
+.nb-splitter.is-disabled { pointer-events: none; }
+.nb-splitter.is-disabled::before { opacity: .3; }
+.nb-splitter.is-disabled::after { display: none; }
+
+/* ---------- 图标条（rail）：44px 一列，标签交给自定义 tooltip ---------- */
+.nb-pane.is-rail { padding: 0; }
+.nb-rail {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  height: 100%; min-height: 0; padding: 8px 0;
+}
+.nb-rail-scroll {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  flex: 1 1 auto; width: 100%; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-width: none;
+}
+.nb-rail-scroll::-webkit-scrollbar { width: 0; }
+.nb-rail-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 30px; height: 30px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--color-muted);
+  font: inherit; font-size: 14px; line-height: 1; cursor: pointer;
+  transition: background-color var(--dur-micro), color var(--dur-micro),
+    border-color var(--dur-micro);
+}
+.nb-rail-btn:hover, .nb-rail-btn:focus-visible {
+  color: var(--color-text); background: var(--color-surface-2);
+  border-color: var(--color-border);
+}
+.nb-rail-btn.is-active { background: var(--color-accent); color: var(--color-accent-ink); }
+.nb-rail-btn.is-primary { color: var(--color-accent); }
+.nb-rail-btn.is-control { color: var(--color-text); font-size: 16px; }
+.nb-rail-btn.is-control:hover { color: var(--color-accent); }
+.nb-rail-divider { flex: none; width: 18px; height: 1px; margin: 4px 0; background: var(--color-border); }
+.nb-rail-empty, .nb-rail-more { flex: none; padding: 4px 0; color: var(--color-muted); font-size: 11px; }
 
 /* ---------- 栏头 ---------- */
 .nb-pane-head {
@@ -78,6 +120,50 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
 }
 .nb-icon-btn.is-primary { color: var(--color-accent); }
 .nb-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+.nb-collapse-btn { font-size: 16px; }
+
+/* ---------- hover 飞出（peek）：绝对定位覆盖后续栏，不推动 grid ---------- */
+.nb-peek {
+  position: absolute; top: 0; bottom: 0; z-index: 40;
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  width: clamp(200px, var(--nb-peek-w, 216px), 420px);
+  max-width: 62vw;
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  border: 1px solid var(--color-border-strong); border-radius: 12px;
+  box-shadow: var(--shadow-3), 0 18px 48px rgba(31, 30, 27, .18);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  animation: nb-peek-in var(--dur-base) var(--ease-out) both;
+}
+.nb-peek-folders { left: var(--nb-folder-col); }
+.nb-peek-list { left: calc(var(--nb-folder-col) + 7px + var(--nb-list-col)); }
+.nb-peek-foot {
+  flex: none; padding: 7px 12px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-muted); font-size: 10px; text-align: center;
+}
+@keyframes nb-peek-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- 图标条说明：fixed，不受面板 overflow / backdrop-filter 裁剪 ---------- */
+.nb-rail-tip {
+  position: fixed; z-index: 60; transform: translateY(-50%);
+  max-width: 240px; padding: 6px 10px;
+  border: 1px solid var(--color-border-strong); border-radius: 7px;
+  background: var(--color-surface); color: var(--color-text);
+  box-shadow: var(--shadow-2);
+  font-size: 11px; line-height: 1.45; white-space: nowrap;
+  pointer-events: none;
+  animation: nb-tip-in var(--dur-micro) var(--ease-out) both;
+}
+@keyframes nb-tip-in {
+  from { opacity: 0; transform: translateY(-50%) translateX(-4px); }
+  to { opacity: 1; transform: translateY(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nb-peek, .nb-rail-tip { animation: none; }
+}
 
 .nb-toolbar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -556,15 +642,16 @@ body.nb-resizing { cursor: col-resize; user-select: none; }
 
 /* ---------- 窄屏：三栏改为纵向堆叠，分隔条失去意义 ---------- */
 @media (max-width: 1080px) {
+  /* 只改列宽变量：grid 定义保持唯一，折叠态的 is-*-rail 特异性更高，不会被这里覆盖 */
   .nb-shell {
-    grid-template-columns:
-      clamp(150px, 23vw, 230px) 7px
-      clamp(180px, 25vw, 260px) 7px
-      minmax(0, 1fr);
+    --nb-folder-col: clamp(150px, 23vw, 230px);
+    --nb-list-col: clamp(180px, 25vw, 260px);
   }
 }
 @media (max-width: 860px) {
   .nb-shell { display: flex; flex-direction: column; gap: 12px; height: auto; min-height: 0; }
+  /* 纵向堆叠时组件强制按展开渲染，这里再兜底隐藏浮层 */
+  .nb-peek, .nb-rail-tip { display: none; }
   .nb-splitter { display: none; }
   .nb-pane { min-height: 240px; max-height: 46vh; }
   .nb-editor-pane { min-height: 68vh; max-height: none; }
