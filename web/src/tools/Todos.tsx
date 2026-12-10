@@ -731,7 +731,7 @@ export function Todos() {
             <div className="wizard-section-label">下一期属性 · 只影响新待办</div>
             <TodoForm value={nextForm} onChange={onNextFormChange} allTags={allTags}
               syncAnchor={false} onSyncAnchor={() => {}}
-              dueLabel="下一期日期" leadDescription descriptionRows={3}
+              dueLabel="下一期日期" leadDescription descriptionRows={4}
               repeatNote={!nextForm.due_date
                 ? '请先设置下一期日期。'
                 : '新待办将按此规则继续重复；设为「不重复」则生成最后一条。'} />

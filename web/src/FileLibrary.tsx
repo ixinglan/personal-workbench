@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { withBase, withBaseUrl } from './base'
-import { Confirm, Field, Modal, Pager, Popover, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage } from './components'
+import { Confirm, Field, Modal, Pager, Popover, Select, toast, usePagination, useSaving, usePersistedState, persistedValue, safeStorage, openImageViewer } from './components'
 
 export type LibraryMode = 'library' | 'work_library' | 'vault'
 
@@ -295,7 +295,11 @@ function FilePreviewModal({ file, onClose }: { file: any; onClose: () => void })
 
   let body: React.ReactNode
   if (isImage(file.mime)) {
-    body = <img className="file-preview-img" src={url} alt={file.original_name} />
+    body = <button type="button" className="file-preview-zoom" title="点击放大查看"
+      aria-label={`放大查看 ${file.original_name}`}
+      onClick={() => openImageViewer(url, file.original_name)}>
+      <img className="file-preview-img" src={url} alt={file.original_name} />
+    </button>
   } else if (['application/pdf', 'text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)) {
     // HTML/SVG 是可执行文档：后端 CSP 之外再用 sandbox 禁止脚本与同源访问
     const active = ['text/html', 'application/xhtml+xml', 'image/svg+xml'].includes(file.mime)

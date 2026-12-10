@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
 import { withBaseUrl } from './base'
@@ -565,37 +565,270 @@ async function uploadImages(files: File[]): Promise<string[]> {
   return refs
 }
 
-/** 灯箱也注册进浮层栈：Esc 只关栈顶，不会连带关掉脑图专注窗口。 */
-function Lightbox({ url, onClose }: { url: string; onClose: () => void }) {
+/* ------------------------------------------------------------------
+   全局图片查看器：任意位置调用 openImageViewer(url) 即可全屏查看。
+   工具栏 / 滚轮 / 键盘 / 双击都能缩放，放大后拖拽平移，双指可捏合；
+   沿用 useLayer 浮层栈，Esc 只关栈顶，不会连带关掉下层弹窗。
+   ------------------------------------------------------------------ */
+type ViewerState = { src: string; alt: string } | null
+let viewerState: ViewerState = null
+const viewerListeners = new Set<() => void>()
+const viewerSnapshot = () => viewerState
+const subscribeViewer = (fn: () => void) => {
+  viewerListeners.add(fn)
+  return () => { viewerListeners.delete(fn) }
+}
+/** 打开全屏图片查看器；站内根路径在组件内统一补部署前缀。 */
+export function openImageViewer(src: string, alt = '') {
+  if (!src) return
+  viewerState = { src, alt }
+  viewerListeners.forEach(fn => fn())
+}
+const closeViewer = () => {
+  viewerState = null
+  viewerListeners.forEach(fn => fn())
+}
+
+const VIEWER_MIN = 0.1
+const VIEWER_MAX = 8
+
+function ImageViewer({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
   useLayer(onClose, ref)
+
+  const [scale, setScale] = useState(1)
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  // 原生 wheel / pointer 处理都读同一个 ref，避免闭包拿到过期的缩放值与图片尺寸
+  const view = useRef({ scale: 1, x: 0, y: 0, w: 0, h: 0 })
+  const userZoomed = useRef(false)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const dragStart = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const pinchStart = useRef<{ dist: number; scale: number } | null>(null)
+  const moved = useRef(false)
+  // 指针捕获会把 click / dblclick 派发到舞台而不是图片，必须自己记下按下时是否在图片上
+  const downOnImage = useRef(false)
+
+  const clamp = (x: number, y: number, s: number) => {
+    const stage = stageRef.current
+    const { w, h } = view.current
+    if (!stage || !w || !h) return { x, y }
+    const maxX = Math.max(0, (w * s - stage.clientWidth) / 2)
+    const maxY = Math.max(0, (h * s - stage.clientHeight) / 2)
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    }
+  }
+  const applyView = (s: number, x: number, y: number) => {
+    const next = Math.max(VIEWER_MIN, Math.min(VIEWER_MAX, s))
+    const pos = clamp(x, y, next)
+    view.current.scale = next
+    view.current.x = pos.x
+    view.current.y = pos.y
+    setScale(next); setOffset(pos)
+  }
+  const fit = () => {
+    const stage = stageRef.current
+    const { w, h } = view.current
+    if (!stage || !w || !h) return
+    const s = Math.max(VIEWER_MIN,
+      Math.min((stage.clientWidth - 40) / w, (stage.clientHeight - 40) / h, 1))
+    userZoomed.current = false
+    applyView(s, 0, 0)
+  }
+  const zoomAt = (factor: number, px = 0, py = 0) => {
+    const { scale: s, x, y } = view.current
+    const next = Math.max(VIEWER_MIN, Math.min(VIEWER_MAX, s * factor))
+    const ratio = next / s
+    userZoomed.current = true
+    // 以指针位置为锚点：p - (p - t) * (next / current)
+    applyView(next, px - (px - x) * ratio, py - (py - y) * ratio)
+  }
+  const toOriginal = () => { userZoomed.current = true; applyView(1, 0, 0) }
+
+  const onImgLoad = () => {
+    const img = imgRef.current
+    if (!img) return
+    // 无固定尺寸的 SVG 可能给不出 naturalWidth，退回布局尺寸兜底
+    const w = img.naturalWidth || img.offsetWidth
+    const h = img.naturalHeight || img.offsetHeight
+    if (!w || !h) { setFailed(true); return }
+    view.current.w = w
+    view.current.h = h
+    setReady(true)
+    fit()
+  }
+
+  // React 的 onWheel 在根节点是 passive 的，必须用原生监听才能 preventDefault
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      zoomAt(Math.exp(-e.deltaY * 0.0015),
+        e.clientX - rect.left - rect.width / 2,
+        e.clientY - rect.top - rect.height / 2)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // 不用方向键，避免与全局切页快捷键冲突；Esc 交给浮层栈统一处理
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(1.2) }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.2) }
+      else if (e.key === '0') { e.preventDefault(); fit() }
+      else if (e.key === '1') { e.preventDefault(); toOriginal() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    const onResize = () => {
+      if (!userZoomed.current) fit()
+      else applyView(view.current.scale, view.current.x, view.current.y)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    moved.current = false
+    downOnImage.current = e.target instanceof HTMLImageElement
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 1) {
+      dragStart.current = { x: e.clientX, y: e.clientY, ox: view.current.x, oy: view.current.y }
+      setDragging(true)
+    } else if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      pinchStart.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), scale: view.current.scale }
+      dragStart.current = null
+    }
+  }
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(e.pointerId)) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 2 && pinchStart.current) {
+      const [a, b] = [...pointers.current.values()]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y)
+      if (pinchStart.current.dist > 0) {
+        userZoomed.current = true
+        applyView(pinchStart.current.scale * dist / pinchStart.current.dist, view.current.x, view.current.y)
+      }
+      moved.current = true
+      return
+    }
+    if (pointers.current.size === 1 && dragStart.current) {
+      const { x, y, ox, oy } = dragStart.current
+      const dx = e.clientX - x, dy = e.clientY - y
+      if (Math.abs(dx) + Math.abs(dy) > 3) moved.current = true
+      applyView(view.current.scale, ox + dx, oy + dy)
+    }
+  }
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId)
+    if (pointers.current.size < 2) pinchStart.current = null
+    if (pointers.current.size === 0) { dragStart.current = null; setDragging(false) }
+    else {
+      const p = [...pointers.current.values()][0]
+      dragStart.current = { x: p.x, y: p.y, ox: view.current.x, oy: view.current.y }
+    }
+  }
+  const onStageClick = () => {
+    const onImage = downOnImage.current
+    downOnImage.current = false
+    // 拖拽 / 捏合之后紧跟的 click 先消费掉，避免下一次点空白被误吞
+    if (moved.current) { moved.current = false; return }
+    if (onImage) return
+    onClose()
+  }
+  const onStageDoubleClick = () => {
+    if (Math.abs(view.current.scale - 1) < 0.02) fit()
+    else toOriginal()
+  }
+
   return createPortal(
-    <div ref={ref} className="rich-lightbox" onClick={onClose} role="dialog" aria-label="图片预览">
-      <img src={withBaseUrl(url)} alt="图片大图" />
-      <span className="rich-lightbox-hint">点击任意处关闭 · Esc</span>
+    <div ref={ref} className="rich-lightbox" role="dialog" aria-modal="true"
+      aria-label={alt ? `图片预览 · ${alt}` : '图片预览'}>
+      <div className="iv-toolbar" onClick={e => e.stopPropagation()}>
+        <button type="button" className="btn btn-sm" onClick={() => zoomAt(1 / 1.2)}
+          aria-label="缩小" title="缩小（-）">－</button>
+        <span className="iv-zoom" aria-live="polite">{Math.round(scale * 100)}%</span>
+        <button type="button" className="btn btn-sm" onClick={() => zoomAt(1.2)}
+          aria-label="放大" title="放大（+）">＋</button>
+        <button type="button" className="btn btn-sm" onClick={fit} title="适应窗口（0）">适应</button>
+        <button type="button" className="btn btn-sm" onClick={toOriginal} title="原始尺寸（1）">1:1</button>
+        {alt && <span className="iv-name" title={alt}>{alt}</span>}
+        <button type="button" className="btn btn-sm iv-close" onClick={onClose}
+          aria-label="关闭图片预览" title="关闭（Esc）">✕</button>
+      </div>
+      <div ref={stageRef} className={`iv-stage ${dragging ? 'is-dragging' : ''}`}
+        onClick={onStageClick} onDoubleClick={onStageDoubleClick}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+        <img ref={imgRef} src={withBaseUrl(src)} alt={alt || '图片预览'} draggable={false}
+          style={{
+            visibility: ready && !failed ? 'visible' : 'hidden',
+            transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+          }}
+          onLoad={onImgLoad} onError={() => setFailed(true)} />
+        {!ready && !failed && <div className="iv-status">正在加载图片…</div>}
+        {failed && <div className="iv-status">图片加载失败</div>}
+      </div>
+      <div className="rich-lightbox-hint">
+        滚轮 / ＋ － 缩放 · 双击切换原始尺寸 · 放大后拖动查看 · 0 适应 · 1 原始 · 点空白处 / Esc 关闭
+      </div>
     </div>,
     document.body,
   )
 }
 
+/** 挂在应用根部一次；同时接管 Markdown 排版预览里的图片点击。 */
+export function ImageViewerHost() {
+  const state = useSyncExternalStore(subscribeViewer, viewerSnapshot, viewerSnapshot)
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const t = e.target
+      if (!(t instanceof HTMLImageElement) || !t.closest('.markdown-preview')) return
+      const src = t.currentSrc || t.src
+      if (!src) return
+      e.preventDefault()
+      e.stopPropagation()
+      openImageViewer(src, t.alt || '')
+    }
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+  }, [])
+  return state
+    ? <ImageViewer key={state.src} src={state.src} alt={state.alt} onClose={closeViewer} />
+    : null
+}
+
 /** 只读展示：文字保留换行，图片引用渲染为可点击放大的缩略图。 */
 export function RichText({ value, className = '' }: { value?: string; className?: string }) {
-  const [lightbox, setLightbox] = useState<string | null>(null)
   const parts = parseContent(value || '')
   const hasImage = parts.some(p => typeof p !== 'string')
-  return (
-    <>
-      <div className={`rich-text ${hasImage ? 'has-image' : ''} ${className}`}>
-        {parts.map((p, i) => typeof p === 'string'
-          ? <span key={i}>{p}</span>
-          : <button key={i} type="button" className="rich-thumb" title={p.alt || '查看大图'}
-              onClick={() => setLightbox(p.url)}>
-              <img src={withBaseUrl(p.url)} alt={p.alt || '图片附件'} loading="lazy" />
-            </button>)}
-      </div>
-      {lightbox && <Lightbox url={lightbox} onClose={() => setLightbox(null)} />}
-    </>
-  )
+  return <div className={`rich-text ${hasImage ? 'has-image' : ''} ${className}`}>
+    {parts.map((p, i) => typeof p === 'string'
+      ? <span key={i}>{p}</span>
+      : <button key={i} type="button" className="rich-thumb" title={p.alt || '查看大图'}
+          onClick={() => openImageViewer(p.url, p.alt)}>
+          <img src={withBaseUrl(p.url)} alt={p.alt || '图片附件'} loading="lazy" />
+        </button>)}
+  </div>
 }
 
 interface DetailMeta { label: string; value?: React.ReactNode }
@@ -654,7 +887,6 @@ interface PasteTextareaProps {
 export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages, onKeyDown, autoFocus, compact, className = '' }: PasteTextareaProps) {
   const [busy, setBusy] = useState(false)
   const [drag, setDrag] = useState(false)
-  const [preview, setPreview] = useState<string | null>(null)
   const ref = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const images = parseContent(value).filter((p): p is { url: string; alt: string; raw: string } => typeof p !== 'string')
@@ -716,7 +948,7 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
   }
 
   return (
-    <div className={`paste-field ${compact ? 'is-compact' : ''}`}>
+    <div className={`paste-field ${compact ? 'is-compact' : ''} ${!compact && rows >= 4 ? 'is-roomy' : ''}`}>
       <textarea ref={ref} className={`textarea ${drag ? 'is-dragover' : ''} ${className}`} rows={rows} value={value}
         placeholder={placeholder} autoFocus={autoFocus} title="Tab 缩进"
         onChange={e => onChange(e.target.value)} onPaste={handlePaste} onKeyDown={onKeyDown}
@@ -733,15 +965,14 @@ export function PasteTextarea({ value, onChange, placeholder, rows = 4, onImages
       </div>
       {images.length > 0 && <div className="paste-thumbs">
         {images.map((im, i) => <div key={`${im.url}-${i}`} className="paste-thumb">
-          <button type="button" className="paste-thumb-preview" title={`预览 ${im.alt || '图片'}`}
-            aria-label={`预览 ${im.alt || '图片'}`} onClick={() => setPreview(im.url)}>
+          <button type="button" className="paste-thumb-preview" title={`放大查看 ${im.alt || '图片'}`}
+            aria-label={`放大查看 ${im.alt || '图片'}`} onClick={() => openImageViewer(im.url, im.alt)}>
             <img src={withBaseUrl(im.url)} alt={im.alt || '附件'} />
           </button>
           <button type="button" className="paste-thumb-remove" aria-label="移除这张图片"
             onClick={() => removeImage(im.raw)}>✕</button>
         </div>)}
       </div>}
-      {preview && <Lightbox url={preview} onClose={() => setPreview(null)} />}
     </div>
   )
 }
