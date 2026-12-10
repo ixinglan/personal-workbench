@@ -753,7 +753,7 @@ export function Confirm({
   confirmText?: string
   onConfirm: () => void | Promise<void>
   onCancel: () => void
-  /** 确认前的补充信息 / 输入，例如重复待办里可改的「下一期日期」 */
+  /** 确认前的补充信息 / 输入，由调用方按需渲染 */
   children?: React.ReactNode
 }) {
   const [busy, setBusy] = useState(false)

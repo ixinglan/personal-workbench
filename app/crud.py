@@ -1034,6 +1034,13 @@ def update_item(table: str, item_id: str, payload: dict, _=Depends(require_auth)
         if table in _SORT_ORDER_TABLES:
             conn.execute("BEGIN IMMEDIATE")
             _validate_sort_order(conn, table, clean, partial=True, item_id=item_id)
+        if table == "todos" and clean.get("recurrence"):
+            # 「不重复」中途改成重复时补齐首期元数据：series_id / series_seq 是只读列，
+            # 不补的话 /complete 会把本期当第 0 期、下一期算成第 2 期，系列语义错乱。
+            series = conn.execute("SELECT series_id, series_seq FROM todos WHERE id=?", (item_id,)).fetchone()
+            if series and not (series["series_id"] and (series["series_seq"] or 0) > 0):
+                clean["series_id"] = item_id
+                clean["series_seq"] = 1
         _validate_relations(conn, table, clean)
         # 跨归属移动时序号校验会补写 sort_order，SQL 片段必须在校验之后生成
         sets = ", ".join(f"{k}=?" for k in clean)
@@ -1089,6 +1096,9 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
     override = str(payload.get("next_due") or "").strip()
     if override and not recurrence.valid_date(override):
         raise HTTPException(400, "下一期日期不合法")
+    # 完成弹窗里清空「下一期日期」= 本次完成后不再物化下一期。用显式标记而不是
+    # 复用空 override，因为「不传 next_due」的既有语义是按原规则自动推算。
+    skip_next = bool(payload.get("skip_next"))
 
     conn = connect()
     pending_files: list[str] = []
@@ -1151,6 +1161,13 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
                 return finish(result)
             # 下一期已被用户删除：清掉悬空引用，本次重新生成
             conn.execute("UPDATE todos SET next_id='' WHERE id=?", (item_id,))
+
+        if skip_next:
+            # 只跳过本次生成：规则、期号与历史都保留，恢复为待办后重新完成仍会继续。
+            # 放在幂等分支之后，已经存在且被人工编辑 / 已完成的下一期不会被静默丢弃。
+            result["next"] = None
+            result["stopped"] = True
+            return finish(result)
 
         try:
             occ = recurrence.next_occurrence(
