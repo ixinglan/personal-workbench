@@ -1083,7 +1083,11 @@ def delete_item(table: str, item_id: str, _=Depends(require_auth)):
 
 @router.patch("/todos/{item_id}/complete")
 def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_auth)):
-    """完成 / 恢复待办；重复项在完成的同一事务内物化下一期。
+    """完成 / 恢复待办；完成向导在同一事务内写入「本期补充」与「下一期」。
+
+    两组数据严格分离：completion 只改本期归档记录，next.fields 只改新生成的
+    待办，下一期字段以「本期完成前」的行快照打底，因此完成备注不会串到下一期，
+    改标题也只影响新待办。
 
     幂等：next_id 已指向一条仍存在的待办时不再生成，防双击与请求重试。
     撤销：恢复为待办时，只有「自动生成且从未被人工编辑」的下一期会被删除；
@@ -1093,15 +1097,41 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
     status = payload.get("status", "done")
     if status not in ("done", "todo"):
         raise HTTPException(400, "状态不合法")
-    override = str(payload.get("next_due") or "").strip()
-    if override and not recurrence.valid_date(override):
+
+    # 本期补充内容只开放内容字段；状态、时间、系列关联一律不接受客户端写入
+    done_fields = ("title", "description", "priority", "tags", "subtasks")
+    completion = payload.get("completion")
+    if completion is not None and not isinstance(completion, dict):
+        raise HTTPException(400, "完成内容格式不合法")
+    spec = payload.get("next")
+    if spec is not None and not isinstance(spec, dict):
+        raise HTTPException(400, "下一期设置格式不合法")
+    next_fields = (spec or {}).get("fields")
+    if next_fields is not None and not isinstance(next_fields, dict):
+        raise HTTPException(400, "下一期内容格式不合法")
+    spec_mode = (spec or {}).get("mode", "auto")
+    if spec_mode not in ("auto", "create", "skip"):
+        raise HTTPException(400, "下一期模式不合法")
+    spec_due = str((spec or {}).get("due_date") or "").strip()[:10]
+    if spec_due and not recurrence.valid_date(spec_due):
         raise HTTPException(400, "下一期日期不合法")
-    # 完成弹窗里清空「下一期日期」= 本次完成后不再物化下一期。用显式标记而不是
-    # 复用空 override，因为「不传 next_due」的既有语义是按原规则自动推算。
-    skip_next = bool(payload.get("skip_next"))
+
+    # 旧参数兼容：没有新格式时把 next_due / skip_next 折成等价的 next 设置
+    legacy_override = str(payload.get("next_due") or "").strip()
+    if legacy_override and not recurrence.valid_date(legacy_override):
+        raise HTTPException(400, "下一期日期不合法")
+    if spec is None and (payload.get("skip_next") or legacy_override):
+        spec = {"mode": "skip"} if payload.get("skip_next") else {
+            "mode": "create", "due_date": legacy_override,
+        }
+        spec_mode = spec["mode"]
+        spec_due = legacy_override if spec_mode == "create" else ""
+    spec_rule_raw = (spec or {}).get("recurrence")
 
     conn = connect()
     pending_files: list[str] = []
+    # 两处 description 都可能改掉内嵌图片引用，全部写完后统一回收一次孤儿图片
+    needs_image_cleanup = False
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM todos WHERE id=?", (item_id,)).fetchone()
@@ -1112,6 +1142,9 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
         result: dict = {"ok": True}
 
         def finish(payload_out: dict):
+            # 事务内统一回收：此时本期与下一期都已写入，引用扫描不会误判
+            if needs_image_cleanup:
+                pending_files.extend(_cleanup_orphan_images(conn))
             conn.commit()
             _remove_files_after_commit(pending_files)
             return payload_out
@@ -1145,14 +1178,27 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
                     result["next"] = {"id": child["id"], "due_date": child["due_date"], "status": child["status"]}
             return finish(result)
 
+        # 1) 完成补充只写本期。todo 是完成前读到的行快照，全程不改，
+        #    后面生成下一期时用它打底，两组数据天然隔离。
+        if completion:
+            done_clean = _read_body(
+                "todos", {k: v for k, v in completion.items() if k in done_fields}, partial=True)
+            if done_clean:
+                done_clean["updated_at"] = stamp
+                # 补充过完成内容 = 人工编辑，父级撤销完成时不应把这条静默删掉
+                done_clean["generated"] = 0
+                sets = ", ".join(f"{k}=?" for k in done_clean)
+                conn.execute(f"UPDATE todos SET {sets} WHERE id=?", list(done_clean.values()) + [item_id])
+                if "description" in done_clean:
+                    needs_image_cleanup = True
+                result["completion_applied"] = True
+
         conn.execute(
             "UPDATE todos SET status='done', completed_at=?, updated_at=? WHERE id=?",
             (stamp, stamp, item_id),
         )
-        rule = recurrence.parse_rule(todo.get("recurrence"))
-        if not rule:
-            return finish(result)
 
+        # 2) 幂等：已有下一期就直接返回，不能重复生成 / 丢弃手工改过的记录
         existing = todo.get("next_id") or ""
         if existing:
             child = conn.execute("SELECT id, due_date, status FROM todos WHERE id=?", (existing,)).fetchone()
@@ -1162,32 +1208,76 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
             # 下一期已被用户删除：清掉悬空引用，本次重新生成
             conn.execute("UPDATE todos SET next_id='' WHERE id=?", (item_id,))
 
-        if skip_next:
-            # 只跳过本次生成：规则、期号与历史都保留，恢复为待办后重新完成仍会继续。
-            # 放在幂等分支之后，已经存在且被人工编辑 / 已完成的下一期不会被静默丢弃。
+        if spec_mode == "skip":
+            # 到此结束：规则、期号与历史都保留，恢复为待办后重新完成仍会继续
             result["next"] = None
             result["stopped"] = True
             return finish(result)
 
-        try:
-            occ = recurrence.next_occurrence(
-                rule,
-                current_seq=int(todo.get("series_seq") or 1),
-                completed_on=date.today(),
-                override=override,
-            )
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        if not occ:
-            result["next"] = None
-            result["skipped"] = True
+        rule = recurrence.parse_rule(todo.get("recurrence"))
+        current_seq = int(todo.get("series_seq") or 1)
+        # auto = 保持「直接完成」的默认行为：本期不重复就不生成
+        if spec_mode == "auto" and not rule:
             return finish(result)
 
+        # 3) 下一期日期：只在用户手动改过时下推 override，否则按本期规则推算，
+        #    避免每次完成都把 anchor 重置成下一期日期（月末 / 闰日会逐期漂移）。
+        due = ""
+        next_seq = current_seq + 1
+        inferred_rule = rule
+        if rule:
+            try:
+                occ = recurrence.next_occurrence(
+                    rule, current_seq=current_seq, completed_on=date.today(),
+                    override=spec_due or legacy_override,
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            if not occ:
+                result["next"] = None
+                result["skipped"] = True
+                return finish(result)
+            due, next_seq, inferred_rule = occ["due"], occ["seq"], occ["rule"]
+        elif spec_due or legacy_override:
+            due = spec_due or legacy_override
+        else:
+            raise HTTPException(400, "请先设置下一期日期")
+
+        # 4) 下一期字段：本期原始快照打底 + 向导里设置的值覆盖
+        base = {k: todo.get(k) for k in ("title", "description", "priority", "scope", "tags", "subtasks")}
+        if next_fields:
+            clean_fields = _read_body("todos", next_fields, partial=True)
+            clean_fields.pop("due_date", None)     # 日期由上面的周期推算决定
+            clean_fields.pop("recurrence", None)   # 规则单独处理
+            base.update(clean_fields)
+            if "description" in clean_fields:
+                needs_image_cleanup = True
+        if not str(base.get("title") or "").strip():
+            raise HTTPException(400, "下一期事项不能为空")
+
+        # 向导显式给的规则优先；没给就沿用推算结果。空串 = 下一期不再重复
+        if spec_rule_raw is None:
+            next_rule = inferred_rule
+        else:
+            try:
+                next_rule = recurrence.validate_rule(spec_rule_raw, due)
+            except ValueError as e:
+                raise HTTPException(400, f"重复规则不合法：{e}")
+
         # 子任务只复制骨架：勾选状态与完成度归零，否则下一期一出生就是已完成
-        subs = _parse_subtasks(todo.get("subtasks"))
+        subs = _parse_subtasks(base.get("subtasks"))
         for sub in subs:
             sub["done"] = 0
         packed, progress = _pack_subtasks(subs)
+
+        # 中途从「不重复」改成重复：本期即系列首期，补齐系列元数据
+        series_id = todo.get("series_id") or ""
+        if spec_mode == "create" and not (series_id and current_seq > 0):
+            series_id = item_id
+            conn.execute("UPDATE todos SET series_id=?, series_seq=1 WHERE id=?", (item_id, item_id))
+        elif not series_id:
+            series_id = item_id
+
         new_id = uuid.uuid4().hex
         conn.execute(
             "INSERT INTO todos (id, title, description, priority, due_date, scope, status, tags, "
@@ -1195,14 +1285,16 @@ def complete_todo(item_id: str, payload: dict | None = None, _=Depends(require_a
             "recurrence, series_id, series_seq, next_id, generated) "
             "VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?, NULL, ?, ?, ?, ?, ?, '', 1)",
             (
-                new_id, todo.get("title"), todo.get("description"), todo.get("priority"),
-                occ["due"], todo.get("scope"), todo.get("tags"), packed, progress,
-                stamp, stamp, recurrence.dump_rule(occ["rule"]),
-                todo.get("series_id") or item_id, occ["seq"],
+                new_id, base.get("title"), base.get("description"), base.get("priority"),
+                due, base.get("scope"), base.get("tags"), packed, progress,
+                stamp, stamp, recurrence.dump_rule(next_rule), series_id, next_seq,
             ),
         )
         conn.execute("UPDATE todos SET next_id=? WHERE id=?", (new_id, item_id))
-        result["next"] = {"id": new_id, "due_date": occ["due"], "status": "todo", "seq": occ["seq"]}
+        result["next"] = {
+            "id": new_id, "due_date": due, "status": "todo", "seq": next_seq,
+            "title": base.get("title"),
+        }
         return finish(result)
     finally:
         conn.close()

@@ -231,18 +231,18 @@ function finalRule(form: any, syncAnchor: boolean): RecurrenceRule | null {
 
 /** 新增 / 编辑 / 完成共用同一套字段，避免三处表单各自漂移。
  *  leadDescription：完成弹窗把备注提到标题下面，点完成即可顺手补充完成情况。 */
-function TodoForm({ value, onChange, allTags, syncAnchor, onSyncAnchor, leadDescription = false, afterRepeat, descriptionRows, repeatNote }: {
+function TodoForm({ value, onChange, allTags, syncAnchor, onSyncAnchor, leadDescription = false, descriptionRows, repeatNote, dueLabel = '截止日' }: {
   value: any
   onChange: (v: any) => void
   allTags: string[]
   syncAnchor: boolean
   onSyncAnchor: (v: boolean) => void
   leadDescription?: boolean
-  /** 紧随「重复」设置的补充区，例如完成弹窗里的下一期日期 */
-  afterRepeat?: React.ReactNode
   descriptionRows?: number
-  /** 完成弹窗里由「下一期」决策决定的重复说明 */
+  /** 完成向导第二步里覆盖重复规则的说明文字 */
   repeatNote?: string
+  /** 日期字段在「下一期」语境下换名 */
+  dueLabel?: string
 }) {
   const set = (patch: any) => onChange({ ...value, ...patch })
   const description = <Field label="描述 / 附图">
@@ -255,14 +255,13 @@ function TodoForm({ value, onChange, allTags, syncAnchor, onSyncAnchor, leadDesc
     <div className="form-grid">
       <Field label="优先级"><Select value={value.priority || '中'} options={PRIORITY_OPTS}
         onChange={v => set({ priority: v })} /></Field>
-      <Field label="截止日"><DateField value={value.due_date || ''} placeholder="选择日期"
+      <Field label={dueLabel}><DateField value={value.due_date || ''} placeholder="选择日期"
         onChange={v => set({ due_date: v })} /></Field>
     </div>
     <RepeatEditor rule={value.recurrence} dueDate={value.due_date || ''} seq={Number(value.series_seq) || 1}
       isEdit={!!value.id} onChange={r => set({ recurrence: r })}
       syncAnchor={syncAnchor} onSyncAnchor={onSyncAnchor}
       previewRule={finalRule(value, syncAnchor)} noteOverride={repeatNote} />
-    {afterRepeat}
     <TagField label="标签（逗号分隔）" value={value.tags || ''} existing={allTags}
       placeholder="例如：产品, 工具, 生活" onChange={v => set({ tags: v })} />
     <SubtaskEditor value={value.subtasks} onChange={v => set({ subtasks: v })} />
@@ -299,20 +298,22 @@ export function Todos() {
   const subtaskReq = useRef(0)
   // 首次数据返回前不渲染空状态，避免切页瞬间闪一下「没有待处理事项」
   const [loaded, setLoaded] = useState(false)
-  // 重复待办：表单里的「重设起算日」勾选、完成弹窗里可手动改的下一期日期
+  // 编辑弹窗里的「重设起算日」勾选
   const [syncAnchor, setSyncAnchor] = useState(false)
-  const [nextDue, setNextDue] = useState('')
-  // 用户是否手动改过 / 清空过下一期日期：未动过就只做预览，不下推 override
+  // 完成向导：completing 是本期原始快照，两步数据各自独立，最后一步一次提交
+  const [completeStep, setCompleteStep] = useState<1 | 2>(1)
+  const [doneForm, setDoneForm] = useState<any>(null)
+  const [nextForm, setNextForm] = useState<any>(null)
+  const [nextMode, setNextMode] = useState<'continue' | 'end'>('end')
   const [nextDueTouched, setNextDueTouched] = useState(false)
-  const [nextEnded, setNextEnded] = useState(false)
-  const [nextLoading, setNextLoading] = useState(false)
-  const [overrideEnded, setOverrideEnded] = useState(false)
+  const [previewNextDue, setPreviewNextDue] = useState('')
+  const [nextPreviewEnded, setNextPreviewEnded] = useState(false)
+  const [nextPreviewLoading, setNextPreviewLoading] = useState(false)
 
-  const completeRule = completing ? finalRule(completing, syncAnchor) : null
-  const completeRuleSig = completeRule ? JSON.stringify(completeRule) : ''
-  const completeSeq = Number(completing?.series_seq) || 1
-  // 规则本身还有下一期，但用户主动清空了日期 → 本次完成后不再生成
-  const skipNext = !!completeRule && !nextEnded && !nextLoading && nextDueTouched && !nextDue
+  const originRule = completing ? parseRule(completing.recurrence) : null
+  // 只有用户手改过、且与规则推算值不同才下推 override，保持系列 anchor 稳定
+  const manualNextDue = nextDueTouched && nextForm?.due_date && nextForm.due_date !== previewNextDue
+    ? nextForm.due_date : ''
 
   const { page, pageSize, slice, pagerProps } = usePagination(
     view.total, `wb.ui.v1.todos.${scope}.${tab}`, [q, activeTag])
@@ -342,39 +343,59 @@ export function Todos() {
   }, [])
   const reload = useCallback(() => setRevision(v => v + 1), [])
   const openEdit = (it: any) => { setSyncAnchor(false); setEdit(toEdit(it)) }
+
+  /** 打开完成向导：本期快照全程不变，第一步只写本期，第二步只写下一期。
+   *  下一期表单从「完成前」的原始值预填，因此完成备注不会被带过去。 */
   const openComplete = (it: any) => {
-    setSyncAnchor(false); setNextDueTouched(false); setCompleting(toEdit(it))
+    const origin = toEdit(it)
+    const rule = parseRule(origin.recurrence)
+    const subs = parseSubtasks(origin.subtasks)
+    setCompleting(origin)
+    setCompleteStep(1)
+    setDoneForm({ title: origin.title || '', description: origin.description || '', subtasks: subs })
+    setNextForm({
+      ...origin,
+      id: '',                       // 新记录：不显示「重设起算日」勾选
+      status: 'todo',
+      due_date: '',                 // 由本期规则预览回来后填入
+      recurrence: rule,
+      series_seq: (Number(origin.series_seq) || 1) + 1,
+      subtasks: subs.map(s => ({ ...s, done: false })),
+    })
+    setNextMode(rule ? 'continue' : 'end')
+    setNextDueTouched(false)
+    setPreviewNextDue(''); setNextPreviewEnded(false); setNextPreviewLoading(!!rule)
   }
-  /** 规则本身被改动后，之前手填 / 清空的下一期日期不再适用，退回按新规则推算 */
-  const onCompleteFormChange = (v: any) => {
-    if (v.recurrence !== completing?.recurrence) setNextDueTouched(false)
-    setCompleting(v)
+  const closeComplete = () => {
+    setCompleting(null); setCompleteStep(1); setDoneForm(null); setNextForm(null)
+    setNextDueTouched(false)
+  }
+  const onNextFormChange = (v: any) => {
+    if (v.due_date !== nextForm?.due_date) setNextDueTouched(true)
+    setNextForm(v)
   }
 
-  // 完成弹窗按「最终会落库的规则」预览下一期；中途改成重复时会自动带出日期。
-  // 用户手动改过 / 清空过之后不再覆盖输入，避免打字打到一半被预览结果冲掉。
+  // 下一期日期只由「本期的规则 + 期号」推算；第二步改的是下一期自己的规则，不参与本次推算
   useEffect(() => {
-    if (!completeRule) { setNextDue(''); setNextEnded(false); setNextLoading(false); return }
-    if (nextDueTouched) return
+    const rule = completing ? parseRule(completing.recurrence) : null
+    if (!rule) { setPreviewNextDue(''); setNextPreviewEnded(false); setNextPreviewLoading(false); return }
     let alive = true
-    setNextLoading(true)
-    api.previewRecurrence(completeRule, completeSeq)
-      .then(r => { if (alive) { setNextDue(r.next || ''); setNextEnded(r.ended); setNextLoading(false) } })
-      .catch(() => { if (alive) { setNextDue(''); setNextEnded(false); setNextLoading(false) } })
+    setNextPreviewLoading(true)
+    api.previewRecurrence(rule, Number(completing.series_seq) || 1)
+      .then(r => {
+        if (!alive) return
+        setPreviewNextDue(r.next || '')
+        setNextPreviewEnded(r.ended)
+        setNextPreviewLoading(false)
+        if (r.ended) setNextMode('end')
+        // 只填空表单，用户已经手改过日期时绝不覆盖
+        setNextForm((f: any) => f && !f.due_date ? { ...f, due_date: r.next || '' } : f)
+      })
+      .catch(() => {
+        if (alive) { setPreviewNextDue(''); setNextPreviewEnded(false); setNextPreviewLoading(false) }
+      })
     return () => { alive = false }
-  }, [completeRuleSig, completeSeq, nextDueTouched])
-
-  // 手动改过的下一期若越过「结束于」，确认前就告知用户本次不会再生成
-  useEffect(() => {
-    if (!completeRule || !nextDue || !nextDueTouched) { setOverrideEnded(false); return }
-    let alive = true
-    const timer = window.setTimeout(() => {
-      api.previewRecurrence(completeRule, completeSeq, undefined, nextDue)
-        .then(r => { if (alive) setOverrideEnded(r.ended) })
-        .catch(() => { if (alive) setOverrideEnded(false) })
-    }, 200)
-    return () => { alive = false; window.clearTimeout(timer) }
-  }, [nextDue, completeRuleSig, completeSeq, nextDueTouched])
+  }, [completing?.id])
 
   // 总览焦点清单跳转带归属：兼容「目标页刚挂载」与「目标页已挂载」两种情况
   useEffect(() => {
@@ -422,20 +443,12 @@ export function Todos() {
   }
 
 
-  /** 完成 / 恢复；返回是否成功，失败时保留弹窗让用户重试。 */
-  const doComplete = async (it: any, manualNext = '', stopped = false): Promise<boolean> => {
-    const restoring = it.status === 'done'
-    const body: any = { status: restoring ? 'todo' : 'done' }
-    if (!restoring && manualNext) body.next_due = manualNext
-    if (!restoring && stopped) body.skip_next = true
+  /** 列表 / 详情里的「恢复为待办」：只走状态回退，不经过完成向导。 */
+  const doComplete = async (it: any): Promise<boolean> => {
     try {
-      const r: any = await api.patch(`todos/${it.id}/complete`, body)
+      const r: any = await api.patch(`todos/${it.id}/complete`, { status: 'todo' })
       reload()
-      if (restoring) toast(r?.rolled_back ? '已恢复 · 自动生成的下一期已撤销' : '已恢复')
-      else if (r?.stopped) toast('已完成 · 本次不再生成下一期')
-      else if (r?.next?.due_date) toast(`已完成 · 下一期 ${String(r.next.due_date).slice(0, 10)} 已生成`)
-      else if (r?.skipped) toast('已完成 · 该周期已结束')
-      else toast('已完成')
+      toast(r?.rolled_back ? '已恢复 · 自动生成的下一期已撤销' : '已恢复')
       return true
     } catch (e: any) {
       toast('操作失败：' + (e?.message || '未知错误'), 'error')
@@ -443,21 +456,63 @@ export function Todos() {
     }
   }
 
-  /** 完成弹窗提交：先落库编辑，再完成。/complete 是从当前行复制字段生成下一期的，
-   *  顺序不能反，否则备注与新设置只留在本期，下一期仍是旧内容。 */
-  const completeSave = () => run(async () => {
-    const form = completing
-    if (!form?.title?.trim()) { toast('事项不能为空'); return }
-    const rule = finalRule(form, syncAnchor)
-    if (rule && !/^\d{4}-\d{2}-\d{2}$/.test(form.due_date || '')) { toast('重复待办需要先设置截止日'); return }
-    const payload = { ...form, subtasks: parseSubtasks(form.subtasks), recurrence: rule ? JSON.stringify(rule) : '' }
-    try { await api.update('todos', form.id, payload) }
-    catch (e: any) { toast('内容保存失败：' + (e.message || '未知错误'), 'error'); return }
-    // 只有用户真的手动改过日期才下推 next_due：否则让后端按原规则推算，
-    // 避免每次完成都把规则 anchor 重置成下一期日期（月末 / 闰日会逐期漂移）。
-    const ok = await doComplete(form, rule && nextDueTouched && nextDue ? nextDue : '', !!rule && skipNext)
-    if (!ok) return
-    setCompleting(null); setSyncAnchor(false); setNextDueTouched(false)
+  /** 完成向导提交：两步数据一次请求，服务端在同一事务内分离写入本期与下一期。
+   *  quick = 「直接完成」，不带 next，交由服务端按本期规则自动推算。 */
+  const submitComplete = (quick: boolean) => run(async () => {
+    const origin = completing
+    if (!origin || !doneForm) return
+    const body: any = { status: 'done' }
+
+    // 第一步：只有真的改过才下推，避免无谓地把「自动生成、未编辑」标记冲掉
+    const before = {
+      title: origin.title || '',
+      description: origin.description || '',
+      subtasks: parseSubtasks(origin.subtasks),
+    }
+    const changed = (['title', 'description', 'subtasks'] as const).some(
+      k => JSON.stringify(doneForm[k]) !== JSON.stringify(before[k]))
+    if (changed) {
+      body.completion = {
+        title: doneForm.title,
+        description: doneForm.description,
+        subtasks: parseSubtasks(doneForm.subtasks),
+      }
+    }
+
+    // 第二步：到此结束 / 继续生成下一期，属性与本期完全隔离
+    if (!quick) {
+      if (nextMode === 'end') body.next = { mode: 'skip' }
+      else {
+        const nf = nextForm
+        if (!nf?.title?.trim()) { toast('下一期事项不能为空'); return }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(nf.due_date || '')) { toast('请设置下一期日期'); return }
+        const rule = finalRule(nf, false)
+        body.next = {
+          mode: 'create',
+          due_date: manualNextDue,
+          recurrence: rule ? JSON.stringify(rule) : '',
+          fields: {
+            title: nf.title,
+            description: nf.description || '',
+            priority: nf.priority || '中',
+            tags: nf.tags || '',
+            subtasks: parseSubtasks(nf.subtasks),
+          },
+        }
+      }
+    }
+
+    try {
+      const r: any = await api.patch(`todos/${origin.id}/complete`, body)
+      reload()
+      if (r?.stopped) toast('已完成 · 不再生成下一期')
+      else if (r?.next?.due_date) toast(`已完成 · 下一期 ${String(r.next.due_date).slice(0, 10)} 已生成`)
+      else if (r?.skipped) toast('已完成 · 该周期已结束')
+      else toast('已完成')
+      closeComplete()
+    } catch (e: any) {
+      toast('操作失败：' + (e?.message || '未知错误'), 'error')
+    }
   })
 
   const tabs = useMemo(() => [
@@ -476,30 +531,10 @@ export function Todos() {
     ? `没有带「${activeTag}」标签的${tab === 'open' ? '待处理事项' : '完成项'}`
     : tab === 'open' ? '没有待处理事项' : tab === 'recent' ? '本周尚无完成项' : '暂无历史完成项'
 
-  // 完成弹窗里紧跟「重复」的下一期设置；日期清空 = 本次完成后不再生成
-  const dueMissing = !!completeRule && !/^\d{4}-\d{2}-\d{2}$/.test(completing?.due_date || '')
-  const completeNextBlock = !completeRule
-    ? <div className="complete-next-tip">当前不重复 · 想把这件事按期继续，在上方设置「重复」后完成即可自动创建下一期。</div>
-    : dueMissing
-      ? <div className="complete-next-tip is-warn">重复待办需要先设置截止日，才能计算并生成下一期。</div>
-      : <div className="confirm-repeat">
-      {nextEnded && !nextLoading ? <div className="repeat-note">该周期已结束，完成后不再生成下一期。</div> : <>
-        <Field label="下一期日期">
-          <DateField value={nextDue} onChange={v => { setNextDue(v); setNextDueTouched(true) }}
-            placeholder={nextLoading ? '正在计算…' : '选择日期'} />
-        </Field>
-        {!nextDue && !nextLoading
-          ? <div className={`repeat-note ${skipNext ? 'is-warn' : ''}`}>
-            {skipNext
-              ? '已清空日期：本次完成后不再生成下一期，重复规则与历史记录仍会保留。'
-              : '暂未取到下一期日期，可按规则重新计算。'}
-            <button type="button" className="btn btn-sm repeat-restore"
-              onClick={() => { setNextDue(''); setNextDueTouched(false) }}>恢复按规则日期</button>
-          </div>
-          : <div className="repeat-note">默认按原定周期推算；修改后系列将从新日期重新起算，清空则本次不再生成下一期，历史每一期都会保留。</div>}
-        {overrideEnded && <div className="repeat-note is-warn">该日期已超过重复结束日期，完成后将不再生成下一期。</div>}
-      </>}
-    </div>
+  const nextDueHint = nextPreviewLoading ? '正在计算下一期…'
+    : nextPreviewEnded ? '按当前规则已没有下一期；如需继续，请指定一个不晚于结束日期的日期。'
+      : originRule ? `默认按原定周期推算为 ${previewNextDue || '—'}；修改日期后系列从新日期重新起算。`
+        : '本期不重复；设置重复规则并填写日期即可生成下一期。'
 
   const renderList = () => {
     if (!loaded) return null
@@ -640,18 +675,79 @@ export function Todos() {
         </div>
       </DetailModal>}
 
-      {completing && <Modal title="完成待办" onClose={() => setCompleting(null)}>
-        <TodoForm value={completing} onChange={onCompleteFormChange} allTags={allTags}
-          syncAnchor={syncAnchor} onSyncAnchor={setSyncAnchor}
-          leadDescription descriptionRows={3}
-          repeatNote={skipNext ? '本次完成后不再生成下一期，重复规则与历史记录仍会保留。'
-            : overrideEnded ? '该日期已超过重复结束日期，完成后将不再生成下一期。' : undefined}
-          afterRepeat={completeNextBlock} />
+      {completing && doneForm && nextForm && <Modal title="完成待办" className="wizard-modal" onClose={closeComplete}>
+        <div className="wizard-steps" aria-label="完成步骤">
+          <div className={`wizard-step ${completeStep === 1 ? 'is-active' : 'is-done'}`}>
+            <span className="wizard-step-num">{completeStep > 1 ? '✓' : '1'}</span>完成本次
+          </div>
+          <span className="wizard-step-line" />
+          <div className={`wizard-step ${completeStep === 2 ? 'is-active' : ''}`}>
+            <span className="wizard-step-num">2</span>设置下一期
+          </div>
+        </div>
+
+        {completeStep === 1 ? <>
+          <div className="wizard-section-label">本次完成记录</div>
+          <Field label="事项"><input className="input" value={doneForm.title || ''}
+            onChange={e => setDoneForm({ ...doneForm, title: e.target.value })} /></Field>
+          <Field label="完成备注"><PasteTextarea value={doneForm.description || ''} rows={4}
+            onChange={v => setDoneForm({ ...doneForm, description: v })} /></Field>
+          <SubtaskEditor value={doneForm.subtasks}
+            onChange={v => setDoneForm({ ...doneForm, subtasks: v })} />
+          <div className="wizard-meta">
+            <span>优先级 {completing.priority || '—'}</span>
+            <span>截止日 {completing.due_date || '—'}</span>
+            <span>重复 {ruleLabel(originRule) || '不重复'}</span>
+            <span>标签 {parseTags(completing.tags).map(t => `#${t}`).join(' ') || '—'}</span>
+          </div>
+        </> : <>
+          <div className="wizard-compare">
+            <div className="wizard-compare-col">
+              <span className="wizard-compare-head">本次完成</span>
+              <strong>{doneForm.title || '—'}</strong>
+              <span className="wizard-compare-sub">{completing.due_date || '无截止日'}</span>
+            </div>
+            <div className="wizard-compare-col is-next">
+              <span className="wizard-compare-head">下一期</span>
+              <strong>{nextMode === 'end' ? '不再生成' : (nextForm.title || '—')}</strong>
+              <span className="wizard-compare-sub">
+                {nextMode === 'end' ? '系列到此结束' : (nextForm.due_date || '待设置日期')}
+              </span>
+            </div>
+          </div>
+          <div className="wizard-modes" role="radiogroup" aria-label="下一期处理方式">
+            <label className={`wizard-mode ${nextMode === 'continue' ? 'is-active' : ''}`}>
+              <input type="radio" name="wb-next-mode" checked={nextMode === 'continue'}
+                onChange={() => setNextMode('continue')} />
+              <span><strong>继续生成下一期</strong><small>可改标题、日期与重复规则</small></span>
+            </label>
+            <label className={`wizard-mode ${nextMode === 'end' ? 'is-active' : ''}`}>
+              <input type="radio" name="wb-next-mode" checked={nextMode === 'end'}
+                onChange={() => setNextMode('end')} />
+              <span><strong>到此结束</strong><small>本次完成后不再生成待办</small></span>
+            </label>
+          </div>
+          {nextMode === 'continue' ? <>
+            <div className="wizard-section-label">下一期属性 · 只影响新待办</div>
+            <TodoForm value={nextForm} onChange={onNextFormChange} allTags={allTags}
+              syncAnchor={false} onSyncAnchor={() => {}}
+              dueLabel="下一期日期" leadDescription descriptionRows={3}
+              repeatNote={!nextForm.due_date
+                ? '请先设置下一期日期。'
+                : '新待办将按此规则继续重复；设为「不重复」则生成最后一条。'} />
+            <div className={`wizard-note ${nextPreviewEnded ? 'is-warn' : ''}`}>{nextDueHint}</div>
+          </> : <div className="wizard-note">本期完成记录会保留，重复规则与历史期次不会被删除。</div>}
+        </>}
+
         <div className="modal-foot">
-          <button className="btn" onClick={() => setCompleting(null)}>取消</button>
-          <button className="btn btn-primary" disabled={saving} onClick={completeSave}>
-            {saving ? '处理中…' : '确认完成'}
-          </button>
+          {completeStep === 2 && <button className="btn" onClick={() => setCompleteStep(1)}>← 上一步</button>}
+          <button className="btn wizard-cancel" onClick={closeComplete}>取消</button>
+          {completeStep === 1 ? <>
+            <button className="btn" disabled={saving} onClick={() => submitComplete(true)}>直接完成</button>
+            <button className="btn btn-primary" onClick={() => setCompleteStep(2)}>下一步：设置下一期 →</button>
+          </> : <button className="btn btn-primary" disabled={saving} onClick={() => submitComplete(false)}>
+            {saving ? '处理中…' : nextMode === 'end' ? '完成，到此结束' : '完成并创建下一期'}
+          </button>}
         </div>
       </Modal>}
       {confirm && <Confirm text={`删除待办「${confirm.title}」？`} onCancel={() => setConfirm(null)} onConfirm={async () => { await api.remove('todos', confirm.id); setConfirm(null); reload(); toast('已删除') }} />}
