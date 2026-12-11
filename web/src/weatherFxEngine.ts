@@ -1,16 +1,35 @@
 import { useSyncExternalStore } from 'react'
 import { safeStorage } from './components'
+import {
+  EXTRA_PRESETS, createExtraEffect, isExtraPreset,
+  type ExtraEffect, type ExtraPreset, type FxGroup, type FxRuntime,
+} from './weatherFxExtra'
+
+export { FX_GROUPS } from './weatherFxExtra'
+export type { FxGroup, ExtraPreset } from './weatherFxExtra'
 
 /* ------------------------------------------------------------------
-   氛围特效：偏好存储 + Canvas 粒子引擎
+   氛围特效：偏好存储 + Canvas 运行时
 
    赏雪参考了 cn.bing.com 的雪天首页：三档尺寸的雪花贴图、每组两张错峰
    图层、近快远慢（15s / 20s / 30s）形成景深。这里把「贴图平铺」换成
    预渲染的六角枝晶 sprite + 粒子系统：保留三层景深与错峰节奏，但不会
    出现平铺纹理的重复感，还能实时响应风力、密度与鼠标位置。
+
+   天气类粒子留在运行时里；极光 / 霜花 / 星尘这类结构完全不同的效果
+   委托给 weatherFxExtra 的策略对象，互不干扰、可独立增删。
    ------------------------------------------------------------------ */
 
-export type FxPreset = 'snow' | 'breeze' | 'drizzle' | 'downpour' | 'storm' | 'fireflies'
+export type CorePreset = 'snow' | 'breeze' | 'drizzle' | 'downpour' | 'storm' | 'fireflies'
+export type FxPreset = CorePreset | ExtraPreset
+
+export interface FxMeta {
+  id: FxPreset
+  name: string
+  desc: string
+  group: FxGroup
+  hint?: string
+}
 
 export interface FxState {
   enabled: boolean
@@ -21,14 +40,16 @@ export interface FxState {
   sound: boolean
 }
 
-export const FX_PRESETS: ReadonlyArray<{ id: FxPreset; name: string; desc: string }> = [
-  { id: 'snow', name: '赏雪', desc: '三层雪 · 枝晶' },
-  { id: 'breeze', name: '和风', desc: '樱瓣 · 风痕' },
-  { id: 'drizzle', name: '蒙蒙细雨', desc: '细雨 · 涟漪' },
-  { id: 'downpour', name: '漂泊大雨', desc: '密雨 · 水花' },
-  { id: 'storm', name: '电闪雷鸣', desc: '雷雨 · 闪电' },
-  { id: 'fireflies', name: '流萤', desc: '夏夜 · 光点' },
+const CORE_PRESETS: ReadonlyArray<FxMeta> = [
+  { id: 'snow', name: '赏雪', desc: '三层雪 · 枝晶', group: 'weather' },
+  { id: 'breeze', name: '和风', desc: '樱瓣 · 风痕', group: 'weather' },
+  { id: 'drizzle', name: '蒙蒙细雨', desc: '细雨 · 涟漪', group: 'weather' },
+  { id: 'downpour', name: '漂泊大雨', desc: '密雨 · 水花', group: 'weather' },
+  { id: 'storm', name: '电闪雷鸣', desc: '雷雨 · 闪电', group: 'weather' },
+  { id: 'fireflies', name: '流萤', desc: '夏夜 · 光点', group: 'light' },
 ]
+
+export const FX_PRESETS: ReadonlyArray<FxMeta> = [...CORE_PRESETS, ...EXTRA_PRESETS]
 
 const PRESET_IDS = FX_PRESETS.map(p => p.id)
 const STORE_KEY = 'wb.weather.v1'
@@ -290,9 +311,13 @@ export class WeatherFxEngine {
   private bolt: Bolt | null = null
   private flash = 0; private doubleFlash = -1; private nextStrike = 0
   private veil: CanvasGradient | null = null
-  private wind = 0; private pointerX = .5
+  private wind = 0; private pointerX = .5; private pointerY = .5
+  private pointerPx = 0; private pointerPy = 0
+  private pointerMovedAt = -100; private pointerPulse = 0
   private dark = false; private reduce = false
   private audio = thunderAudio
+  private extra: ExtraEffect | null = null
+  private runtime: FxRuntime
   private sprites: {
     snow: HTMLCanvasElement[]; petal: HTMLCanvasElement
     streak: { light: HTMLCanvasElement; dark: HTMLCanvasElement }
@@ -315,16 +340,36 @@ export class WeatherFxEngine {
     this.dark = document.documentElement.getAttribute('data-theme') === 'dark'
     this.mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     this.reduce = this.mq.matches
+    this.runtime = {
+      ctx, w: 1, h: 1, dpr: 1, clock: 0, wind: 0,
+      pointerX: .5, pointerY: .5, pointerPx: 0, pointerPy: 0,
+      pointerMovedAt: -100, pointerPulse: 0,
+      intensity: 55, speed: 1, dark: this.dark, reduce: this.reduce,
+    }
     this.resize()
     this.mo = new MutationObserver(() => {
       this.dark = document.documentElement.getAttribute('data-theme') === 'dark'
       this.buildVeil()
+      // 霜花 / 斜光把主题色烘焙进了离屏画布，换主题要重新生成
+      if (this.extra && this.activePreset) this.rebuild()
     })
     this.mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     window.addEventListener('resize', this.onResize)
     window.addEventListener('pointermove', this.onPointer, { passive: true })
+    window.addEventListener('pointerdown', this.onPointerDown, { passive: true })
     document.addEventListener('visibilitychange', this.onVisibility)
     this.mq.addEventListener('change', this.onReduce)
+  }
+
+  /** 委托给可插拔效果前，把运行时状态同步到同一个对象，避免每帧建对象。 */
+  private syncRuntime() {
+    const r = this.runtime
+    r.clock = this.clock; r.wind = this.wind
+    r.pointerX = this.pointerX; r.pointerY = this.pointerY
+    r.pointerPx = this.pointerPx; r.pointerPy = this.pointerPy
+    r.pointerMovedAt = this.pointerMovedAt; r.pointerPulse = this.pointerPulse
+    r.intensity = this.intensity; r.speed = this.speed
+    r.dark = this.dark; r.reduce = this.reduce
   }
 
   setConfig(state: FxState) {
@@ -335,6 +380,8 @@ export class WeatherFxEngine {
     this.intensity = state.intensity
     if (!preset) {
       this.stop()
+      this.extra?.destroy?.()
+      this.extra = null
       this.flash = 0; this.bolt = null
       this.ctx.clearRect(0, 0, this.w, this.h)
       return
@@ -346,9 +393,12 @@ export class WeatherFxEngine {
   destroy() {
     this.disposed = true
     this.stop()
+    this.extra?.destroy?.()
+    this.extra = null
     window.clearTimeout(this.resizeTimer)
     window.removeEventListener('resize', this.onResize)
     window.removeEventListener('pointermove', this.onPointer)
+    window.removeEventListener('pointerdown', this.onPointerDown)
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.mq.removeEventListener('change', this.onReduce)
     this.mo.disconnect()
@@ -375,6 +425,7 @@ export class WeatherFxEngine {
     const dt = clamp((ts - this.last) / 1000, 0, .05)
     this.last = ts
     this.clock += dt
+    this.syncRuntime()
     if (this.activePreset) { this.update(dt); this.draw() }
     this.raf = requestAnimationFrame(this.frame)
   }
@@ -388,7 +439,16 @@ export class WeatherFxEngine {
     }, 120)
   }
   private onPointer = (e: PointerEvent) => {
-    if (this.w > 0) this.pointerX = clamp(e.clientX / this.w, 0, 1)
+    if (this.w <= 0) return
+    this.pointerX = clamp(e.clientX / this.w, 0, 1)
+    this.pointerY = clamp(e.clientY / this.h, 0, 1)
+    this.pointerPx = e.clientX; this.pointerPy = e.clientY
+    this.pointerMovedAt = this.clock
+  }
+  private onPointerDown = (e: PointerEvent) => {
+    this.pointerPx = e.clientX; this.pointerPy = e.clientY
+    this.pointerMovedAt = this.clock
+    this.pointerPulse++
   }
   private onVisibility = () => {
     this.visible = !document.hidden
@@ -407,6 +467,8 @@ export class WeatherFxEngine {
     this.canvas.width = Math.round(this.w * this.dpr)
     this.canvas.height = Math.round(this.h * this.dpr)
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    this.runtime.w = this.w; this.runtime.h = this.h; this.runtime.dpr = this.dpr
+    this.runtime.pointerPx = this.w * .5; this.runtime.pointerPy = this.h * .5
     this.buildVeil()
   }
 
@@ -429,8 +491,22 @@ export class WeatherFxEngine {
     if (!preset) return
     const k = .35 + this.intensity / 100 * 1.1
     this.speed = (.78 + k * .32) * (this.reduce ? .55 : 1)
+    this.syncRuntime()
+    this.extra?.destroy?.()
+    this.extra = null
+    // 非天气粒子类效果交给策略对象，运行时不再维护它们的粒子状态
+    if (isExtraPreset(preset)) {
+      const effect = createExtraEffect(preset)
+      this.extra = effect
+      effect.rebuild(this.runtime)
+      this.particles = []
+      this.groups = [[], [], []]
+      this.streaks = []; this.sparks = []
+      this.bolt = null; this.flash = 0; this.doubleFlash = -1
+      return
+    }
     const base = clamp(this.w * this.h / 9000, 70, 420)
-    const factor: Record<FxPreset, number> = {
+    const factor: Record<CorePreset, number> = {
       snow: 1.9, breeze: .52, drizzle: 1.7, downpour: 3.1, storm: 3.2, fireflies: .28,
     }
     const count = Math.min(900, Math.round(base * factor[preset] * k * (this.reduce ? .4 : 1)))
@@ -569,6 +645,8 @@ export class WeatherFxEngine {
     const gust = Math.sin(this.clock * .23) * .55 + Math.sin(this.clock * .07 + 1.3) * .35
     const target = gust + (this.pointerX - .5) * .9
     this.wind += (target - this.wind) * Math.min(1, dt * 1.6)
+    this.runtime.wind = this.wind
+    if (this.extra) { this.extra.update(this.runtime, dt); return }
 
     for (const p of this.particles) {
       switch (preset) {
@@ -649,6 +727,12 @@ export class WeatherFxEngine {
     if (this.flash > .002) {
       ctx.fillStyle = `rgba(214,232,255,${this.flash * (this.dark ? .26 : .15)})`
       ctx.fillRect(0, 0, this.w, this.h)
+    }
+    if (this.extra) {
+      ctx.globalAlpha = 1
+      this.extra.draw(this.runtime)
+      ctx.globalAlpha = 1
+      return
     }
     switch (preset) {
       case 'snow': this.drawSnow(); break

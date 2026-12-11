@@ -81,9 +81,27 @@
 .fx-switch-sm.is-on i { transform: translateX(15px); }
 
 /* ---------- 特效卡片 ---------- */
+/* 分类分段控件：沿用全站 .view-switch 的手感与配色 */
+.fx-tabs {
+  display: flex; gap: 2px; margin-top: 14px; padding: 3px;
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+.fx-tab {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 30px; padding: 4px 8px; border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent; color: var(--color-muted);
+  font-size: 12px; white-space: nowrap;
+  transition: background-color var(--dur-micro), color var(--dur-micro), transform 90ms;
+}
+.fx-tab:hover { color: var(--color-text); background: var(--color-surface); }
+.fx-tab.is-active { background: var(--color-accent); color: var(--color-accent-ink); font-weight: 600; }
+.fx-tab:active { transform: scale(.96); }
+.fx-tab-cnt { font-family: var(--font-data); font-size: 10px; opacity: .72; }
 .fx-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 .fx-grid.is-idle .fx-card { opacity: .82; }
 .fx-card {
@@ -91,7 +109,7 @@
   grid-template-columns: 26px minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-items: center; column-gap: 8px; row-gap: 1px;
-  min-height: 66px; padding: 9px 10px;
+  min-height: 62px; padding: 8px 10px;
   text-align: left; color: var(--color-text);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -105,6 +123,13 @@
 .fx-card--downpour { --fx-a: rgba(88, 134, 182, .28); }
 .fx-card--storm { --fx-a: rgba(126, 116, 190, .26); }
 .fx-card--fireflies { --fx-a: rgba(200, 212, 104, .24); }
+.fx-card--frost { --fx-a: rgba(156, 204, 238, .27); }
+.fx-card--mist { --fx-a: rgba(166, 188, 206, .24); }
+.fx-card--aurora { --fx-a: rgba(126, 216, 188, .25); }
+.fx-card--starry { --fx-a: rgba(126, 134, 208, .26); }
+.fx-card--dust { --fx-a: rgba(228, 202, 146, .25); }
+.fx-card--autumn { --fx-a: rgba(226, 150, 82, .26); }
+.fx-card--stardust { --fx-a: rgba(196, 170, 240, .26); }
 .fx-card:hover {
   transform: translateY(-2px); border-color: var(--color-accent);
   box-shadow: var(--shadow-1); opacity: 1;
@@ -183,6 +208,12 @@
 }
 
 /* ---------- 雷声 / 说明 ---------- */
+.fx-hint {
+  margin: 12px 0 0; padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft); color: var(--color-text);
+  font-size: 11px; line-height: 1.5;
+}
 .fx-sound {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   margin-top: 12px; padding: 9px 11px;

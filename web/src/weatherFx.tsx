@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Popover } from './components'
 import {
-  FX_PRESETS, WeatherFxEngine, fxName, getWeatherFx, primeThunderAudio,
-  setWeatherFx, useWeatherFx, type FxPreset,
+  FX_GROUPS, FX_PRESETS, WeatherFxEngine, fxName, getWeatherFx, primeThunderAudio,
+  setWeatherFx, useWeatherFx, type FxGroup, type FxPreset,
 } from './weatherFxEngine'
 
 /* 顶层特效层：挂在 .app 内（z-index 1），粒子浮在正文之上、sticky 顶栏 / 悬浮按钮 /
@@ -70,6 +70,50 @@ function FxIcon({ preset }: { preset: FxPreset | null }) {
         <path d="M18.8 4.2v2M17.8 5.2h2" />
       </>
       break
+    case 'frost':
+      body = <>
+        <path d="M4 4h16v16H4zM12 4v16M4 12h16" />
+        <path d="m4 4 4.5 4.5M4 4l3.2 1.1M4 4l1.1 3.2M20 20l-4.5-4.5M20 20l-3.2-1.1M20 20l-1.1-3.2" />
+        <path d="m20 4-3 3M4 20l3-3" />
+      </>
+      break
+    case 'mist':
+      body = <>
+        <path d="M2.5 8c3-2 5.5-2 8.5 0s5.5 2 8.5 0M2.5 12.5c3-2 5.5-2 8.5 0s5.5 2 8.5 0M2.5 17c3-2 5.5-2 8.5 0s5.5 2 8.5 0" />
+      </>
+      break
+    case 'aurora':
+      body = <>
+        <path d="M2 9.5c4-5 7 4.5 11 0s6-4 9-1M2 15.5c4-5 7 4.5 11 0s6-4 9-1" />
+        <path d="M19 4v2.4M17.8 5.2h2.4M5 3v2" />
+      </>
+      break
+    case 'starry':
+      body = <>
+        <path d="m3.5 4.5 6.5 6.5" />
+        <path d="m17 3.4 1 2.7 2.7 1-2.7 1-1 2.7-1-2.7-2.7-1 2.7-1z" />
+        <circle cx="7" cy="18" r="1" /><circle cx="13.5" cy="17" r=".8" />
+      </>
+      break
+    case 'dust':
+      body = <>
+        <path d="M3.5 3h5l8 18h-5z" />
+        <circle cx="7.4" cy="9" r=".9" /><circle cx="9.6" cy="14" r=".9" /><circle cx="11.6" cy="18" r=".9" />
+        <path d="M18 5v3M16.5 6.5h3" />
+      </>
+      break
+    case 'autumn':
+      body = <>
+        <path d="M19.5 4.5c-8.4 0-13.5 3.4-13.5 9.2a5.4 5.4 0 0 0 5.4 5.4c6.2 0 8.1-6.2 8.1-14.6Z" />
+        <path d="M5 20c3-4.5 6.4-7.2 10.6-9.2" />
+      </>
+      break
+    case 'stardust':
+      body = <>
+        <path d="M5 3.2 17.6 12l-6 1.1 2.6 5.8-2.5 1.1-2.6-5.8-4.5 4z" />
+        <path d="M19 3v3M17.5 4.5h3" /><circle cx="19.5" cy="12" r=".9" />
+      </>
+      break
     default:
       body = <>
         <path d="m12 3.2 1.6 4.7 4.7 1.6-4.7 1.6L12 15.8l-1.6-4.7L5.7 9.5l4.7-1.6z" />
@@ -90,6 +134,8 @@ function intensityLabel(v: number) {
 export function WeatherFxMenu() {
   const state = useWeatherFx()
   const [open, setOpen] = useState(false)
+  // 打开时自动落在当前特效所属分组，不必每次从「天气」翻起
+  const [tab, setTab] = useState<FxGroup>('weather')
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [reduce, setReduce] = useState(
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -105,11 +151,16 @@ export function WeatherFxMenu() {
     if (state.enabled && state.preset === id) setWeatherFx({ enabled: false })
     else setWeatherFx({ preset: id, enabled: true })
   }
+  const activeMeta = FX_PRESETS.find(p => p.id === state.preset)
+  const selectedHint = activeMeta?.hint
 
   return <>
     <button type="button" ref={triggerRef}
       className={`btn btn-sm fx-trigger${state.enabled ? ' is-on' : ''}`}
-      onClick={() => setOpen(v => !v)}
+      onClick={() => {
+        if (!open) setTab(FX_PRESETS.find(p => p.id === state.preset)?.group ?? 'weather')
+        setOpen(v => !v)
+      }}
       aria-expanded={open} aria-haspopup="dialog"
       aria-label={`氛围特效：${state.enabled ? fxName(state.preset) : '已关闭'}`}
       title="氛围特效">
@@ -119,14 +170,14 @@ export function WeatherFxMenu() {
     </button>
     {open && (
       <Popover anchorRef={triggerRef} onClose={() => setOpen(false)}
-        className="fx-pop" align="right" minWidth={322} maxHeight={540}
+        className="fx-pop" align="right" minWidth={322} maxHeight={620}
         role="dialog" label="氛围特效">
         <div className="fx-panel">
           <div className="fx-panel-head">
             <div>
               <span className="fx-eyebrow">ATMOSPHERE</span>
               <h2>氛围特效</h2>
-              <p>给工作台加一层天气，随时可关</p>
+              <p>给工作台加一层氛围，随时可关</p>
             </div>
             <button type="button"
               className={`fx-switch${state.enabled ? ' is-on' : ''}`}
@@ -136,8 +187,18 @@ export function WeatherFxMenu() {
             </button>
           </div>
 
-          <div className={`fx-grid${state.enabled ? '' : ' is-idle'}`} role="group" aria-label="选择特效">
-            {FX_PRESETS.map(p => {
+          <div className="fx-tabs" role="tablist" aria-label="特效分类">
+            {FX_GROUPS.map(g => (
+              <button key={g.id} type="button" role="tab" aria-selected={tab === g.id}
+                className={`fx-tab${tab === g.id ? ' is-active' : ''}`}
+                onClick={() => setTab(g.id)}>
+                {g.name}<span className="fx-tab-cnt">{FX_PRESETS.filter(p => p.group === g.id).length}</span>
+              </button>
+            ))}
+          </div>
+          <div className={`fx-grid${state.enabled ? '' : ' is-idle'}`} role="group"
+            aria-label={`${FX_GROUPS.find(g => g.id === tab)?.name}特效`}>
+            {FX_PRESETS.filter(p => p.group === tab).map(p => {
               const active = state.enabled && state.preset === p.id
               return (
                 <button type="button" key={p.id}
@@ -164,6 +225,10 @@ export function WeatherFxMenu() {
               onChange={e => setWeatherFx({ intensity: Number(e.target.value) })} />
             <div className="fx-scale" aria-hidden="true"><span>轻柔</span><span>适中</span><span>尽兴</span></div>
           </div>
+
+          {state.enabled && selectedHint && activeMeta?.group === tab && (
+            <p className="fx-hint">{selectedHint}</p>
+          )}
 
           {state.preset === 'storm' && (
             <div className="fx-sound">
