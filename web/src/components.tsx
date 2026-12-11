@@ -422,7 +422,7 @@ export function TagTabs({ tags, counts, total, active, onSelect, orderKey }: {
 
 /** 通用浮层菜单：portal 到 body，避免被 modal/滚动容器裁切；点击外部或 Esc 收起。 */
 export function Popover({
-  anchorRef, onClose, className = '', role, label, align = 'left', minWidth = 0, children,
+  anchorRef, onClose, className = '', role, label, align = 'left', minWidth = 0, maxHeight = 260, children,
 }: {
   anchorRef: React.RefObject<HTMLElement>
   onClose: () => void
@@ -431,6 +431,8 @@ export function Popover({
   label?: string
   align?: 'left' | 'right'
   minWidth?: number
+  /** 内容较高的面板（如氛围特效选择器）可放宽高度上限 */
+  maxHeight?: number
   children: React.ReactNode
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
@@ -444,22 +446,24 @@ export function Popover({
       const menu = menuRef.current
       if (!anchor || !menu) return
       const r = anchor.getBoundingClientRect()
-      const width = Math.max(r.width, minWidth)
+      const width = Math.min(Math.max(r.width, minWidth), Math.max(120, window.innerWidth - 16))
       const height = menu.offsetHeight
       const gap = 4
       const below = window.innerHeight - r.bottom - 8
       const above = r.top - 8
       const openUp = height > below && above > below
       const top = openUp ? Math.max(8, r.top - height - gap) : r.bottom + gap
-      const maxHeight = Math.max(120, Math.min(260, openUp ? above - gap : below - gap))
-      const left = align === 'right' ? r.right - width : r.left
-      setStyle({ position: 'fixed', top, left, width, maxHeight, right: 'auto', zIndex: 65 })
+      const heightLimit = Math.max(120, Math.min(maxHeight, openUp ? above - gap : below - gap))
+      // 面板钳回视口内：靠右触发的菜单在窄屏上不会横向溢出
+      const rawLeft = align === 'right' ? r.right - width : r.left
+      const left = Math.max(8, Math.min(rawLeft, window.innerWidth - width - 8))
+      setStyle({ position: 'fixed', top, left, width, maxHeight: heightLimit, right: 'auto', zIndex: 65 })
     }
     place()
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
-  }, [anchorRef, align, minWidth])
+  }, [anchorRef, align, minWidth, maxHeight])
 
   useEffect(() => {
     const closer = () => closeRef.current()

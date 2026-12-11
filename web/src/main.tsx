@@ -13,6 +13,7 @@ import '@fontsource-variable/bodoni-moda/wght-italic.css'
 import '@fontsource/ibm-plex-mono/400.css'
 import '@fontsource/ibm-plex-mono/500.css'
 import './styles.css'
+import './weatherFx.css'
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode><App /><ImageViewerHost /></React.StrictMode>

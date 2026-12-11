@@ -49,6 +49,8 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-micro: 170ms; --dur-base: 340ms; --dur-scene: 680ms; --stagger: 90ms;
   --z-atmosphere: 0; --z-content: 2; --z-chrome: 20; --z-drawer: 40;
+  /* .app 内部的氛围特效层：正文之上、sticky 顶栏 / 悬浮按钮 / portal 弹窗之下 */
+  --z-weather: 1;
   --z-modal: 50; --z-modal-top: 60; --z-focus: 41; --z-enter: 79; --z-toast: 80;
 
   --mm-canvas: var(--color-bg);

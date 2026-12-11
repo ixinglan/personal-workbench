@@ -17,6 +17,7 @@ import { Reports } from './tools/Reports'
 import { Sites } from './tools/Sites'
 import { Notebook } from './tools/Notebook'
 import { refreshWallpaper, resetWallpaper, setWallpaperMode, wallpaperMode } from './wallpaper'
+import { WeatherFxHost, WeatherFxMenu } from './weatherFx'
 
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
@@ -445,6 +446,7 @@ function Shell({ entering = false }: { entering?: boolean }) {
 
   return (
     <div className={`app${entering ? ' is-entering' : ''}`} ref={appRef}>
+      <WeatherFxHost />
       {showEnterVeil && <div className="app-enter" aria-hidden="true">
         <i className="app-enter-glow" />
         <i className="app-enter-valance" />
@@ -471,6 +473,7 @@ function Shell({ entering = false }: { entering?: boolean }) {
             </span>
             {theme === 'light' ? '暗色' : '亮色'}
           </button>
+          <WeatherFxMenu />
           <button className="btn btn-sm" onClick={() => setManage(true)}>管理</button>
           <button className="btn btn-sm" onClick={() => setConfirmLogout(true)}>退出</button>
         </div>
