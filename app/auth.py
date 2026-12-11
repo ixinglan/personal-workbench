@@ -1,8 +1,11 @@
 """口令鉴权：首次设置口令、登录、会话 cookie（会话落 SQLite，重启不失效）。"""
+import base64
+import binascii
 import hashlib
 import hmac
 import os
 import secrets
+import uuid
 import threading
 import time
 from datetime import datetime, timedelta
@@ -162,30 +165,98 @@ _TRUSTED_ORIGINS = {
 }
 
 
-def require_auth(request: Request):
+def client_identity(request: Request) -> str | None:
+    """校验 Agent 的 clientId/clientSecret 对，成功返回 clientId。
+
+    只认显式请求头：X-Client-Id + X-Client-Secret，或等价的 Basic Auth
+    (clientId:clientSecret)。浏览器不会自动携带这些头，因此不存在 CSRF 面，
+    也不需要 cookie 会话；secret 只以 PBKDF2 哈希落库（同主口令口径）。
+    """
+    cid = (request.headers.get("x-client-id") or "").strip()
+    secret = request.headers.get("x-client-secret") or ""
+    if not (cid and secret):
+        raw = request.headers.get("authorization") or ""
+        if raw.lower().startswith("basic "):
+            try:
+                decoded = base64.b64decode(raw[6:].strip(), validate=True).decode("utf-8")
+                cid, secret = decoded.split(":", 1)
+            except (ValueError, UnicodeDecodeError, binascii.Error):
+                return None
+    if not (cid and secret):
+        return None
+    conn = connect()
+    try:
+        row = conn.execute(
+            "SELECT client_id, secret_hash, last_used_at FROM agent_clients WHERE client_id=?", (cid,)
+        ).fetchone()
+        if not row or not _verify(secret, row["secret_hash"]):
+            return None
+        # last_used_at 只做展示，60 秒节流避免每次请求都写库
+        stale_before = (datetime.now() - timedelta(seconds=60)).isoformat(timespec="seconds")
+        if (row["last_used_at"] or "") < stale_before:
+            conn.execute("UPDATE agent_clients SET last_used_at=? WHERE client_id=?", (now(), cid))
+            conn.commit()
+        return cid
+    finally:
+        conn.close()
+
+
+def _check_same_origin(request: Request):
+    """SameSite=Lax 不覆盖「同站跨源」（本机其它端口 / 子域 / DNS rebinding），
+    写请求再校验来源，作为 CSRF 的第二道防线。cookie 会话专用。"""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    origin = request.headers.get("origin")
+    if origin and origin.lower() != "null":
+        allowed = _request_hosts(request)
+        origin_host = _host_of(origin)
+        loopback = {"localhost", "127.0.0.1", "::1"}
+        # 本地开发常见：Vite(5173) → 后端(8000) 端口不同，且 localhost/127.0.0.1 会被混用。
+        # 只比较主机名（同站即放行端口差异），跨站域名依然拒绝。
+        same_site = bool(origin_host) and (
+            origin_host in allowed
+            or origin_host in _TRUSTED_ORIGINS
+            or (origin_host in loopback and bool(allowed & loopback))
+        )
+        if not same_site:
+            raise HTTPException(403, "跨站请求被拒绝")
+    elif origin == "null":
+        raise HTTPException(403, "无法验证请求来源")
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "跨站请求被拒绝")
+
+
+def session_valid(request: Request) -> bool:
+    """供中间件判断浏览器登录态；与 require_auth 的 cookie 分支同一口径。"""
+    return _session_valid(request.cookies.get(SESSION_COOKIE))
+
+
+def require_agent(request: Request):
+    """Agent 接口专用：只接受 clientId/clientSecret 对，不接受浏览器会话。"""
+    # middleware 已校验过同一对凭据时复用结果，避免重复 PBKDF2 计算
+    if getattr(request.state, "agent_client", ""):
+        return True
+    if not client_identity(request):
+        raise HTTPException(401, "缺少或无效的 clientId/clientSecret")
+    return True
+
+
+def require_session(request: Request):
+    """只接受浏览器 cookie 会话：签发 / 吊销 Agent 凭据时不能靠凭据自我授权。"""
     if not _session_valid(request.cookies.get(SESSION_COOKIE)):
         raise HTTPException(401, "未登录")
-    # SameSite=Lax 不覆盖「同站跨源」（本机其它端口 / 子域 / DNS rebinding），
-    # 写请求再校验来源，作为 CSRF 的第二道防线。
-    if request.method not in ("GET", "HEAD", "OPTIONS"):
-        origin = request.headers.get("origin")
-        if origin and origin.lower() != "null":
-            allowed = _request_hosts(request)
-            origin_host = _host_of(origin)
-            loopback = {"localhost", "127.0.0.1", "::1"}
-            # 本地开发常见：Vite(5173) → 后端(8000) 端口不同，且 localhost/127.0.0.1 会被混用。
-            # 只比较主机名（同站即放行端口差异），跨站域名依然拒绝。
-            same_site = bool(origin_host) and (
-                origin_host in allowed
-                or origin_host in _TRUSTED_ORIGINS
-                or (origin_host in loopback and bool(allowed & loopback))
-            )
-            if not same_site:
-                raise HTTPException(403, "跨站请求被拒绝")
-        elif origin == "null":
-            raise HTTPException(403, "无法验证请求来源")
-        if request.headers.get("sec-fetch-site") == "cross-site":
-            raise HTTPException(403, "跨站请求被拒绝")
+    _check_same_origin(request)
+    return True
+
+
+def require_auth(request: Request):
+    """页面接口：cookie 会话（含写请求同源校验），或已签发的 Agent 凭据。"""
+    if not _session_valid(request.cookies.get(SESSION_COOKIE)):
+        # 非浏览器调用方没有 cookie，浏览器也不会自动带 client 头，跳过 CSRF 校验
+        if client_identity(request):
+            return True
+        raise HTTPException(401, "未登录")
+    _check_same_origin(request)
     return True
 
 
@@ -271,3 +342,27 @@ def seed_initial_password():
         return
     salt, digest = _hash(raw)
     _set_setting("password_hash", f"{salt}:{digest}")
+
+
+def seed_agent_client():
+    """可选：用环境变量预置一对 Agent 凭据，方便无界面部署 / 首次联调。
+
+    只在同 clientId 不存在时插入；页面「管理」里签发的凭据始终优先，重启不会被覆盖。
+    """
+    cid = os.environ.get("WORKBENCH_AGENT_CLIENT_ID", "").strip()
+    secret = os.environ.get("WORKBENCH_AGENT_CLIENT_SECRET", "")
+    if not cid or len(secret) < 16:
+        return
+    conn = connect()
+    try:
+        if conn.execute("SELECT 1 FROM agent_clients WHERE client_id=?", (cid,)).fetchone():
+            return
+        salt, digest = _hash(secret)
+        conn.execute(
+            "INSERT INTO agent_clients (id,name,client_id,secret_hash,created_at,last_used_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (uuid.uuid4().hex, "环境变量预置", cid, f"{salt}:{digest}", now(), ""),
+        )
+        conn.commit()
+    finally:
+        conn.close()

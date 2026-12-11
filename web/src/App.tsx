@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { api } from './api'
 import { withBase } from './base'
 import type { Tool } from './types'
-import { toast, Modal, Confirm, closeTop, hasLayer, hasPopover, useLayer, safeStorage } from './components'
+import { toast, Modal, Confirm, CopyBtn, closeTop, hasLayer, hasPopover, useLayer, safeStorage } from './components'
 import { Dashboard } from './tools/Dashboard'
 import { Servers } from './tools/Servers'
 import { Todos } from './tools/Todos'
@@ -657,11 +657,52 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
   const [mottoBusy, setMottoBusy] = useState(false)
   const [bgMode, setBgMode] = useState(() => wallpaperMode())
   const [bgBusy, setBgBusy] = useState(false)
+  const [clients, setClients] = useState<any[]>([])
+  const [clientName, setClientName] = useState('')
+  const [clientBusy, setClientBusy] = useState(false)
+  const [showCustom, setShowCustom] = useState(false)
+  const [customId, setCustomId] = useState('')
+  const [customSecret, setCustomSecret] = useState('')
+  const [issued, setIssued] = useState<any>(null)
+  const [pendingDel, setPendingDel] = useState<string | null>(null)
   const loadTools = () => api.list<Tool>('tools', { size: 50 }).then(r => setTools(r.items))
+  const loadClients = () => api.agentClients().then(setClients).catch(() => {})
   useEffect(() => {
     void loadTools()
+    void loadClients()
     api.motto().then(r => { setMotto(r.value || ''); setMottoSaved(r.value || '') }).catch(() => {})
   }, [])
+
+  /** 签发一对 clientId/clientSecret：secret 只在本次响应里出现，界面不做二次展示 */
+  const addClient = async () => {
+    if (clientBusy) return
+    setClientBusy(true)
+    try {
+      const r = await api.createAgentClient({
+        name: clientName.trim() || '未命名',
+        ...(showCustom ? { client_id: customId.trim(), client_secret: customSecret } : {}),
+      })
+      setIssued(r.client)
+      setClientName('')
+      setCustomId(''); setCustomSecret(''); setShowCustom(false)
+      await loadClients()
+      toast('凭据已生成，请立即复制 clientSecret')
+    } catch (e: any) { toast(e.message, 'error') }
+    finally { setClientBusy(false) }
+  }
+  /** 行内二次确认：管理弹窗内不叠 Modal，避免 inert 屏蔽嵌套弹窗的交互 */
+  const delClient = async (client: any) => {
+    try {
+      await api.deleteAgentClient(client.id)
+      if (issued?.client_id === client.client_id) setIssued(null)
+      setPendingDel(null)
+      await loadClients()
+      toast('凭据已删除')
+    } catch (e: any) { toast(e.message, 'error') }
+  }
+  const agentEnv = issued
+    ? `WORKBENCH_BASE_URL=${window.location.origin}${withBase('')}\nWORKBENCH_CLIENT_ID=${issued.client_id}\nWORKBENCH_CLIENT_SECRET=${issued.client_secret}`
+    : ''
 
   /** 座右铭保存后派发 wb-refresh，总览无论当前是否挂载都能同步 */
   const saveMotto = async () => {
@@ -785,6 +826,67 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
             {bgMode === 'solid' ? '用壁纸' : '用纯色'}
           </button>
         </div>
+      </section>
+      <section className="tool-manage-agent">
+        <div className="tool-manage-motto-head">
+          <div>
+            <h3>Agent 访问</h3>
+            <p>给 CodeBuddy / workbuddy 等 agent 签发 clientId / clientSecret，配置到它们的环境变量里。</p>
+          </div>
+        </div>
+        <div className="agent-client-add">
+          <input className="input" value={clientName} maxLength={60} placeholder="用途，如 workbuddy"
+            onChange={e => setClientName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addClient() } }} />
+          <button type="button" className="btn btn-sm btn-primary" disabled={clientBusy}
+            onClick={() => void addClient()}>{clientBusy ? '生成中…' : '＋ 生成凭据'}</button>
+          <button type="button" className="btn btn-sm" aria-expanded={showCustom}
+            onClick={() => setShowCustom(v => !v)}>{showCustom ? '收起自定义' : '自定义'}</button>
+        </div>
+        {showCustom && <div className="agent-client-custom">
+          <input className="input mono" value={customId} placeholder="clientId（留空自动生成）"
+            onChange={e => setCustomId(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addClient() } }} />
+          <input className="input mono" value={customSecret} placeholder="clientSecret（留空自动生成，至少 16 位）"
+            onChange={e => setCustomSecret(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void addClient() } }} />
+        </div>}
+        {issued && <div className="agent-issued" role="status">
+          <div className="agent-issued-head">
+            <strong>密钥只显示这一次</strong>
+            <button type="button" className="btn btn-sm" onClick={() => setIssued(null)}>我已保存</button>
+          </div>
+          <div className="agent-issued-row"><span>clientId</span><code>{issued.client_id}</code>
+            <CopyBtn text={issued.client_id} label="clientId" /></div>
+          <div className="agent-issued-row"><span>clientSecret</span><code>{issued.client_secret}</code>
+            <CopyBtn text={issued.client_secret} label="clientSecret" /></div>
+          <div className="agent-issued-env">
+            <span>环境变量（复制后写入 agent 运行环境）</span>
+            <CopyBtn text={agentEnv} label="环境变量" />
+          </div>
+        </div>}
+        <div className="agent-client-list">
+          {clients.length === 0 && <p className="agent-client-empty">还没有凭据。生成一对后，把三个环境变量配置到 agent 一侧。</p>}
+          {clients.map(c => (
+            <div key={c.id} className="agent-client-row">
+              <div className="agent-client-info">
+                <span className="agent-client-name">{c.name}</span>
+                <code className="mono">{c.client_id}</code>
+                <span className="agent-client-meta">
+                  {c.last_used_at ? `最近使用 ${String(c.last_used_at).slice(0, 10)}` : `${String(c.created_at || '').slice(0, 10)} 创建 · 未使用`}
+                </span>
+              </div>
+              {pendingDel === c.id
+                ? <span className="agent-client-confirm">
+                    <span>删除后该 agent 立即失效</span>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => void delClient(c)}>确认删除</button>
+                    <button type="button" className="btn btn-sm" onClick={() => setPendingDel(null)}>取消</button>
+                  </span>
+                : <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingDel(c.id)}>删除</button>}
+            </div>
+          ))}
+        </div>
+        <p className="agent-client-hint">凭据等同于工作台登录态，删除后立即失效；不要写进仓库、日志或对话。</p>
       </section>
       <div className="tool-manage-list">
         {tools.map(t => (

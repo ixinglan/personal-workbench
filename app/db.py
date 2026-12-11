@@ -115,6 +115,20 @@ SCHEMAS = {
     "sessions": {"columns": {
         "token": "TEXT PRIMARY KEY", "created_at": "TEXT", "expires_at": "TEXT",
     }},
+    # Agent 专用 clientId/clientSecret 对：secret 只存 PBKDF2 哈希，明文仅签发时返回一次。
+    # 审计与幂等表也由专用模块维护，三张表都不进入通用 CRUD 白名单。
+    "agent_clients": {"columns": {
+        "id": "TEXT PRIMARY KEY", "name": "TEXT", "client_id": "TEXT NOT NULL UNIQUE",
+        "secret_hash": "TEXT NOT NULL", "created_at": "TEXT", "last_used_at": "TEXT",
+    }},
+    "agent_requests": {"columns": {
+        "id": "TEXT PRIMARY KEY", "client_id": "TEXT", "method": "TEXT", "path": "TEXT",
+        "status": "INTEGER", "duration_ms": "INTEGER", "idempotency_key": "TEXT",
+        "created_at": "TEXT",
+    }},
+    "agent_idempotency": {"columns": {
+        "scope_key": "TEXT PRIMARY KEY", "status": "INTEGER", "body": "TEXT", "created_at": "TEXT",
+    }},
     # 私档解锁凭证：与主会话完全隔离，绝不复用 sessions 表（否则会被当成全局登录凭证）
     "vault_sessions": {"columns": {
         "token": "TEXT PRIMARY KEY", "session_token": "TEXT",
@@ -146,7 +160,8 @@ SCHEMAS = {
 # 笔记本两张表由 /api/notebook 专用接口维护，避免通用写入绕过时间戳与目录级联规则
 DATA_TABLES = [k for k in SCHEMAS
                if k not in ("tools", "settings", "sessions", "vault_sessions",
-                            "vault_credentials", "notebook_folders", "notebook_notes")]
+                            "vault_credentials", "notebook_folders", "notebook_notes",
+                            "agent_clients", "agent_requests", "agent_idempotency")]
 
 # 声明式级联删除：删除父表记录时，同步清理子表。key=父表，value=[(子表, 外键列)]。
 # 新增关联表只需在此登记，CRUD 删除逻辑无需再改动。

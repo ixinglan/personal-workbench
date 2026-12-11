@@ -113,6 +113,12 @@ export const api = {
   /** 速记草稿转正：服务端单事务生成摘录并删除草稿 */
   promoteDraft: (id: string) => request<{ id: string; ok: boolean }>(`/drafts/${id}/promote`,
     { method: 'POST' }),
+  /** Agent 凭据：仅浏览器登录态可管理；clientSecret 明文只在签发时返回一次 */
+  agentClients: () => request<any[]>('/agent/clients'),
+  createAgentClient: (data: { name?: string; client_id?: string; client_secret?: string }) =>
+    request<{ ok: boolean; client: { name: string; client_id: string; client_secret: string; created_at: string } }>(
+      '/agent/clients', { method: 'POST', body: JSON.stringify(data) }),
+  deleteAgentClient: (id: string) => request<any>(`/agent/clients/${id}`, { method: 'DELETE' }),
   /** 总览座右铭：走专用 settings 接口，settings 表不在通用 CRUD 白名单内 */
   motto: () => request<{ value: string }>('/settings/motto'),
   saveMotto: (value: string) => request<{ value: string }>('/settings/motto',

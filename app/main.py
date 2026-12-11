@@ -5,8 +5,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import (auth, background, backup, crud, demo, drafts, export, files, notebook,
-               site_settings, vault, vault_credentials)
+from . import (agent, agent_api, auth, background, backup, crud, demo, drafts, export,
+               files, notebook, site_settings, vault, vault_credentials)
 from .db import init_db
 from .settings import WEB_DIST
 
@@ -16,11 +16,16 @@ app = FastAPI(title="个人工具工作台", version="1.0.0")
 
 # demo 部署才挂守卫：本地与正式部署不注册中间件，零额外开销
 demo.install(app)
+# Agent 通道：fail-closed 鉴权 + 限流 + 审计 + 统一错误包装
+agent.install(app)
 
 init_db()
 # 预置初始口令（若设置了 WORKBENCH_INITIAL_PASSWORD）：在服务监听前锁定，消除首次部署的无口令窗口
 auth.seed_initial_password()
+auth.seed_agent_client()
 
+app.include_router(agent.router)
+app.include_router(agent_api.router)
 app.include_router(auth.router)
 # /api/settings 独立于 /api/data，先注册以免与 crud 的 /{table}/{item_id} 通配路由混淆
 app.include_router(site_settings.router)

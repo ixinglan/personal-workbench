@@ -113,10 +113,36 @@ location /workbench/ {
 - 忘记私档口令：在锁定页用工作台主口令重置，只清除口令并立即重新锁定，**不删除任何文件**；也可停服清掉 `work.db` 里 `settings` 表的 `vault_password_hash`。
 - 安全边界：这是应用内访问闸门，不是文件加密。`data/vault/` 与备份包里的私档文件都是明文，能读取服务器文件的人不受此锁约束；备份保持全量打包，不受锁定状态影响。
 
+## Agent 接入（skill）
+
+工作台开放 `/api/agent/v1/*` 给 skill / agent 使用，覆盖待办的创建、修改、完成、恢复与查询（含已完成），日报写改查、周报创建修改，另有 `/context` 一次返回汇总素材。**不是免登录**：每次请求都要带「管理 → Agent 访问」里签发的 clientId/clientSecret；secret 只存哈希，明文仅在签发时显示一次，删除后立即失效。接口文档 `/docs`、`/openapi.json` 也需登录态或有效凭据。
+
+1. 页面右上角「管理 → Agent 访问」填用途后点「＋ 生成凭据」（「自定义」可指定自己的 clientId/clientSecret），立即复制生成的环境变量片段。
+2. 把三个环境变量配置到 agent 的运行环境，不要写进仓库、日志或对话：
+
+   ```bash
+   export WORKBENCH_BASE_URL="https://ixinglan.com/workbench"   # 本地根路径部署用 http://127.0.0.1:8000
+   export WORKBENCH_CLIENT_ID="..."
+   export WORKBENCH_CLIENT_SECRET="..."
+   ```
+
+3. 安装 skill（源码在仓库 `.codebuddy/skills/workbench`，软链到 agent 的 skills 搜索路径）：
+
+   ```bash
+   ln -s "$(pwd)/.codebuddy/skills/workbench" ~/.codebuddy/skills/workbench
+   ```
+
+   其它 agent 放到它自己的 skills 目录即可；不支持本地 skill 但支持 MCP 的，可把 `/api/agent/v1` 外面包一层 MCP server，端点已按 tool 粒度设计。
+4. 用自然语言交互，例如「今天有哪些待办」「上周完成的待办列一下」「加个待办：周五前整理周报，工作，高优先级」「把这个待办完成了，顺带生成下一期」「根据这周完成的待办和日报写份周报」「把今天的日报改一下」。写日报/周报时会先拉素材、出草稿让用户确认再保存；写请求带幂等键，重试不会产生重复记录。
+
+接口契约见 `.codebuddy/skills/workbench/references/api.md`；`python3 .codebuddy/skills/workbench/scripts/wb.py config` 可检查环境变量是否齐全。
+
 ## 环境变量
 
 - `DATA_DIR`：数据目录，默认 `./data`。
 - `WORKBENCH_TRUSTED_ORIGINS`：反向代理场景额外放行的主机名，逗号分隔。
+- `WORKBENCH_AGENT_CLIENT_ID` / `WORKBENCH_AGENT_CLIENT_SECRET`：可选，启动时预置一对 Agent 凭据（同 clientId 不存在时才插入，secret 至少 16 位）；页面「管理」里签发的凭据不受影响。
+- `WORKBENCH_AGENT_RPM`：Agent 接口每 clientId 每分钟请求上限，默认 120。
 
 站点簿的「本地静态地址」只做记录与复制，服务端不读取、不预览宿主机文件，因此无需额外挂载或路径映射。
 
