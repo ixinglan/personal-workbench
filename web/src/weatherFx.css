@@ -214,14 +214,14 @@
   background: var(--color-accent-soft); color: var(--color-text);
   font-size: 11px; line-height: 1.5;
 }
-.fx-sound {
+.fx-sound, .fx-option {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   margin-top: 12px; padding: 9px 11px;
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-surface-3) 45%, transparent);
 }
-.fx-sound strong { display: block; font-size: 12px; font-weight: 600; }
-.fx-sound small { display: block; font-size: 10.5px; color: var(--color-muted); }
+.fx-sound strong, .fx-option strong { display: block; font-size: 12px; font-weight: 600; }
+.fx-sound small, .fx-option small { display: block; font-size: 10.5px; color: var(--color-muted); }
 .fx-note {
   margin: 12px 0 0; padding-left: 9px;
   border-left: 2px solid var(--color-border-strong);

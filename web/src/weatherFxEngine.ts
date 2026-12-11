@@ -38,6 +38,8 @@ export interface FxState {
   intensity: number
   /** 雷声音效，默认关，只有雷暴场景可用 */
   sound: boolean
+  /** 开启特效时自动切到暗色主题，默认开；用户之后手动切回亮色不会被再次强制 */
+  autoDark: boolean
 }
 
 const CORE_PRESETS: ReadonlyArray<FxMeta> = [
@@ -53,7 +55,7 @@ export const FX_PRESETS: ReadonlyArray<FxMeta> = [...CORE_PRESETS, ...EXTRA_PRES
 
 const PRESET_IDS = FX_PRESETS.map(p => p.id)
 const STORE_KEY = 'wb.weather.v1'
-const DEFAULT_STATE: FxState = { enabled: false, preset: 'snow', intensity: 55, sound: false }
+const DEFAULT_STATE: FxState = { enabled: false, preset: 'snow', intensity: 55, sound: false, autoDark: true }
 const TAU = Math.PI * 2
 
 function readState(): FxState {
@@ -67,6 +69,8 @@ function readState(): FxState {
       intensity: typeof v.intensity === 'number' && Number.isFinite(v.intensity)
         ? Math.max(10, Math.min(100, Math.round(v.intensity))) : 55,
       sound: typeof v.sound === 'boolean' ? v.sound : false,
+      // 旧版本没有这个字段，按新默认值补齐，不把历史偏好重置成关闭
+      autoDark: typeof v.autoDark === 'boolean' ? v.autoDark : true,
     }
   } catch { return { ...DEFAULT_STATE } }
 }
@@ -84,7 +88,8 @@ export const getWeatherFx = (): FxState => current
 export function setWeatherFx(patch: Partial<FxState>) {
   const next = { ...current, ...patch }
   if (next.enabled === current.enabled && next.preset === current.preset
-    && next.intensity === current.intensity && next.sound === current.sound) return
+    && next.intensity === current.intensity && next.sound === current.sound
+    && next.autoDark === current.autoDark) return
   current = next
   safeStorage.set(STORE_KEY, JSON.stringify(current))
   listeners.forEach(fn => fn())

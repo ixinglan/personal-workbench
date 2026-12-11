@@ -18,6 +18,7 @@ import { Sites } from './tools/Sites'
 import { Notebook } from './tools/Notebook'
 import { refreshWallpaper, resetWallpaper, setWallpaperMode, wallpaperMode } from './wallpaper'
 import { WeatherFxHost, WeatherFxMenu } from './weatherFx'
+import { useWeatherFx } from './weatherFxEngine'
 
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
@@ -188,6 +189,9 @@ function Shell({ entering = false }: { entering?: boolean }) {
   const [active, setActive] = useState<string>(() => safeStorage.get('wb.active') || '01')
   // 首屏主题由 index.html 的内联脚本决定（合并了手动选择 / 系统偏好），此处只读结果，避免两套逻辑漂移
   const [theme, setTheme] = useState<string>(() => document.documentElement.getAttribute('data-theme') || 'light')
+  const fx = useWeatherFx()
+  // 只在「关 → 开」的边沿补一次暗色；刷新时已开启的状态视为用户已确认，不再补切
+  const fxWasOn = useRef(fx.enabled)
   const [reveal, setReveal] = useState<{ x: number; y: number; r: number; key: number } | null>(null)
   const revealSeq = useRef(0)
   const themeSeq = useRef(0)
@@ -378,11 +382,11 @@ function Shell({ entering = false }: { entering?: boolean }) {
     return () => window.removeEventListener('keydown', handler, true)
   }, [tools, active])
 
-  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const next = theme === 'light' ? 'dark' : 'light'
+  /** 主题切换的唯一实现：手动点击与「开启特效自动切暗色」共用同一套视图过渡。 */
+  const applyTheme = useCallback((next: string, origin?: { x: number; y: number }) => {
     safeStorage.set('wb.theme', next)
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    const x = origin?.x ?? window.innerWidth / 2
+    const y = origin?.y ?? window.innerHeight / 2
     const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const root = document.documentElement
@@ -429,7 +433,28 @@ function Shell({ entering = false }: { entering?: boolean }) {
     }
     setTheme(next)
     if (!reduce) setReveal({ x, y, r, key: ++revealSeq.current })
+  }, [])
+
+  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    applyTheme(theme === 'light' ? 'dark' : 'light', {
+      x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+    })
   }
+
+  /** 开启特效时默认切暗色：只在「关 → 开」边沿触发；用户之后手动切回亮色不会被反复强制。
+   *  放到下一帧执行，避免在 React effect 内直接跑 startViewTransition / flushSync 抢时序。 */
+  useEffect(() => {
+    const justEnabled = fx.enabled && !fxWasOn.current
+    fxWasOn.current = fx.enabled
+    if (!justEnabled || !fx.autoDark || theme !== 'light') return
+    const rect = appRef.current?.querySelector<HTMLElement>('.fx-trigger')?.getBoundingClientRect()
+    const origin = rect
+      ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      : undefined
+    const id = requestAnimationFrame(() => applyTheme('dark', origin))
+    return () => cancelAnimationFrame(id)
+  }, [fx.enabled, fx.autoDark, theme, applyTheme])
 
   const onTabKey = (e: React.KeyboardEvent, t: Tool) => {
     const i = visible.findIndex(x => x.id === t.id)

@@ -170,7 +170,7 @@ export function WeatherFxMenu() {
     </button>
     {open && (
       <Popover anchorRef={triggerRef} onClose={() => setOpen(false)}
-        className="fx-pop" align="right" minWidth={322} maxHeight={620}
+        className="fx-pop" align="right" minWidth={322} maxHeight={660}
         role="dialog" label="氛围特效">
         <div className="fx-panel">
           <div className="fx-panel-head">
@@ -229,6 +229,19 @@ export function WeatherFxMenu() {
           {state.enabled && selectedHint && activeMeta?.group === tab && (
             <p className="fx-hint">{selectedHint}</p>
           )}
+
+          <div className="fx-option">
+            <div>
+              <strong>开启时切换暗色</strong>
+              <small>暗色下光效更明显，之后可手动切回</small>
+            </div>
+            <button type="button"
+              className={`fx-switch fx-switch-sm${state.autoDark ? ' is-on' : ''}`}
+              role="switch" aria-checked={state.autoDark} aria-label="开启特效时切换暗色模式"
+              onClick={() => setWeatherFx({ autoDark: !state.autoDark })}>
+              <i aria-hidden="true" />
+            </button>
+          </div>
 
           {state.preset === 'storm' && (
             <div className="fx-sound">
