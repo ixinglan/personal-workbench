@@ -137,22 +137,11 @@ export function WeatherFxMenu() {
   // 打开时自动落在当前特效所属分组，不必每次从「天气」翻起
   const [tab, setTab] = useState<FxGroup>('weather')
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const [reduce, setReduce] = useState(
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  )
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onChange = (e: MediaQueryListEvent) => setReduce(e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
 
   const pick = (id: FxPreset) => {
     if (state.enabled && state.preset === id) setWeatherFx({ enabled: false })
     else setWeatherFx({ preset: id, enabled: true })
   }
-  const activeMeta = FX_PRESETS.find(p => p.id === state.preset)
-  const selectedHint = activeMeta?.hint
 
   return <>
     <button type="button" ref={triggerRef}
@@ -174,11 +163,7 @@ export function WeatherFxMenu() {
         role="dialog" label="氛围特效">
         <div className="fx-panel">
           <div className="fx-panel-head">
-            <div>
-              <span className="fx-eyebrow">ATMOSPHERE</span>
-              <h2>氛围特效</h2>
-              <p>给工作台加一层氛围，随时可关</p>
-            </div>
+            <h2>氛围特效</h2>
             <button type="button"
               className={`fx-switch${state.enabled ? ' is-on' : ''}`}
               role="switch" aria-checked={state.enabled} aria-label="开启或关闭氛围特效"
@@ -204,7 +189,6 @@ export function WeatherFxMenu() {
                 <button type="button" key={p.id}
                   className={`fx-card fx-card--${p.id}${active ? ' is-active' : ''}`}
                   aria-pressed={active}
-                  title={active ? `再次点击关闭${p.name}` : p.desc}
                   onClick={() => pick(p.id)}>
                   <span className="fx-card-ico" aria-hidden="true"><FxIcon preset={p.id} /></span>
                   <span className="fx-card-name">{p.name}</span>
@@ -226,15 +210,8 @@ export function WeatherFxMenu() {
             <div className="fx-scale" aria-hidden="true"><span>轻柔</span><span>适中</span><span>尽兴</span></div>
           </div>
 
-          {state.enabled && selectedHint && activeMeta?.group === tab && (
-            <p className="fx-hint">{selectedHint}</p>
-          )}
-
           <div className="fx-option">
-            <div>
-              <strong>开启时切换暗色</strong>
-              <small>暗色下光效更明显，之后可手动切回</small>
-            </div>
+            <strong>开启时切换暗色</strong>
             <button type="button"
               className={`fx-switch fx-switch-sm${state.autoDark ? ' is-on' : ''}`}
               role="switch" aria-checked={state.autoDark} aria-label="开启特效时切换暗色模式"
@@ -245,7 +222,7 @@ export function WeatherFxMenu() {
 
           {state.preset === 'storm' && (
             <div className="fx-sound">
-              <div><strong>雷声</strong><small>闪电后延迟传来，默认关闭</small></div>
+              <strong>雷声</strong>
               <button type="button"
                 className={`fx-switch fx-switch-sm${state.sound ? ' is-on' : ''}`}
                 role="switch" aria-checked={state.sound} aria-label="雷声音效"
@@ -258,11 +235,6 @@ export function WeatherFxMenu() {
             </div>
           )}
 
-          <p className="fx-note">
-            {reduce
-              ? '系统开启了「减弱动效」，粒子密度、速度与闪光已自动降级。'
-              : '特效浮在内容之上，不拦截点击；选择会自动保存。'}
-          </p>
         </div>
       </Popover>
     )}

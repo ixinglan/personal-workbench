@@ -28,7 +28,6 @@ export interface FxMeta {
   name: string
   desc: string
   group: FxGroup
-  hint?: string
 }
 
 export interface FxState {

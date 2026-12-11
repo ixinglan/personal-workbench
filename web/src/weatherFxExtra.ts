@@ -43,27 +43,26 @@ export interface ExtraMeta {
   name: string
   desc: string
   group: FxGroup
-  hint?: string
 }
 
 export const EXTRA_PRESETS: ReadonlyArray<ExtraMeta> = [
-  { id: 'frost', name: '霜花', desc: '窗上结霜', group: 'weather', hint: '冰晶会从四角慢慢长出，只覆盖边缘，中间内容保持清晰。' },
+  { id: 'frost', name: '霜花', desc: '窗上结霜', group: 'weather' },
   { id: 'mist', name: '晨雾', desc: '贴地流雾', group: 'weather' },
-  { id: 'aurora', name: '极光', desc: '流光帘幕', group: 'light', hint: '暗色主题下更漂亮。' },
-  { id: 'starry', name: '星河', desc: '星点 · 流星', group: 'light', hint: '暗色主题下更漂亮。' },
+  { id: 'aurora', name: '极光', desc: '流光帘幕', group: 'light' },
+  { id: 'starry', name: '星河', desc: '星点 · 流星', group: 'light' },
   { id: 'dust', name: '斜光浮尘', desc: '光束 · 微尘', group: 'light' },
   { id: 'autumn', name: '落叶知秋', desc: '银杏 · 枫叶', group: 'play' },
-  { id: 'stardust', name: '光标星尘', desc: '跟随指针', group: 'play', hint: '移动或点击鼠标试试，星尘会跟着你。' },
+  { id: 'stardust', name: '光标星尘', desc: '跟随指针', group: 'play' },
 ]
 
 const EXTRA_IDS: string[] = EXTRA_PRESETS.map(p => p.id)
 export const isExtraPreset = (p: string): p is ExtraPreset => EXTRA_IDS.includes(p)
 
 /** 面板分组顺序：天气 → 光境 → 意趣 */
-export const FX_GROUPS: ReadonlyArray<{ id: FxGroup; name: string; en: string }> = [
-  { id: 'weather', name: '天气', en: 'WEATHER' },
-  { id: 'light', name: '光境', en: 'LIGHT' },
-  { id: 'play', name: '意趣', en: 'PLAY' },
+export const FX_GROUPS: ReadonlyArray<{ id: FxGroup; name: string }> = [
+  { id: 'weather', name: '天气' },
+  { id: 'light', name: '光境' },
+  { id: 'play', name: '意趣' },
 ]
 
 const TAU = Math.PI * 2
@@ -380,10 +379,11 @@ function starryEffect(): ExtraEffect {
         size: rand(.7, 1.9), phase: rand(0, TAU), freq: rand(.5, 1.9), alpha: rand(.35, .95),
       }))
       meteors = []
-      next = rt.clock + rand(1.2, 3.2)
+      next = rt.clock + rand(.4, 1.1)
     },
     update(rt, dt) {
-      if (!rt.reduce && rt.clock >= next && meteors.length < 3) {
+      // 平均约 1s 一颗（此前约 3.5s），强度越高间隔越短；减弱动效下仍不生成流星
+      if (!rt.reduce && rt.clock >= next && meteors.length < 4) {
         const fromLeft = Math.random() < .5
         meteors.push({
           x: fromLeft ? rand(rt.w * .1, rt.w * .5) : rand(rt.w * .5, rt.w * .95),
@@ -392,7 +392,7 @@ function starryEffect(): ExtraEffect {
           vy: rand(190, 310) * rt.speed,
           life: .95, max: .95, len: rand(110, 220),
         })
-        next = rt.clock + rand(2.6, 6.4) - rt.intensity / 100 * 1.4
+        next = rt.clock + rand(.85, 2) - rt.intensity / 100 * .45
       }
       for (let i = meteors.length - 1; i >= 0; i--) {
         const m = meteors[i]

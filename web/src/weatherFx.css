@@ -47,16 +47,11 @@
   to { opacity: 1; transform: none; }
 }
 .fx-panel { padding: 16px 16px 14px; }
-.fx-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.fx-eyebrow {
-  display: block; font-family: var(--font-data); font-size: 10px;
-  letter-spacing: .18em; color: var(--color-muted); opacity: .8;
-}
+.fx-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fx-panel-head h2 {
-  margin: 2px 0 2px; font-family: var(--font-display-cn);
+  margin: 0; font-family: var(--font-display-cn);
   font-weight: 600; font-size: var(--fs-1); letter-spacing: .02em;
 }
-.fx-panel-head p { margin: 0; font-size: 12px; color: var(--color-muted); }
 
 /* iOS 风格总开关：键盘可达、语义为 switch */
 .fx-switch {
@@ -207,26 +202,14 @@
   font-family: var(--font-data); font-size: 10px; color: var(--color-muted); opacity: .75;
 }
 
-/* ---------- 雷声 / 说明 ---------- */
-.fx-hint {
-  margin: 12px 0 0; padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-accent-soft); color: var(--color-text);
-  font-size: 11px; line-height: 1.5;
-}
+/* ---------- 选项行 ---------- */
 .fx-sound, .fx-option {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   margin-top: 12px; padding: 9px 11px;
   border: 1px solid var(--color-border); border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-surface-3) 45%, transparent);
 }
-.fx-sound strong, .fx-option strong { display: block; font-size: 12px; font-weight: 600; }
-.fx-sound small, .fx-option small { display: block; font-size: 10.5px; color: var(--color-muted); }
-.fx-note {
-  margin: 12px 0 0; padding-left: 9px;
-  border-left: 2px solid var(--color-border-strong);
-  font-size: 11px; line-height: 1.55; color: var(--color-muted);
-}
+.fx-sound strong, .fx-option strong { font-size: 12px; font-weight: 600; }
 
 @media (max-width: 420px) {
   .fx-panel { padding: 14px 12px 12px; }
