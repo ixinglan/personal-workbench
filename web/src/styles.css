@@ -409,9 +409,11 @@ h1, h2, h3 { margin: 0; }
   background: var(--color-accent); border-color: var(--color-accent);
   color: var(--color-accent-ink); font-weight: 600;
   clip-path: polygon(0 0, calc(100% - var(--chamfer)) 0, 100% var(--chamfer), 100% 100%, 0 100%);
+  /* 让 hover 扫入层处于按钮文字之下：纯文本节点没有 z-index，z-index:0 的伪元素会盖住它 */
+  isolation: isolate;
 }
 .btn-primary::before {
-  content: ""; position: absolute; inset: 0; z-index: 0;
+  content: ""; position: absolute; inset: 0; z-index: -1;
   background: var(--color-accent-hover); transform: scaleX(0); transform-origin: left;
   transition: transform var(--dur-micro) var(--ease-out);
 }
@@ -1211,25 +1213,6 @@ body.wb-layer-open { overflow: hidden; }
 .wallpaper-fab.is-busy svg { animation: wb-fab-spin .9s linear infinite; }
 @keyframes wb-fab-spin { to { transform: rotate(360deg); } }
 .wallpaper-fab:disabled { opacity: .7; cursor: wait; }
-
-/* ---------- 管理弹窗：背景设置 ---------- */
-.tool-manage-bg-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px;
-}
-.tool-manage-bg-head h3 {
-  font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0;
-}
-.tool-manage-bg-head p { margin: 4px 0 0; font-size: 12px; color: var(--color-muted); line-height: 1.6; }
-.tool-manage-bg-state {
-  flex: none; padding: 3px 10px; border-radius: var(--radius-pill);
-  font-size: 11px; letter-spacing: .1em;
-  background: var(--color-accent-soft); color: var(--color-accent);
-  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
-}
-.tool-manage-bg-state.is-solid {
-  background: var(--color-surface-3); color: var(--color-muted); border-color: var(--color-border);
-}
-.tool-manage-bg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 600px) {
   .wallpaper-fab {
@@ -2057,30 +2040,48 @@ body.wb-layer-open { overflow: hidden; }
 a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
 .site-card-main.is-local-file .site-copy-address { flex-shrink: 0; position: relative; z-index: 2; }
 
-/* ---- 工作台管理：座右铭 + 统一改名 + 拖动排序 ---- */
-.tool-manage-motto {
-  margin-bottom: 16px; padding: 14px;
+/* ---- 工作台管理：四个分区卡片统一版式（座右铭 / 背景 / Agent 访问 / 工具调整） ---- */
+.tool-manage-section {
+  padding: 14px;
   background: var(--surface-panel); border: 1px solid var(--color-border-strong);
   border-radius: 10px; box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
 }
-.tool-manage-motto-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px;
+/* 间距只由相邻兄弟卡片决定，避免各卡片自带 margin 叠加 */
+.tool-manage-section + .tool-manage-section { margin-top: 14px; }
+.tool-manage-section-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px;
 }
-.tool-manage-motto-head h3 {
+.tool-manage-section-head h3 {
   font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0;
 }
-.tool-manage-motto-head p { margin: 4px 0 0; font-size: 12px; color: var(--color-muted); line-height: 1.6; }
+.tool-manage-section-head p { margin: 4px 0 0; font-size: 12px; color: var(--color-muted); line-height: 1.6; }
+.tool-manage-section-badge {
+  flex: none; padding: 3px 10px; border-radius: var(--radius-pill);
+  font-size: 11px; letter-spacing: .1em; white-space: nowrap;
+  background: var(--color-accent-soft); color: var(--color-accent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+.tool-manage-section-badge.is-muted {
+  background: var(--color-surface-3); color: var(--color-muted); border-color: var(--color-border);
+}
+.tool-manage-bg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tool-manage-motto .textarea { min-height: 84px; resize: vertical; line-height: 1.7; }
 .tool-manage-motto-foot {
   display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   margin-top: 8px; font-size: 11px; color: var(--color-muted);
 }
-.tool-manage-list { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.tool-manage-list {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 52vh; overflow-y: auto; padding-right: 4px; scrollbar-gutter: stable;
+}
 .tool-manage-row {
   display: grid; grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1.3fr) auto;
   align-items: end; gap: 10px; padding: 8px 4px;
   border-bottom: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  transition: background var(--dur-micro);
 }
+.tool-manage-row:last-child { border-bottom-color: transparent; }
+.tool-manage-row:hover { background: var(--color-surface-2); }
 .tool-manage-row.is-dragging { opacity: .42; }
 .tool-manage-row.is-dragover { outline: 2px dashed var(--color-accent); outline-offset: -2px; background: var(--color-accent-soft); }
 .tool-manage-handle { align-self: center; }
@@ -2094,11 +2095,6 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 }
 
 /* ---- 工作台管理：Agent clientId / clientSecret 凭据 ---- */
-.tool-manage-agent {
-  margin-bottom: 16px; padding: 14px;
-  background: var(--surface-panel); border: 1px solid var(--color-border-strong);
-  border-radius: 10px; box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
-}
 .agent-client-add { display: flex; gap: 8px; flex-wrap: wrap; }
 .agent-client-add .input { flex: 1 1 220px; min-width: 0; }
 .agent-client-custom { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
@@ -2126,8 +2122,11 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .agent-client-empty { margin: 0; padding: 8px 0; font-size: 12px; color: var(--color-muted); }
 .agent-client-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 8px 2px; border-bottom: 1px solid var(--color-border);
+  padding: 8px 4px; border-bottom: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  transition: background var(--dur-micro);
 }
+.agent-client-row:last-child { border-bottom-color: transparent; }
+.agent-client-row:hover { background: var(--color-surface-2); }
 .agent-client-info {
   display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
   column-gap: 10px; row-gap: 2px; align-items: center; min-width: 0;

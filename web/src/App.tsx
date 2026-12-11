@@ -785,8 +785,8 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
 
   return (
     <Modal title="工作台管理" onClose={onClose}>
-      <section className="tool-manage-motto">
-        <div className="tool-manage-motto-head">
+      <section className="tool-manage-section tool-manage-motto">
+        <div className="tool-manage-section-head">
           <div>
             <h3>总览座右铭</h3>
             <p>每行一句，多句会轮播。</p>
@@ -807,13 +807,13 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
           <span>{motto.length}/240{motto !== mottoSaved ? ' · 未保存' : ''}</span>
         </div>
       </section>
-      <section className="tool-manage-bg">
-        <div className="tool-manage-bg-head">
+      <section className="tool-manage-section tool-manage-bg">
+        <div className="tool-manage-section-head">
           <div>
             <h3>背景</h3>
             <p>换图只在本次浏览内保留。</p>
           </div>
-          <span className={`tool-manage-bg-state${bgMode === 'solid' ? ' is-solid' : ''}`}>
+          <span className={`tool-manage-section-badge${bgMode === 'solid' ? ' is-muted' : ''}`}>
             {bgMode === 'solid' ? '纯色' : '壁纸'}
           </span>
         </div>
@@ -827,12 +827,15 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
           </button>
         </div>
       </section>
-      <section className="tool-manage-agent">
-        <div className="tool-manage-motto-head">
+      <section className="tool-manage-section tool-manage-agent">
+        <div className="tool-manage-section-head">
           <div>
             <h3>Agent 访问</h3>
             <p>给 CodeBuddy / workbuddy 等 agent 签发 clientId / clientSecret，配置到它们的环境变量里。</p>
           </div>
+          <span className={`tool-manage-section-badge${clients.length ? '' : ' is-muted'}`}>
+            {clients.length} 个凭据
+          </span>
         </div>
         <div className="agent-client-add">
           <input className="input" value={clientName} maxLength={60} placeholder="用途，如 workbuddy"
@@ -888,22 +891,33 @@ function ManageTools({ onClose, onChanged }: { onClose: () => void; onChanged: (
         </div>
         <p className="agent-client-hint">凭据等同于工作台登录态，删除后立即失效；不要写进仓库、日志或对话。</p>
       </section>
-      <div className="tool-manage-list">
-        {tools.map(t => (
-          <div key={t.id}
-            className={`tool-manage-row ${dragId === t.id ? 'is-dragging' : ''} ${dragOver === t.id ? 'is-dragover' : ''}`}
-            onDragOver={e => { if (dragId && dragId !== t.id) { e.preventDefault(); setDragOver(t.id) } }}
-            onDragLeave={() => setDragOver(v => v === t.id ? null : v)}
-            onDrop={e => { e.preventDefault(); void dropTool(t.id) }}>
-            <span className="sort-handle tool-manage-handle" draggable title="按住拖动排序" aria-label="拖动排序"
-              onDragStart={e => { e.stopPropagation(); setDragId(t.id) }}
-              onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
-            {nameField(t, 'name', '精简名')}
-            {nameField(t, 'display_name', '页面展示名', true)}
-            <button type="button" className="btn btn-sm" onClick={() => void toggle(t)}>{t.visible ? '隐藏' : '显示'}</button>
+      <section className="tool-manage-section tool-manage-tools">
+        <div className="tool-manage-section-head">
+          <div>
+            <h3>工具调整</h3>
+            <p>拖动排序、修改精简名与页面展示名，或隐藏暂时不用的工具。</p>
           </div>
-        ))}
-      </div>
+          <span className="tool-manage-section-badge is-muted">
+            {tools.filter(t => t.visible).length} / {tools.length} 显示
+          </span>
+        </div>
+        <div className="tool-manage-list">
+          {tools.map(t => (
+            <div key={t.id}
+              className={`tool-manage-row ${dragId === t.id ? 'is-dragging' : ''} ${dragOver === t.id ? 'is-dragover' : ''}`}
+              onDragOver={e => { if (dragId && dragId !== t.id) { e.preventDefault(); setDragOver(t.id) } }}
+              onDragLeave={() => setDragOver(v => v === t.id ? null : v)}
+              onDrop={e => { e.preventDefault(); void dropTool(t.id) }}>
+              <span className="sort-handle tool-manage-handle" draggable title="按住拖动排序" aria-label="拖动排序"
+                onDragStart={e => { e.stopPropagation(); setDragId(t.id) }}
+                onDragEnd={() => { setDragId(null); setDragOver(null) }}>⠿</span>
+              {nameField(t, 'name', '精简名')}
+              {nameField(t, 'display_name', '页面展示名', true)}
+              <button type="button" className="btn btn-sm" onClick={() => void toggle(t)}>{t.visible ? '隐藏' : '显示'}</button>
+            </div>
+          ))}
+        </div>
+      </section>
       <div className="modal-foot"><button className="btn btn-primary" onClick={onClose}>完成</button></div>
     </Modal>
   )
