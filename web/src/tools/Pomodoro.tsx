@@ -132,7 +132,11 @@ export function Pomodoro() {
   useEffect(() => {
     const onFs = () => setFullscreen(document.fullscreenElement === stageRef.current)
     const onPip = () => setPip(pipOpen())
-    const onVisible = () => setNotify(notificationLevel())
+    const onVisible = () => {
+      setNotify(notificationLevel())
+      // 兜底：小窗被系统 / 浏览器直接关掉时，pagehide 事件偶尔会丢
+      setPip(pipOpen())
+    }
     document.addEventListener('fullscreenchange', onFs)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('wb-pomo-pip', onPip)
@@ -159,7 +163,11 @@ export function Pomodoro() {
       const t = e.target as HTMLElement
       if (t?.closest?.('input, textarea, select, [contenteditable="true"], .modal, .popover-menu')) return
       const key = e.key.toLowerCase()
-      if (e.code === 'Space' || key === ' ') { e.preventDefault(); toggleTimer() }
+      if (e.code === 'Space' || key === ' ') {
+        // 焦点在按钮 / 链接上时，空格要交给它自己激活（键盘可达性），不抢来切计时
+        if (t?.closest?.('button, a, [role="button"]')) return
+        e.preventDefault(); toggleTimer()
+      }
       else if (key === 'r') resetTimer()
       else if (key === 's') skipPhase()
       else if (key === 'f') void toggleFullscreen()

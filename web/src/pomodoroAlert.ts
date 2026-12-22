@@ -6,7 +6,7 @@ import { withBaseUrl } from './base'
    引擎只决定「什么时候该响」，这里决定「怎么让人一定看见听见」。
    ------------------------------------------------------------------ */
 
-const BASE_TITLE = '工作台'
+const BASE_TITLE = document.title || '工作台'
 export type AlertKind = 'focus-end' | 'break-end' | 'early' | 'test'
 
 export interface AlertInfo {
@@ -165,6 +165,17 @@ interface ChromeOpts {
 
 let iconLinks: Array<{ el: HTMLLinkElement; href: string }> = []
 let lastChromeKey = ''
+let lastWrittenTitle = BASE_TITLE
+let lastAlertStart = 0
+
+/** 仅当标题仍由番茄钟管理时才写：api.printHtmlDocument 会临时改标题决定导出的默认文件名，
+    Host 每秒一次的无脑写回会把那个标题冲掉 */
+function setTitle(next: string) {
+  if (document.title === next) return
+  if (document.title !== lastWrittenTitle && document.title !== BASE_TITLE) return
+  document.title = next
+  lastWrittenTitle = next
+}
 let titleFlash = 0
 let flashOn = false
 let flashBase = BASE_TITLE
@@ -219,7 +230,7 @@ export function updateChrome(opts: ChromeOpts) {
   }
   if (!opts.alerting && !titleFlash) {
     flashBase = opts.running ? `${opts.label} · ${opts.phaseName}` : BASE_TITLE
-    document.title = flashBase
+    setTitle(flashBase)
   }
 }
 
@@ -242,6 +253,7 @@ export function isAlerting() { return !!alerting }
 export function startAlerting(info: AlertInfo, opts: { sound: boolean; notify: boolean; repeat: number }) {
   stopAlerting()
   alerting = info
+  lastAlertStart = Date.now()
   if (opts.notify) showNotification(info.title, info.body, `wb-pomodoro-${info.id}`)
   if (opts.sound) {
     playChime(info.kind)
@@ -256,11 +268,11 @@ export function startAlerting(info: AlertInfo, opts: { sound: boolean; notify: b
     }, 6000)
   }
   flashBase = `${info.title} · 工作台`
-  document.title = `⏰ ${info.title}`
+  setTitle(`⏰ ${info.title}`)
   stopTitleFlash()
   titleFlash = window.setInterval(() => {
     flashOn = !flashOn
-    document.title = flashOn ? `⏰ ${info.title}` : flashBase
+    setTitle(flashOn ? `⏰ ${info.title}` : flashBase)
   }, 1100)
   // 即使完全没人确认，也不让标签页无限闪下去（通知仍留在通知中心）
   autoStop = window.setTimeout(() => stopAlerting(), 7 * 60000)
@@ -275,7 +287,7 @@ export function stopAlerting() {
   stopTitleFlash()
   try { liveNotification?.close() } catch { /* 已关闭 */ }
   liveNotification = null
-  document.title = BASE_TITLE
+  setTitle(BASE_TITLE)
   restoreIcons()
   lastChromeKey = ''
 }
@@ -283,6 +295,8 @@ export function stopAlerting() {
 /** 切回浏览器 / 切回标签页时补一次声音与状态：后台节流导致的漏响在这里找回来 */
 export function onVisibleAgain() {
   if (!alerting || document.hidden) return
+  // 后台标签页被节流时，切回的 tick 可能刚补发过这次到点提醒，别再响一遍
+  if (Date.now() - lastAlertStart < 1500) return
   playChime(alerting.kind)
   if (notificationLevel() === 'granted' && alerting) {
     showNotification(alerting.title, alerting.body, `wb-pomodoro-${alerting.id}`)

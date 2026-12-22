@@ -17,11 +17,14 @@ interface PipApi {
 const pipApi = (): PipApi | null => (window as any).documentPictureInPicture ?? null
 
 export function pipSupported(): boolean { return typeof pipApi()?.requestWindow === 'function' }
-export function pipOpen(): boolean { return !!pipApi()?.window }
+/** 以模块内持有的窗口为唯一真相源：浏览器 API 的 window 属性在 close() 之后是异步清空的，
+    用它判断会让按钮一直停在「已打开」的高亮状态 */
+export function pipOpen(): boolean { return !!win && !win.closed }
 
 let win: Window | null = null
 let timer = 0
 let unsubscribe: (() => void) | null = null
+let pipTheme: string | null = null
 
 function css(): string {
   const root = getComputedStyle(document.documentElement)
@@ -57,6 +60,13 @@ function css(): string {
 function sync() {
   if (!win || win.closed) { stop(); return }
   const doc = win.document
+  // 小窗不共享主页面的样式表：主题切换后按新的 CSS 变量重算一次配色
+  const theme = document.documentElement.getAttribute('data-theme') || ''
+  if (theme !== pipTheme) {
+    pipTheme = theme
+    const style = doc.getElementById('pip-style')
+    if (style) style.textContent = css()
+  }
   const s = getPomodoroState()
   const settings = getPomodoroSettings()
   const clock = doc.getElementById('clock')
@@ -78,24 +88,27 @@ function stop() {
   unsubscribe?.()
   unsubscribe = null
   const closing = win
+  // 先置空再派发事件：pipOpen() 此刻就要返回 false，按钮才能立刻恢复常态
   win = null
+  pipTheme = null
   try { if (closing && !closing.closed) closing.close() } catch { /* 已被用户关闭 */ }
   window.dispatchEvent(new Event('wb-pomo-pip'))
 }
 
-/** 必须在用户手势里调用（Document PiP 要求瞬时用户激活） */
-export async function openPomodoroPip(): Promise<boolean> {
-  const apiPip = pipApi()
-  if (!apiPip) return false
-  if (apiPip.window) { try { apiPip.window.focus() } catch { /* 忽略 */ } return true }
-  try {
-    const w = await apiPip.requestWindow({ width: 300, height: 168 })
-    win = w
-    const doc = w.document
-    doc.title = '番茄钟 · 工作台'
+/** 渲染 / 接管一个 PiP 窗口，并把它纳入引擎订阅 */
+function attach(w: Window) {
+  if (timer) window.clearInterval(timer)
+  unsubscribe?.()
+  win = w
+  pipTheme = null
+  const doc = w.document
+  doc.title = '番茄钟 · 工作台'
+  if (!doc.getElementById('pip-style')) {
     const style = doc.createElement('style')
-    style.textContent = css()
+    style.id = 'pip-style'
     doc.head.appendChild(style)
+  }
+  if (!doc.getElementById('clock')) {
     doc.body.innerHTML = `
       <div class="pip">
         <div class="phase" id="phase">专注 · 已暂停</div>
@@ -104,11 +117,27 @@ export async function openPomodoroPip(): Promise<boolean> {
         <div class="foot"><span class="hint" id="hint">保持节奏</span><button id="ack" type="button">知道了</button></div>
       </div>`
     doc.getElementById('ack')?.addEventListener('click', () => ackAlert())
-    sync()
-    timer = window.setInterval(sync, 1000)
-    unsubscribe = subscribeEngine(sync)
-    w.addEventListener('pagehide', stop, { once: true })
-    window.dispatchEvent(new Event('wb-pomo-pip'))
+  }
+  w.removeEventListener('pagehide', stop)
+  w.addEventListener('pagehide', stop, { once: true })
+  sync()
+  timer = window.setInterval(sync, 1000)
+  unsubscribe = subscribeEngine(sync)
+  window.dispatchEvent(new Event('wb-pomo-pip'))
+}
+
+/** 必须在用户手势里调用（Document PiP 要求瞬时用户激活） */
+export async function openPomodoroPip(): Promise<boolean> {
+  const apiPip = pipApi()
+  if (!apiPip) return false
+  if (pipOpen()) { try { win?.focus() } catch { /* 忽略 */ } return true }
+  // 主页面刷新后可能残留一个 PiP 窗口：接管而不是只 focus，否则按钮状态与窗口脱节
+  if (apiPip.window && !apiPip.window.closed) {
+    try { attach(apiPip.window); return true } catch { stop(); return false }
+  }
+  try {
+    const w = await apiPip.requestWindow({ width: 300, height: 168 })
+    attach(w)
     return true
   } catch { stop(); return false }
 }
