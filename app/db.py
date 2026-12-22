@@ -25,6 +25,7 @@ SCHEMAS = {
             ("10", "日报", "工作日报", "DAILY REPORT", 10, 1, "report", 0),
             ("11", "站点簿", "常用站点与账号", "SITE BOOK", 11, 1, "sites", 1),
             ("12", "笔记本", "笔记本", "NOTEBOOK", 12, 1, "notebook", 0),
+            ("13", "番茄钟", "番茄工作法", "POMODORO", 13, 1, "pomodoro", 0),
         ],
     },
     "servers": {"columns": {
@@ -151,6 +152,18 @@ SCHEMAS = {
     "notebook_notes": {"columns": {
         "id": "TEXT PRIMARY KEY", "folder_id": "TEXT", "title": "TEXT", "content": "TEXT",
         "sort_order": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT", "updated_at": "TEXT",
+    }},
+    # 番茄钟：只记「完成的专注段」与任务清单；运行中的计时状态存浏览器 localStorage，
+    # 切标签页 / 刷新页面靠绝对结束时间戳恢复，不需要往服务端频繁写心跳。
+    "pomodoro_sessions": {"columns": {
+        "id": "TEXT PRIMARY KEY", "day": "TEXT", "phase": "TEXT", "minutes": "INTEGER",
+        "task_id": "TEXT", "task_title": "TEXT", "started_at": "TEXT", "ended_at": "TEXT",
+        "completed": "TEXT", "created_at": "TEXT",
+    }},
+    "pomodoro_tasks": {"columns": {
+        "id": "TEXT PRIMARY KEY", "title": "TEXT NOT NULL", "estimate": "INTEGER NOT NULL DEFAULT 0",
+        "done_pomos": "INTEGER NOT NULL DEFAULT 0", "done_flag": "TEXT",
         "created_at": "TEXT", "updated_at": "TEXT",
     }},
 }

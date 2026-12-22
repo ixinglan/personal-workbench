@@ -212,6 +212,15 @@ def overview(request: Request, _=Depends(require_auth)):
         file_total = one(f"SELECT COUNT(*) FROM files{file_where}")
         vault_total = one("SELECT COUNT(*) FROM files WHERE library_type='vault'") if unlocked else 0
 
+        # 番茄钟：只统计完成的专注段，跳过的阶段不写记录
+        pomo_done = "COALESCE(completed,'')<>'0'"
+        pomo_today = one(f"SELECT COUNT(*) FROM pomodoro_sessions WHERE day=? AND {pomo_done}", today)
+        pomo_total = one(f"SELECT COUNT(*) FROM pomodoro_sessions WHERE {pomo_done}")
+        pomo_minutes = one(
+            f"SELECT COALESCE(SUM(CAST(minutes AS INTEGER)),0) FROM pomodoro_sessions "
+            f"WHERE day=? AND {pomo_done}", today
+        )
+
         # 最近部署
         last_dep = conn.execute(
             f"SELECT title, {_DEP_TIME} AS executed_at FROM deployments "
@@ -253,6 +262,7 @@ def overview(request: Request, _=Depends(require_auth)):
             "sites": {"total": site_total},
             "reports": {"total": report_total, "today": report_today},
             "files": {"total": file_total, "vault": vault_total},
+            "pomodoro": {"today": pomo_today, "total": pomo_total, "minutes": pomo_minutes},
             "trend": trend,
         }
     finally:

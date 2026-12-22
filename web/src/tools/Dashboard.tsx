@@ -19,6 +19,7 @@ interface Overview {
   sites: { total: number }
   reports: { total: number; today: number }
   files: { total: number; vault: number }
+  pomodoro: { today: number; total: number; minutes: number }
   trend: Record<string, number>
 }
 
@@ -131,6 +132,7 @@ export function Dashboard() {
       case 'vault': return { value: d?.files.vault, sub: `资料库 ${(d?.files.total ?? 0) - (d?.files.vault ?? 0)}` }
       case 'report': return { value: d?.reports?.total, sub: `今日已写 ${d?.reports?.today ?? 0} 篇` }
       case 'sites': return { value: d?.sites?.total, sub: '常用入口' }
+      case 'pomodoro': return { value: d?.pomodoro?.today, sub: `今日专注 ${d?.pomodoro?.minutes ?? 0} 分钟` }
       default: return { sub: '' }
     }
   }

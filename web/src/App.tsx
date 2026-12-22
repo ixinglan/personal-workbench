@@ -16,6 +16,8 @@ import { Vault } from './tools/Vault'
 import { Reports } from './tools/Reports'
 import { Sites } from './tools/Sites'
 import { Notebook } from './tools/Notebook'
+import { Pomodoro } from './tools/Pomodoro'
+import { PomodoroHost } from './PomodoroHost'
 import { refreshWallpaper, resetWallpaper, setWallpaperMode, wallpaperMode } from './wallpaper'
 import { WeatherFxHost, WeatherFxMenu } from './weatherFx'
 import { useWeatherFx } from './weatherFxEngine'
@@ -23,7 +25,7 @@ import { useWeatherFx } from './weatherFxEngine'
 const VIEWS: Record<string, React.ComponentType> = {
   dashboard: Dashboard, table: Servers, capsule: Todos, list: Ideas,
   composite: Notes, board: Tasks, timeline: Deployments, vault: Vault,
-  report: Reports, sites: Sites, notebook: Notebook,
+  report: Reports, sites: Sites, notebook: Notebook, pomodoro: Pomodoro,
 }
 
 /** 网络/服务失败统一文案；业务错误保留后端 detail。 */
@@ -544,6 +546,8 @@ function Shell({ entering = false }: { entering?: boolean }) {
         style={{ '--reveal-x': `${reveal.x}px`, '--reveal-y': `${reveal.y}px`, '--reveal-r': `${reveal.r}px` } as React.CSSProperties}
         onAnimationEnd={() => setReveal(null)} />}
       <WallpaperFab />
+      {/* 计时引擎与到点横幅常驻：切到别的工具页也不会打断番茄钟 */}
+      <PomodoroHost />
     </div>
   )
 }

@@ -2660,3 +2660,262 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
   .vault-pass-row { flex-direction: column; }
   .vault-pass-actions { max-width: none; justify-content: flex-start; }
 }
+
+/* ============================================================
+   番茄工作法：表盘 / 阶段 / 任务 / 统计 / 到点横幅
+   沿用活字校样 v3 的毛玻璃抬升层、切角与等宽数字；
+   专注用朱砂（danger），休息用松绿（ok），全部走主题变量自动适配暗色
+   ============================================================ */
+.pomo-layout { --pomo-tone: var(--color-danger); --pomo-ink: var(--color-surface-2); }
+
+.pomo-stage {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 16px 24px 0;
+  background: var(--surface-panel);
+  -webkit-backdrop-filter: var(--surface-blur); backdrop-filter: var(--surface-blur);
+  border: 1px solid var(--color-border); border-top: 2px solid var(--pomo-tone);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-elevated), inset 0 1px 0 var(--edge-hi);
+  clip-path: polygon(0 0, calc(100% - var(--chamfer)) 0, 100% var(--chamfer), 100% 100%, 0 100%);
+  animation: wb-shift-in var(--dur-base) var(--ease-out) var(--enter-shift) both;
+}
+.pomo-stage::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: var(--grid-opacity);
+  background-image: linear-gradient(currentColor 1px, transparent 1px), linear-gradient(90deg, currentColor 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at 50% 42%, #000 0%, transparent 72%);
+}
+.pomo-stage.is-short, .pomo-stage.is-long { --pomo-tone: var(--color-ok); }
+.pomo-stage.is-alerting { border-top-color: var(--color-danger); }
+
+.pomo-stage-top {
+  position: relative; width: 100%; display: flex; align-items: center;
+  justify-content: space-between; gap: 12px;
+}
+.pomo-phase-tabs {
+  display: inline-flex; gap: 2px; padding: 3px;
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+.pomo-phase-tab {
+  padding: 5px 14px; min-height: 32px; border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent; color: var(--color-muted);
+  font: inherit; font-size: var(--fs--1); letter-spacing: .04em; white-space: nowrap; cursor: pointer;
+  transition: background var(--dur-micro), color var(--dur-micro), transform 90ms;
+}
+.pomo-phase-tab:hover { color: var(--color-text); background: var(--color-surface); }
+.pomo-phase-tab.active { background: var(--pomo-tone); color: var(--pomo-ink); box-shadow: var(--shadow-1); font-weight: 600; }
+.pomo-stage-tools { display: inline-flex; align-items: center; gap: 6px; }
+.pomo-stage-tools .icon-btn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+.pomo-stage-tools .icon-btn svg { width: 16px; height: 16px; }
+.pomo-stage-tools .icon-btn.is-active { color: var(--pomo-tone); border-color: var(--pomo-tone); }
+
+.pomo-dial {
+  position: relative; display: grid; place-items: center;
+  width: clamp(220px, 30vw, 282px); aspect-ratio: 1; margin: 20px 0 6px;
+}
+.pomo-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.pomo-ring-track, .pomo-ring-value { fill: none; }
+.pomo-ring-track { stroke: var(--color-border); stroke-width: 4; }
+.pomo-ring-value {
+  stroke: var(--pomo-tone); stroke-width: 7; stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear, stroke var(--dur-base);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--pomo-tone) 45%, transparent));
+}
+.pomo-stage.is-running .pomo-dial::after {
+  content: ""; position: absolute; inset: 14%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--pomo-tone) 10%, transparent), transparent 72%);
+  animation: pomo-breathe 4s ease-in-out infinite;
+}
+.pomo-dial-center { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.pomo-dial-label { font-size: 11px; letter-spacing: var(--ls-label); color: var(--color-muted); }
+.pomo-clock {
+  font-family: var(--font-data); font-size: clamp(48px, 5.6vw, 76px); font-weight: 500;
+  font-variant-numeric: tabular-nums; letter-spacing: -.05em; line-height: 1.25;
+  color: var(--color-text);
+}
+.pomo-stage.is-alerting .pomo-clock { color: var(--color-danger); }
+.pomo-dial-hint { font-size: 12px; color: var(--color-muted); margin-top: 4px; }
+
+.pomo-rounds { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 18px; }
+.pomo-round-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  border: 1.5px solid var(--color-border-strong); background: transparent;
+  transition: background var(--dur-base), box-shadow var(--dur-base);
+}
+.pomo-round-dot.is-done { background: var(--pomo-tone); border-color: var(--pomo-tone); }
+.pomo-round-dot.is-current { box-shadow: 0 0 0 4px color-mix(in srgb, var(--pomo-tone) 18%, transparent); }
+.pomo-rounds-note { font-size: 11px; color: var(--color-muted); margin-left: 6px; }
+
+.pomo-controls { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.pomo-main-btn { min-width: 164px; min-height: 44px; font-size: var(--fs-0); letter-spacing: .06em; }
+/* 主按钮随阶段换色，btn-primary 的橄榄绿擦除层会串色，这里关掉改用亮度反馈 */
+.pomo-main-btn::before { display: none; }
+.pomo-stage.is-focus .pomo-main-btn { background: var(--color-danger); border-color: var(--color-danger); color: var(--pomo-ink); }
+.pomo-stage.is-short .pomo-main-btn, .pomo-stage.is-long .pomo-main-btn { background: var(--color-ok); border-color: var(--color-ok); color: var(--pomo-ink); }
+.pomo-main-btn:hover { filter: brightness(.94); }
+
+.pomo-stage-foot {
+  width: 100%; display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+  margin-top: 18px; padding: 12px 0 14px; border-top: 1px solid var(--color-border);
+}
+.pomo-foot-item { display: flex; flex-direction: column; gap: 3px; min-width: 88px; }
+.pomo-foot-item i { font-style: normal; font-size: 10px; letter-spacing: var(--ls-label); color: var(--color-muted); }
+.pomo-foot-item b { font-family: var(--font-data); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pomo-foot-item.is-task { max-width: 34%; }
+.pomo-foot-item.is-task b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pomo-keys { margin-left: auto; font-size: 11px; color: var(--color-muted); opacity: .8; }
+
+/* 全屏专注：表盘放大、去掉导航干扰，仍然是同一个 DOM 节点，计时不中断 */
+.pomo-stage:fullscreen {
+  width: 100vw; height: 100vh; border-radius: 0; clip-path: none;
+  justify-content: center; padding: 36px max(24px, 8vw); background: var(--color-bg);
+}
+.pomo-stage:fullscreen .pomo-stage-top { max-width: 900px; }
+.pomo-stage:fullscreen .pomo-dial { width: min(52vh, 420px); margin: 3vh 0 1vh; }
+.pomo-stage:fullscreen .pomo-clock { font-size: clamp(72px, 12vh, 132px); }
+.pomo-stage:fullscreen .pomo-stage-foot { max-width: 900px; }
+.pomo-stage:fullscreen .pomo-keys { display: none; }
+
+/* ---- 任务清单 ---- */
+.pomo-task-card, .pomo-trend-card, .pomo-remind-card { margin-top: 14px; }
+.pomo-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.pomo-card-head h2 { font-family: var(--font-display-cn); font-size: var(--fs-1); font-weight: 600; margin: 0; }
+.pomo-card-head > span { font-size: 11px; color: var(--color-muted); }
+.pomo-task-add { display: flex; gap: 8px; margin-bottom: 10px; }
+.pomo-task-add .input { flex: 1; min-width: 0; }
+.pomo-task-list { display: flex; flex-direction: column; gap: 6px; }
+.pomo-task-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-2); transition: border-color var(--dur-micro), background var(--dur-micro);
+}
+.pomo-task-row:hover { border-color: var(--color-border-strong); }
+.pomo-task-row.is-active {
+  border-color: var(--pomo-tone);
+  background: color-mix(in srgb, var(--pomo-tone) 8%, var(--color-surface-2));
+}
+.pomo-task-pick {
+  display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0;
+  border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.pomo-task-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--color-border-strong); }
+.pomo-task-row.is-active .pomo-task-dot {
+  background: var(--pomo-tone); border-color: var(--pomo-tone);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pomo-tone) 16%, transparent);
+}
+.pomo-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.pomo-task-current {
+  flex: none; padding: 1px 6px; border-radius: var(--radius-pill); font-size: 10px;
+  background: var(--pomo-tone); color: var(--pomo-ink);
+}
+.pomo-task-count { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pomo-task-count .mono { font-size: 12px; min-width: 44px; text-align: center; }
+.pomo-step {
+  width: 22px; height: 22px; padding: 0; border: 1px solid var(--color-border);
+  border-radius: 3px; background: transparent; color: var(--color-muted); cursor: pointer;
+  font: inherit; font-size: 13px; line-height: 1;
+}
+.pomo-step:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.pomo-task-actions { display: flex; gap: 6px; }
+
+/* ---- 侧栏：近 7 日节奏与提醒自检 ---- */
+.pomo-trend { display: flex; align-items: flex-end; gap: 6px; height: 106px; }
+.pomo-trend-col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.pomo-trend-value { font-family: var(--font-data); font-size: 10px; color: var(--color-muted); height: 13px; }
+.pomo-trend-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--color-border); }
+.pomo-trend-track i {
+  width: min(100%, 24px); min-height: 2px; border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, var(--color-danger), color-mix(in srgb, var(--color-danger) 50%, var(--color-surface)));
+  transition: height var(--dur-base) var(--ease-out);
+}
+.pomo-trend-col.is-today .pomo-trend-track i { background: var(--color-danger); }
+.pomo-trend-label { font-family: var(--font-data); font-size: 10px; color: var(--color-muted); white-space: nowrap; }
+.pomo-trend-col.is-today .pomo-trend-label { color: var(--color-danger); font-weight: 600; }
+
+.pomo-remind-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px dashed var(--color-border); }
+.pomo-remind-row span { color: var(--color-muted); }
+.pomo-remind-row b { font-weight: 500; }
+.pomo-remind-row b.is-ok { color: var(--color-ok); }
+.pomo-remind-row b.is-warn { color: var(--color-warn); }
+.pomo-remind-card p { margin: 10px 0; font-size: 12px; line-height: 1.7; color: var(--color-muted); }
+.pomo-remind-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- 设置弹窗 ---- */
+.pomo-settings-modal { width: min(620px, 100%); }
+.pomo-settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
+.pomo-settings-switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin: 4px 0 14px; }
+.pomo-switch {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-surface-2); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color var(--dur-micro), background var(--dur-micro);
+}
+.pomo-switch:hover { border-color: var(--color-accent); }
+.pomo-switch.is-on { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.pomo-switch-track { flex: none; width: 32px; height: 18px; padding: 2px; border-radius: var(--radius-pill); background: var(--color-border-strong); transition: background var(--dur-micro); }
+.pomo-switch-track i { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--color-surface-2); transition: transform var(--dur-micro) var(--ease-out); }
+.pomo-switch.is-on .pomo-switch-track { background: var(--color-accent); }
+.pomo-switch.is-on .pomo-switch-track i { transform: translateX(14px); }
+.pomo-switch-text { display: flex; flex-direction: column; min-width: 0; }
+.pomo-switch-text strong { font-size: 13px; font-weight: 500; }
+.pomo-switch-text small { font-size: 11px; color: var(--color-muted); line-height: 1.5; }
+.pomo-settings-alert { padding: 12px 14px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.pomo-settings-alert-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pomo-settings-alert-head strong { font-size: 13px; }
+.pomo-settings-alert-head span { font-size: 11px; color: var(--color-muted); }
+.pomo-settings-alert-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+.pomo-settings-alert p { margin: 0; font-size: 11px; line-height: 1.7; color: var(--color-muted); }
+
+/* ---- 到点横幅：任意工具页可见，不随计时页卸载 ---- */
+.pomo-alert-banner {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  z-index: var(--z-toast); display: flex; align-items: center; gap: 14px;
+  width: min(620px, calc(100vw - 32px)); padding: 13px 16px;
+  background: var(--surface-solid); border: 1px solid var(--color-danger);
+  border-left: 4px solid var(--color-danger); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3), inset 0 1px 0 var(--edge-hi);
+  -webkit-backdrop-filter: var(--surface-blur); backdrop-filter: var(--surface-blur);
+  animation: pomo-banner-in 380ms var(--ease-out) both;
+}
+.pomo-alert-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--color-danger) 12%, transparent); color: var(--color-danger); }
+.pomo-alert-mark svg { width: 22px; height: 22px; }
+.pomo-alert-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pomo-alert-text strong { font-family: var(--font-display-cn); font-size: var(--fs-0); font-weight: 600; }
+.pomo-alert-text span { font-size: 12px; color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pomo-alert-actions { flex: none; display: flex; gap: 6px; }
+
+@keyframes pomo-banner-in {
+  from { opacity: 0; transform: translate(-50%, 18px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes pomo-breathe {
+  0%, 100% { opacity: .5; transform: scale(.96); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@media (max-width: 980px) {
+  .pomo-keys { flex-basis: 100%; margin-left: 0; }
+  .pomo-settings-switches { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  /* 全站窄屏用 1fr，会被表盘 / 控件的最小内容宽撑出横向溢出；这里收紧列宽 */
+  .pomo-layout { grid-template-columns: minmax(0, 1fr); }
+  .pomo-stage { padding: 12px 14px 0; }
+  .pomo-stage-top { flex-wrap: wrap; }
+  .pomo-phase-tab { padding: 5px 10px; }
+  /* 窄屏强制工具按钮独占一行：与阶段分段挤在一行时会被切角裁掉 */
+  .pomo-stage-tools { flex-basis: 100%; justify-content: flex-end; margin-left: 0; }
+  .pomo-stage-foot { gap: 14px; }
+  .pomo-settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pomo-task-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .pomo-task-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  .pomo-alert-banner { flex-wrap: wrap; gap: 10px; }
+  .pomo-alert-actions { margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pomo-stage, .pomo-alert-banner, .pomo-ring-value, .pomo-round-dot { animation: none; transition: none; }
+  .pomo-stage.is-running .pomo-dial::after { animation: none; }
+}
