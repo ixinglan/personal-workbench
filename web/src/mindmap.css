@@ -296,6 +296,12 @@
 .mm-stage-wrap { position: relative; }
 /* 内置工具条的全屏按钮会调 requestFullscreen，去掉它，改用专注窗口 */
 .mindmap-canvas .mind-elixir-toolbar.rb #fullscreen { display: none !important; }
+/* 内置 lt 工具条只有三个无文案、无激活态的图标；布局统一由工具栏里
+   带当前状态的分段控件切换（全走 changeDirection，保存路径只有一条） */
+.mindmap-canvas .mind-elixir-toolbar.lt { display: none !important; }
+.mm-layout-seg { flex-shrink: 0; }
+.mm-layout-seg .seg-tab { padding: 5px 11px; }
+.mm-layout-seg .seg-tab:disabled { cursor: not-allowed; opacity: .55; }
 
 .mm-focus-scrim {
   position: fixed; inset: 0; z-index: var(--z-drawer);

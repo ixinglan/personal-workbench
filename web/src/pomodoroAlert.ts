@@ -308,7 +308,7 @@ export function testAlert(sound: boolean, notify: boolean) {
   const info: AlertInfo = {
     id: `test-${Date.now()}`,
     title: '提醒测试 · 时间到',
-    body: '切到别的页面或应用时，也会这样提醒你',
+    body: '这是一次提醒测试',
     kind: 'test',
   }
   startAlerting(info, { sound, notify, repeat: 1 })

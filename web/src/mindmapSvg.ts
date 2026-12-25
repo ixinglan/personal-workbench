@@ -111,6 +111,9 @@ function createBox(
   }
 
   const kids = node.children || []
+  // 与 mind-elixir layout() 的左右分配保持一致：优先补人少的一侧、左侧优先，
+  // 且节点自带的 side（拖拽 / 插入时写下的 direction）最高优先，预览导出才不会左右颠倒。
+  let lhs = 0, rhs = 0
   kids.forEach((child, i) => {
     let childSide: Side = side
     let childColor = colorIndex
@@ -118,7 +121,11 @@ function createBox(
       if (layout === 'left') childSide = -1
       else if (layout === 'right') childSide = 1
       else if (layout === 'down') childSide = 0
-      else childSide = i % 2 === 0 ? 1 : -1
+      else if (child.me?.side === 0) childSide = -1
+      else if (child.me?.side === 1) childSide = 1
+      else childSide = lhs <= rhs ? -1 : 1
+      if (childSide === -1) lhs++
+      else if (childSide === 1) rhs++
       childColor = i
     }
     box.children.push(createBox(child, depth + 1, box, childSide, childColor, layout))

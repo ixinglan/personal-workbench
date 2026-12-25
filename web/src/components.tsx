@@ -686,9 +686,10 @@ function ImageViewer({ src, alt, onClose }: { src: string; alt: string; onClose:
   // 不用方向键，避免与全局切页快捷键冲突；Esc 交给浮层栈统一处理
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return
       const t = e.target as HTMLElement | null
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      // 打字 / 弹窗里不抢键：中文输入法选词时的 0 / 1 也不能当成缩放键
+      if (t?.closest?.('input, textarea, select, [contenteditable], .modal, .popover-menu')) return
       if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(1.2) }
       else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.2) }
       else if (e.key === '0') { e.preventDefault(); fit() }

@@ -18,13 +18,13 @@ const RING_R = 106
 const RING_C = 2 * Math.PI * RING_R
 
 /** 设置弹窗里的开关：不用原生 checkbox，和自绘下拉 / 分段控件同一套手感 */
-function PomoSwitch({ checked, onChange, label, hint }: {
-  checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string
+function PomoSwitch({ checked, onChange, label }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string
 }) {
   return <button type="button" role="switch" aria-checked={checked}
     className={`pomo-switch ${checked ? 'is-on' : ''}`} onClick={() => onChange(!checked)}>
     <span className="pomo-switch-track" aria-hidden="true"><i /></span>
-    <span className="pomo-switch-text"><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
+    <span className="pomo-switch-text"><strong>{label}</strong></span>
   </button>
 }
 
@@ -38,9 +38,8 @@ function SettingsModal({ settings, onClose, notify, onNotify }: {
   const allowNotify = async () => {
     const level = await requestNotification()
     onNotify(level)
-    if (level === 'granted') toast('桌面通知已开启')
-    else if (level === 'denied') toast('通知被浏览器拒绝，请在站点设置里允许', 'error')
-    else toast('暂未获得通知权限', 'error')
+    // 状态行已经实时显示授权结果，只有真正被拒绝才需要额外提示
+    if (level === 'denied') toast('通知被浏览器拒绝，请在站点设置里允许', 'error')
   }
 
   return <Modal title="番茄钟设置" onClose={onClose} className="pomo-settings-modal">
@@ -61,15 +60,15 @@ function SettingsModal({ settings, onClose, notify, onNotify }: {
 
     <div className="pomo-settings-switches">
       <PomoSwitch checked={draft.autoStartBreaks} onChange={v => flag('autoStartBreaks', v)}
-        label="自动开始休息" hint="专注结束后不必回来点开始" />
+        label="自动开始休息" />
       <PomoSwitch checked={draft.autoStartFocus} onChange={v => flag('autoStartFocus', v)}
-        label="自动开始下一轮专注" hint="休息结束时自动进入下一段" />
+        label="自动开始下一轮专注" />
       <PomoSwitch checked={draft.sound} onChange={v => flag('sound', v)}
-        label="到点响铃" hint="后台标签页里会重复响，直到你确认" />
+        label="到点响铃" />
       <PomoSwitch checked={draft.notify} onChange={v => flag('notify', v)}
-        label="桌面通知" hint="切到别的桌面 / 应用时进入通知中心" />
+        label="桌面通知" />
       <PomoSwitch checked={draft.earlyRemind} onChange={v => flag('earlyRemind', v)}
-        label="最后 1 分钟提醒" hint="给手头的事留一点收尾时间" />
+        label="最后 1 分钟提醒" />
     </div>
 
     <div className="pomo-settings-alert">
@@ -82,15 +81,12 @@ function SettingsModal({ settings, onClose, notify, onNotify }: {
           disabled={notify === 'unsupported'}>允许桌面通知</button>}
         <button type="button" className="btn btn-sm" onClick={() => { primeAudio(); testAlert(draft.sound, draft.notify) }}>试听一次</button>
       </div>
-      <p>切到别的页面或其它应用时，铃声、系统通知、标签标题与 favicon 角标会一起提醒；
-        计时期间还会用听不见的音频流保持后台标签活跃，避免浏览器冻结漏响。关闭浏览器标签页后计时无法继续，
-        macOS「专注模式」可能屏蔽通知横幅，这时请把浏览器加入允许或保留响铃。</p>
     </div>
 
     <div className="modal-foot">
       <button className="btn" onClick={onClose}>取消</button>
       <button className="btn btn-primary" onClick={() => {
-        setSettings(draft); onClose(); toast('设置已保存')
+        setSettings(draft); onClose()
       }}>保存</button>
     </div>
   </Modal>
@@ -211,7 +207,7 @@ export function Pomodoro() {
     if (!name) return
     try {
       await api.create('pomodoro_tasks', { title: name, estimate: 1, done_pomos: 0, done_flag: '0' })
-      setTitle(''); load(); toast('已添加')
+      setTitle(''); load()
     } catch (e: any) { toast(e.message, 'error') }
   }
   const patchTask = async (t: PomoTask, patch: Partial<PomoTask>) => {
@@ -222,7 +218,7 @@ export function Pomodoro() {
     try {
       await api.remove('pomodoro_tasks', t.id)
       if (currentTask.id === t.id) setCurrentTask({ id: '', title: '', donePomos: 0 })
-      load(); toast('已删除')
+      load()
     } catch (e: any) { toast(e.message, 'error') }
   }
   const chooseTask = (t: PomoTask) => {
@@ -362,8 +358,6 @@ export function Pomodoro() {
         <div className="pomo-remind-row"><span>标签标题 / 角标</span><b className="is-ok">倒计时 + 到点红标</b></div>
         <div className="pomo-remind-row"><span>悬浮小窗</span><b className={pipSupported() ? (pip ? 'is-ok' : '') : 'is-warn'}>
           {pipSupported() ? (pip ? '已打开' : '可打开') : '当前浏览器不支持'}</b></div>
-        <p>切到别的标签页、别的桌面或应用时，铃声会重复响、通知进入通知中心，
-          标签标题闪烁并显示红色角标；切回浏览器时还会补一次提醒。</p>
         <div className="pomo-remind-actions">
           <button type="button" className="btn btn-sm" onClick={() => { primeAudio(); setSettingsOpen(true) }}>提醒设置</button>
           {notify !== 'granted' && notify !== 'unsupported' &&

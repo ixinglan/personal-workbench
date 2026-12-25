@@ -2840,8 +2840,7 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .pomo-remind-row b { font-weight: 500; }
 .pomo-remind-row b.is-ok { color: var(--color-ok); }
 .pomo-remind-row b.is-warn { color: var(--color-warn); }
-.pomo-remind-card p { margin: 10px 0; font-size: 12px; line-height: 1.7; color: var(--color-muted); }
-.pomo-remind-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pomo-remind-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 
 /* ---- 设置弹窗 ---- */
 .pomo-settings-modal { width: min(620px, 100%); }
@@ -2861,13 +2860,11 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 .pomo-switch.is-on .pomo-switch-track i { transform: translateX(14px); }
 .pomo-switch-text { display: flex; flex-direction: column; min-width: 0; }
 .pomo-switch-text strong { font-size: 13px; font-weight: 500; }
-.pomo-switch-text small { font-size: 11px; color: var(--color-muted); line-height: 1.5; }
 .pomo-settings-alert { padding: 12px 14px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface-2); }
 .pomo-settings-alert-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .pomo-settings-alert-head strong { font-size: 13px; }
 .pomo-settings-alert-head span { font-size: 11px; color: var(--color-muted); }
-.pomo-settings-alert-actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
-.pomo-settings-alert p { margin: 0; font-size: 11px; line-height: 1.7; color: var(--color-muted); }
+.pomo-settings-alert-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 
 /* ---- 到点横幅：任意工具页可见，不随计时页卸载 ---- */
 .pomo-alert-banner {

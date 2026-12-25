@@ -53,8 +53,24 @@ const SHORTCUTS: { group: string; items: [string, string][] }[] = [
    ME 专有字段只挂在节点的 me 上，不改名、不提升层级。
    ================================================================== */
 interface Node { id: string; text: string; children?: Node[]; me?: Record<string, any> }
+type Direction = 0 | 1 | 2 | 3
+/** 布局分段控件、快捷键 1/2/3/4 与落库方向共用同一份定义 */
+const DIRECTIONS: { value: Direction; label: string; key: string }[] = [
+  { value: 0, label: '全部左侧', key: '1' },
+  { value: 1, label: '全部右侧', key: '2' },
+  { value: 2, label: '左右排列', key: '3' },
+  { value: 3, label: '向下排列', key: '4' },
+]
+const clampDirection = (v: unknown): Direction =>
+  v === 0 || v === 1 || v === 2 || v === 3 ? v : MindElixir.SIDE
+/** node-menu 与 ME 自己写在 NodeObj 上的字段：不能丢，否则样式、标签、备注和
+ *  双侧布局的一级分支左右归属在保存后全部蒸发。direction 单独映射为 me.side，
+ *  避免与根节点 me.direction（整张画布的方向）撞名。 */
+const ME_EXTRA_KEYS = [
+  'expanded', 'branchColor', 'style', 'tags', 'icons',
+  'hyperLink', 'note', 'memo', 'image', 'dangerouslySetInnerHTML',
+] as const
 const newId = () => Math.random().toString(36).slice(2, 9)
-const rootNode = (text: string): Node => ({ id: newId(), text, children: [] })
 const sample = (): Node => ({
   id: newId(), text: '中心主题', children: [
     { id: newId(), text: '分支一', children: [{ id: newId(), text: '子节点' }] },
@@ -66,27 +82,42 @@ function toME(tree: Node): MindElixirData {
   const conv = (n: Node): NodeObj => {
     const o: NodeObj = { id: n.id, topic: n.text }
     if (n.children?.length) o.children = n.children.map(conv)
-    if (n.me?.expanded !== undefined) o.expanded = n.me.expanded
-    if (n.me?.branchColor) o.branchColor = n.me.branchColor
+    for (const k of ME_EXTRA_KEYS) {
+      const v = n.me?.[k]
+      if (v !== undefined) (o as any)[k] = v
+    }
+    if (n.me?.side === 0 || n.me?.side === 1) o.direction = n.me.side
     return o
   }
   const nodeData = conv(tree)
   ;(nodeData as any).root = true
-  return { nodeData, direction: tree.me?.direction ?? MindElixir.SIDE }
+  return { nodeData, direction: clampDirection(tree.me?.direction) }
 }
 function fromME(data: MindElixirData): Node {
   const conv = (n: NodeObj): Node => {
     const o: Node = { id: n.id, text: n.topic }
     if (n.children?.length) o.children = n.children.map(conv)
-    if (n.expanded !== undefined || n.branchColor) {
-      o.me = { ...(n.expanded !== undefined ? { expanded: n.expanded } : {}), ...(n.branchColor ? { branchColor: n.branchColor } : {}) }
+    const me: Record<string, any> = {}
+    for (const k of ME_EXTRA_KEYS) {
+      const v = (n as any)[k]
+      if (v !== undefined) me[k] = v
     }
+    if (n.direction === 0 || n.direction === 1) me.side = n.direction
+    if (Object.keys(me).length) o.me = me
     return o
   }
   const root = conv(data.nodeData)
   // v4：把画布方向一并落库，避免切换布局后保存又退回默认双侧
-  root.me = { ...(root.me || {}), direction: data.direction }
+  root.me = { ...(root.me || {}), direction: clampDirection(data.direction) }
   return root
+}
+/** 保存 / 大纲 / 导出统一从这里读画布。
+ *  ME 的「专注某节点」是临时视图：它把 direction 改成 RIGHT 画子树，
+ *  getData() 因此会给出临时的 1；直接落库会让下次打开整张图变成「全部右侧」。 */
+function readTree(m: MindElixir): Node {
+  const data = m.getData()
+  data.direction = m.isFocusMode ? (m.tempDirection ?? m.direction) : m.direction
+  return fromME(data)
 }
 /** 预览专用：空数据或脏数据返回 null，不回退示例树，避免误导。 */
 function parsePreview(raw: string): Node | null {
@@ -407,6 +438,13 @@ function MiniMap({ mind, rev }: { mind: MindElixir | null; rev: number }) {
   </div>
 }
 
+/** 输入类焦点：ME 的 #input-box 是 contenteditable="plaintext-only"，
+ *  只判断 [contenteditable="true"] 或 input 会漏掉它和 node-menu 的 textarea。 */
+function isTypingTarget(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  return !!el?.closest?.('#input-box, input, textarea, select, [contenteditable], .node-menu, .context-menu')
+}
+
 /** 专注窗口注册进全局浮层栈：Esc 由 App 统一 closeTop 关闭，
  *  且不与 Modal / 捕获面板的 Esc 顺序打架；切 tab 时由组件自行退栈。 */
 function FocusEscLayer({ onClose }: { onClose: () => void }) {
@@ -435,6 +473,7 @@ export function Mindmaps() {
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null)
   const [focused, setFocused] = useState(false)   // v4 专注窗口（放大但非全屏）
   const [showHelp, setShowHelp] = useState(false) // v4 快捷键帮助
+  const [direction, setDirection] = useState<Direction>(MindElixir.SIDE)
 
   const mountRef = useRef<HTMLDivElement>(null)
   const mindRef = useRef<MindElixir | null>(null)
@@ -471,7 +510,7 @@ export function Mindmaps() {
     if (!m || !c || !dirtyRef.current) return true
     const seq = ++seqRef.current
     const editSeq = editSeqRef.current
-    const legacy = fromME(m.getData())
+    const legacy = readTree(m)
     const payload = { title: titleRef.current, data_json: JSON.stringify(legacy) }
     setSaveState('saving')
     try {
@@ -507,7 +546,7 @@ export function Mindmaps() {
       fetch(withBase(`/api/data/mindmaps/${c.id}`), {
         method: 'PUT', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: titleRef.current, data_json: JSON.stringify(fromME(m.getData())) }),
+        body: JSON.stringify({ title: titleRef.current, data_json: JSON.stringify(readTree(m)) }),
         keepalive: true,
       }).then(res => {
         if (!res.ok) dirtyRef.current = true
@@ -532,10 +571,12 @@ export function Mindmaps() {
     if (!current) { mindRef.current = null; initializedRef.current = false; return }
     const el = mountRef.current
     if (!el) return
+    const tree = parseAny(current.data_json || '')
+    const initialDirection = clampDirection(tree.me?.direction)
     let mind: MindElixir
     try {
       mind = new MindElixir({
-        el, direction: MindElixir.SIDE, theme: THEME,
+        el, direction: initialDirection, theme: THEME,
         keypress: false,          // 禁用默认键位：默认 onkeydown 连 Tab 焦点导航都吞
         allowUndo: true, editable: true, contextMenu: true, toolBar: true,
         alignment: 'root', scaleMin: .3, scaleMax: 2,
@@ -547,15 +588,24 @@ export function Mindmaps() {
     mind.bus.addListener('operation', () => { schedule(); bump() })
     mind.bus.addListener('scale', (s: number) => { setScale(s); bump() })
     mind.bus.addListener('linkDiv', () => bump())
+    // 内置工具栏 / 快捷键 / 任何间接调用 initLeft|initRight|initSide|initDown
+    // 都只发 changeDirection，不发 operation。漏听这个事件正是「布局切了却不保存」的根因。
+    mind.bus.addListener('changeDirection', () => {
+      if (mind.isFocusMode) return // 专注某节点是临时视图，不是文档布局变更
+      setDirection(clampDirection(mind.direction))
+      schedule()
+      bump()
+    })
     mind.bus.addListener('selectNodes', (nodes: any[]) => {
       // 大纲里选中由树自己管：点节点调 selectNode 同步画布即可，
       // 但画布回写的 id 不能反过来覆盖大纲的选中态（否则会跳回根节点）
       if (modeRef.current !== 'outline' && nodes?.[0]) setSelected(nodes[0].id)
       bump()
     })
-    mind.init(toME(parseAny(current.data_json || '')))
+    mind.init(toME(tree))
       .catch((e: any) => toast('脑图数据加载失败：' + (e?.message || e), 'error'))
     initializedRef.current = true
+    setDirection(initialDirection)
     setSaveState('idle'); dirtyRef.current = false
     setRev(v => v + 1)
 
@@ -585,6 +635,18 @@ export function Mindmaps() {
   /* 专注窗口：CSS 尺寸变化后 ME 不会自动重排，手动 toCenter + 小地图重算。
      关键：DOM 不移动、实例不重建，视口 / 选中 / undo 历史全部保留。 */
   const toggleFocus = useCallback(() => setFocused(v => !v), [])
+  /** 布局切换唯一入口：分段控件与 1/2/3/4 都走这里，
+   *  状态与落库统一由 changeDirection 事件负责，避免两条路径行为不一致。 */
+  const applyDirection = useCallback((d: Direction) => {
+    const m = mindRef.current
+    if (!m) return
+    try {
+      if (d === 0) m.initLeft()
+      else if (d === 1) m.initRight()
+      else if (d === 2) m.initSide()
+      else m.initDown()
+    } catch { /* 画布尚未就绪 */ }
+  }, [])
 
   useEffect(() => {
     document.body.classList.toggle('mm-focus-open', focused)
@@ -600,11 +662,14 @@ export function Mindmaps() {
   const onCanvasKey = (e: React.KeyboardEvent) => {
     const m = mindRef.current
     if (!m) return
+    // 中文输入法选词的数字 / 字母不能当成布局切换或编辑快捷键
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     const mod = e.metaKey || e.ctrlKey
     if (mod && (e.key.toLowerCase() === 'k' || /^[1-9]$/.test(e.key))) return // 全局优先
     if (e.key === 'Escape') return
     if (e.key === 'Tab') return                       // 焦点导航，绝不 preventDefault
-    if ((document.activeElement as HTMLElement)?.id === 'input-box') return
+    // 节点编辑器、node-menu 面板、右键菜单里打字不能触发画布快捷键
+    if (isTypingTarget(e.target)) return
 
     /* ---- v4 文件 / 模式 ---- */
     if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
@@ -620,14 +685,7 @@ export function Mindmaps() {
     /* ---- v4 布局方向 / 全局展开折叠 ---- */
     if (!mod && ['1', '2', '3', '4'].includes(e.key)) {
       e.preventDefault()
-      try {
-        const n = Number(e.key)
-        if (n === 1) void m.initLeft()
-        else if (n === 2) void m.initRight()
-        else if (n === 3) void m.initSide()
-        else void m.initDown()
-        schedule()
-      } catch { /* noop */ }
+      applyDirection((Number(e.key) - 1) as Direction)
       return
     }
     if (mod && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -694,21 +752,46 @@ export function Mindmaps() {
     }
     const hit = find(root, cur.id)
     if (!hit) return
-    let target: NodeObj | undefined
-    if (key === 'ArrowLeft') target = hit.parent || hit.node.children?.[0]
-    else if (key === 'ArrowRight') target = hit.node.children?.[0]
-    else if (hit.parent?.children) {
-      const i = hit.idx + (key === 'ArrowDown' ? 1 : -1)
-      target = hit.parent.children[Math.max(0, Math.min(hit.parent.children.length - 1, i))]
+    const trySelect = (n?: NodeObj): boolean => {
+      if (!n?.id) return false
+      try { m.selectNode(m.findEle(n.id)); return true } catch { return false } // 折叠不可见
     }
-    if (target?.id) { try { m.selectNode(m.findEle(target.id)) } catch { /* 折叠不可见 */ } }
+    // 方向键跟着布局走：朝外进子节点、朝内回父节点，剩下两键在兄弟间移动。
+    // 「全部左侧」和「左右排列」的左半边子节点都长在左边，不能一律用 → 进子节点。
+    const sideOf = (n: NodeObj): -1 | 0 | 1 => {
+      try {
+        const el = m.findEle(n.id) as HTMLElement
+        return el.closest('.lhs') ? -1 : el.closest('.rhs') ? 1 : 0
+      } catch { return 0 } // 折叠不可见
+    }
+    const down = m.direction === 3
+    const lhs = !down && sideOf(cur) === -1
+    const outward = down ? 'ArrowDown' : lhs ? 'ArrowLeft' : 'ArrowRight'
+    const inward = down ? 'ArrowUp' : lhs ? 'ArrowRight' : 'ArrowLeft'
+    const nextSibling = down ? 'ArrowRight' : 'ArrowDown'
+    const prevSibling = down ? 'ArrowLeft' : 'ArrowUp'
+    // 根节点在中心：左右两键分别去对应一侧的第一条主分支，而不是永远进 children[0]
+    if (!hit.parent) {
+      if (down) { if (key === outward) hit.node.children?.some(trySelect); return }
+      const want = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+      if (want !== 0) hit.node.children?.some(n => sideOf(n) === want && trySelect(n))
+      return
+    }
+    if (key === outward) { hit.node.children?.some(trySelect); return }
+    if (key === inward) { trySelect(hit.parent); return }
+    const siblings = hit.parent?.children
+    if (!siblings || (key !== nextSibling && key !== prevSibling)) return
+    const step = key === nextSibling ? 1 : -1
+    for (let i = hit.idx + step; i >= 0 && i < siblings.length; i += step) {
+      if (trySelect(siblings[i])) return
+    }
   }
 
   /* ---------- 双模式 ---------- */
   const switchMode = (next: string) => {
     const m = mindRef.current
     if (m && next === 'outline') {
-      setOutline(fromME(m.getData()))
+      setOutline(readTree(m))
       setOutlineRev(v => v + 1)
       void flush()
     }
@@ -748,6 +831,7 @@ export function Mindmaps() {
 
   // 脑图组件常驻（keep-alive），分页状态随组件保留，切工具页再回来仍是原页码
   const pageRows = slice(maps)
+  const canvasOnly = mode !== 'canvas'
   const saveLabel = saveState === 'saving' ? '保存中…'
     : saveState === 'error' ? '保存失败 · 重试'
     : saveState === 'saved' ? `已保存 ${savedAt}` : '未改动'
@@ -761,7 +845,10 @@ export function Mindmaps() {
   const fitZoom = useCallback(() => {
     const el = previewWrapRef.current
     if (!el || !previewSvg) return 1
-    return Math.max(0.2, Math.min(1, (el.clientWidth - 48) / previewSvg.width))
+    // 宽、高都要适应：竖向布局的脑图只按宽度算会撑出预览区
+    return Math.max(0.2, Math.min(1,
+      (el.clientWidth - 48) / previewSvg.width,
+      (el.clientHeight - 48) / previewSvg.height))
   }, [previewSvg])
   useEffect(() => { if (previewSvg) setZoom(fitZoom()) }, [previewSvg, fitZoom])
   const stepZoom = (d: number) => setZoom(z => Math.max(0.2, Math.min(3, +(z + d).toFixed(2))))
@@ -802,7 +889,7 @@ export function Mindmaps() {
             onChange={e => { setTitleEdit(e.target.value); schedule() }} style={{ maxWidth: 220 }} />
           <button className="btn btn-sm" onClick={() => void flush()}>立即保存</button>
           <MindmapExportMenu map={current} label="导出" onBefore={async () => { await flush() }}
-            getTree={() => mindRef.current ? fromME(mindRef.current.getData()) : parsePreview(current.data_json || '')} />
+            getTree={() => mindRef.current ? readTree(mindRef.current) : parsePreview(current.data_json || '')} />
           <span className={'mm-save mm-save--' + saveState} role="status" onClick={() => saveState === 'error' && void flush()}>
             {saveLabel}
           </span>
@@ -810,26 +897,32 @@ export function Mindmaps() {
         <Subtabs items={[{ key: 'canvas', label: '画布' }, { key: 'outline', label: '大纲' }]}
           value={mode} onChange={switchMode} />
         <div className="mindmap-toolbar">
-          <button className="btn btn-sm" onClick={() => void mindRef.current?.addChild()}>＋ 子节点</button>
-          <button className="btn btn-sm" onClick={() => void mindRef.current?.insertSibling('after')}>＋ 同级</button>
-          <button className="btn btn-sm" onClick={() => {
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => void mindRef.current?.addChild()}>＋ 子节点</button>
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => void mindRef.current?.insertSibling('after')}>＋ 同级</button>
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => {
             const n = (mindRef.current?.currentNode as any)?.nodeObj
             if (n) setRenaming({ id: n.id, text: n.topic })
           }}>编辑文字</button>
-          <button className="btn btn-sm" onClick={() => void mindRef.current?.undo()}>↶ 撤销</button>
-          <button className="btn btn-sm" onClick={() => void mindRef.current?.redo()}>↷ 重做</button>
-          <button className="btn btn-sm" onClick={() => mindRef.current?.toCenter()}>居中</button>
-          <button className="btn btn-sm" onClick={() => mindRef.current?.scaleFit()}>适应</button>
-          <button className="btn btn-sm btn-danger" onClick={() => {
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => void mindRef.current?.undo()}>↶ 撤销</button>
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => void mindRef.current?.redo()}>↷ 重做</button>
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => mindRef.current?.toCenter()}>居中</button>
+          <button className="btn btn-sm" disabled={canvasOnly} onClick={() => mindRef.current?.scaleFit()}>适应</button>
+          <button className="btn btn-sm btn-danger" disabled={canvasOnly} onClick={() => {
             const n = (mindRef.current?.currentNode as any)?.nodeObj
             if (n && !n.root) setConfirmDel({ node: n.id })
           }}>删除节点</button>
-          <button className="btn btn-sm mm-focus-btn" onClick={toggleFocus} aria-pressed={focused}>
+          <button className="btn btn-sm mm-focus-btn" disabled={canvasOnly} onClick={toggleFocus} aria-pressed={focused}>
             {focused ? '⤡ 还原' : '⤢ 专注窗口'}
           </button>
           <button className="btn btn-sm" onClick={() => setShowHelp(true)} aria-label="查看快捷键">? 快捷键</button>
-          <span className="mm-scale" role="status">{Math.round(scale * 100)}%</span>
-          <span className="paste-hint">F 放大 · ? 快捷键 · F2 编辑 · Space 折叠</span>
+          {!canvasOnly && <span className="mm-scale" role="status">{Math.round(scale * 100)}%</span>}
+          <div className="seg-tabs mm-layout-seg" role="group" aria-label="布局方向">
+            {DIRECTIONS.map(d => <button key={d.value} type="button" disabled={canvasOnly}
+              className={`seg-tab ${direction === d.value ? 'active' : ''}`}
+              aria-pressed={direction === d.value}
+              title={canvasOnly ? '切到画布后可切换布局' : `${d.label}（快捷键 ${d.key}）`}
+              onClick={() => applyDirection(d.value)}>{d.label}</button>)}
+          </div>
         </div>
         <div id="panel-canvas" className={`mm-layer ${mode === 'canvas' ? 'is-active' : ''}`}>
           <div className="mindmap-canvas" tabIndex={0} role="application" aria-label="思维导图画布"
@@ -903,7 +996,7 @@ export function Mindmaps() {
     {renaming && <Modal title="编辑节点文字" onClose={() => setRenaming(null)}>
       <Field label="节点文字"><input className="input" autoFocus value={renaming.text}
         onChange={e => setRenaming({ ...renaming, text: e.target.value })}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitRename() } }} /></Field>
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); void commitRename() } }} /></Field>
       <div className="modal-foot">
         <button className="btn" onClick={() => setRenaming(null)}>取消</button>
         <button className="btn btn-primary" onClick={commitRename}>保存</button>
