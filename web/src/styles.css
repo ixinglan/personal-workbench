@@ -2192,23 +2192,30 @@ a.site-card-main::after { content: ""; position: absolute; inset: 0; z-index: 1;
 }
 .mm-preview-bar .paste-hint { margin-left: auto; }
 .mm-preview {
-  width: 100%; height: min(76vh, 860px); overflow: auto; padding: 24px;
+  position: relative; width: 100%; height: min(76vh, 860px); overflow: hidden;
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
   background: var(--color-surface-2); box-shadow: var(--shadow-inset);
 }
+/* 视口自己管缩放与平移：touch-action:none 才能拿到拖拽 / 捏合手势 */
 .mm-preview-stage {
-  min-height: 100%; display: flex;
-  /* safe center：内容小于视口时居中，放大溢出后退回起点，保证仍可滚动到左上角 */
-  align-items: safe center; justify-content: safe center;
+  position: absolute; inset: 0; touch-action: none; user-select: none;
+  cursor: zoom-in;
 }
+.mm-preview-stage.is-zoomed { cursor: zoom-out; }
+.mm-preview-stage.is-dragging { cursor: grabbing; }
 .mm-preview-svg {
-  display: block; max-width: none; height: auto; flex-shrink: 0;
-  border-radius: var(--radius-sm); box-shadow: var(--shadow-1); cursor: zoom-in;
+  position: absolute; left: 50%; top: 50%;
+  display: block; max-width: none; height: auto;
+  transform-origin: center center; will-change: transform;
+  border-radius: var(--radius-sm); box-shadow: var(--shadow-1);
   user-select: none; -webkit-user-drag: none;
 }
-.mm-preview-svg.is-full { cursor: zoom-out; }
+.mm-preview-status {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--color-muted); font-size: var(--fs--1);
+}
 @media (max-width: 600px) {
-  .mm-preview { padding: 12px; height: 60vh; }
+  .mm-preview { height: 60vh; }
   .mm-preview-bar .paste-hint { display: none; }
 }
 

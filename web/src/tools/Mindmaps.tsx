@@ -6,6 +6,7 @@ import { api } from '../api'
 import { withBase } from '../base'
 import { Modal, Field, Confirm, Pager, SideCard, Subtabs, toast, useLayer, Popover, usePagedList, usePersistedState, persistedValue, safeStorage } from '../components'
 import { buildMindmapSvg, downloadPng, downloadSvg, svgToDataUrl } from '../mindmapSvg'
+import type { MindmapSvg } from '../mindmapSvg'
 import '../mindmap.css'
 
 /* v4 快捷键分组表：工具栏「? 快捷键」面板与键位实现共用同一份数据 */
@@ -380,6 +381,200 @@ function MindmapExportMenu({
       )}
     </div>
   )
+}
+
+/* ---------- 只读预览舞台：与全局图片查看器同一套缩放语言 ----------
+   滚轮 / 按钮 / 键盘都以「指针下的内容不动」为锚点缩放；单击图片在「适应」
+   与放大态间切换，放大后拖拽平移、触屏可捏合，工具栏按钮只作辅助与可发现性。 */
+const PREVIEW_MIN = 0.2
+const PREVIEW_MAX = 3
+
+function MindmapPreview({ result, title }: { result: MindmapSvg; title: string }) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  // 原生 wheel / pointer 监听都读 ref，避免闭包拿到过期的缩放值与位移
+  const view = useRef({ scale: 1, x: 0, y: 0 })
+  const [scale, setScale] = useState(1)
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const fitScale = useRef(1)
+  const userZoomed = useRef(false)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const dragStart = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const pinchStart = useRef<{ dist: number; scale: number } | null>(null)
+  const moved = useRef(false)
+  const downOnImage = useRef(false)
+  const lastClick = useRef(0)
+
+  const applyView = (s: number, x: number, y: number) => {
+    const next = Math.max(PREVIEW_MIN, Math.min(PREVIEW_MAX, s))
+    const stage = stageRef.current
+    let pos = { x, y }
+    if (stage) {
+      // 图片小于视口时锁在中心，放大后不允许被拖出视口边界
+      const maxX = Math.max(0, (result.width * next - stage.clientWidth) / 2)
+      const maxY = Math.max(0, (result.height * next - stage.clientHeight) / 2)
+      pos = { x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
+    }
+    view.current = { scale: next, ...pos }
+    setScale(next); setOffset(pos)
+  }
+  const syncFitScale = () => {
+    const el = stageRef.current
+    if (!el) return 1
+    return Math.max(PREVIEW_MIN, Math.min(1,
+      (el.clientWidth - 40) / result.width, (el.clientHeight - 40) / result.height))
+  }
+  const fit = () => {
+    const s = syncFitScale()
+    fitScale.current = s
+    userZoomed.current = false
+    applyView(s, 0, 0)
+  }
+  const reclamp = () => {
+    fitScale.current = syncFitScale()
+    const { scale: s, x, y } = view.current
+    applyView(s, x, y)
+  }
+  const zoomAt = (factor: number, px = 0, py = 0) => {
+    const { scale: s, x, y } = view.current
+    const next = Math.max(PREVIEW_MIN, Math.min(PREVIEW_MAX, s * factor))
+    const ratio = next / s
+    // 已在缩放边界时继续滚轮不应把「自动适应」状态锁住
+    if (next !== s) userZoomed.current = true
+    // 以指针 / 视口中心为锚点：缩放后该位置的内容仍停在原处
+    applyView(next, px - (px - x) * ratio, py - (py - y) * ratio)
+  }
+  const toOriginal = () => { userZoomed.current = true; applyView(1, 0, 0) }
+  const anchor = (clientX: number, clientY: number) => {
+    const r = stageRef.current!.getBoundingClientRect()
+    return { px: clientX - r.left - r.width / 2, py: clientY - r.top - r.height / 2 }
+  }
+  // 监听只注册一次：通过 api 拿当前 render 的处理函数，result / 容器尺寸变化都不失效
+  const api = useRef({ fit, reclamp, zoomAt, toOriginal })
+  api.current = { fit, reclamp, zoomAt, toOriginal }
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    // React 的 onWheel 在根节点是 passive 的，必须用原生监听才能 preventDefault
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const dy = e.deltaMode === 1 ? e.deltaY * 16
+        : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY
+      const { px, py } = anchor(e.clientX, e.clientY)
+      api.current.zoomAt(Math.exp(-dy * 0.0015), px, py)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable]')) return
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); api.current.zoomAt(1.2) }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); api.current.zoomAt(1 / 1.2) }
+      else if (e.key === '0') { e.preventDefault(); api.current.fit() }
+      else if (e.key === '1') { e.preventDefault(); api.current.toOriginal() }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('keydown', onKey)
+    api.current.fit()
+    const ro = new ResizeObserver(() => { userZoomed.current ? api.current.reclamp() : api.current.fit() })
+    ro.observe(el)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKey)
+      ro.disconnect()
+    }
+  }, [])
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    moved.current = false
+    // 指针捕获会把 click 派发到舞台而不是图片，必须自己记下按下时是否在图片上
+    downOnImage.current = e.target instanceof HTMLImageElement
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 1) {
+      dragStart.current = { x: e.clientX, y: e.clientY, ox: view.current.x, oy: view.current.y }
+      setDragging(true)
+    } else if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      pinchStart.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), scale: view.current.scale }
+      dragStart.current = null
+    }
+  }
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(e.pointerId)) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 2 && pinchStart.current) {
+      const [a, b] = [...pointers.current.values()]
+      const dist = Math.hypot(a.x - b.x, a.y - b.y)
+      if (pinchStart.current.dist > 0) {
+        userZoomed.current = true
+        applyView(pinchStart.current.scale * dist / pinchStart.current.dist, view.current.x, view.current.y)
+      }
+      moved.current = true
+      return
+    }
+    if (dragStart.current) {
+      const { x, y, ox, oy } = dragStart.current
+      const dx = e.clientX - x, dy = e.clientY - y
+      if (Math.abs(dx) + Math.abs(dy) > 3) moved.current = true
+      applyView(view.current.scale, ox + dx, oy + dy)
+    }
+  }
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId)
+    if (pointers.current.size < 2) pinchStart.current = null
+    if (pointers.current.size === 0) { dragStart.current = null; setDragging(false) }
+    else {
+      const p = [...pointers.current.values()][0]
+      dragStart.current = { x: p.x, y: p.y, ox: view.current.x, oy: view.current.y }
+    }
+  }
+  const onStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const onImage = downOnImage.current
+    downOnImage.current = false
+    if (moved.current) { moved.current = false; return }
+    // 双击的第二下 click 不重复切换，等效于一次单击放大
+    const now = Date.now()
+    if (now - lastClick.current < 280) return
+    lastClick.current = now
+    if (!onImage) return
+    const { px, py } = anchor(e.clientX, e.clientY)
+    const s = view.current.scale
+    // 已放大（含滚轮放大）→ 回适应；否则以点击点为锚点放大到 1:1 或适应态的两倍
+    if (s > fitScale.current * 1.02) fit()
+    else zoomAt(Math.min(PREVIEW_MAX, Math.max(1, fitScale.current * 2)) / s, px, py)
+  }
+  const zoomed = scale > fitScale.current * 1.02
+
+  return <>
+    <div className="mm-preview-bar">
+      <button type="button" className="btn btn-sm" onClick={() => zoomAt(1 / 1.2)}
+        disabled={scale <= PREVIEW_MIN + 0.001} aria-label="缩小" title="缩小（－ / 滚轮下滚）">－</button>
+      <span className="mm-zoom-value" aria-live="polite">{Math.round(scale * 100)}%</span>
+      <button type="button" className="btn btn-sm" onClick={() => zoomAt(1.2)}
+        disabled={scale >= PREVIEW_MAX - 0.001} aria-label="放大" title="放大（＋ / 滚轮上滚）">＋</button>
+      <button type="button" className="btn btn-sm" onClick={fit} title="适应窗口（0）">适应</button>
+      <button type="button" className="btn btn-sm" onClick={toOriginal} title="原始尺寸（1）">1:1</button>
+      <span className="paste-hint">滚轮缩放 · 单击图片放大 / 还原 · 拖动平移</span>
+    </div>
+    <div className="mm-preview">
+      <div ref={stageRef}
+        className={`mm-preview-stage${zoomed ? ' is-zoomed' : ''}${dragging ? ' is-dragging' : ''}`}
+        onClick={onStageClick} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+        <img className="mm-preview-svg" src={svgToDataUrl(result.svg)} alt={`${title} 脑图预览`}
+          draggable={false} onLoad={() => setReady(true)} onError={() => setFailed(true)}
+          style={{
+            width: result.width, visibility: ready && !failed ? 'visible' : 'hidden',
+            transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+          }} />
+        {failed && <div className="mm-preview-status">预览加载失败</div>}
+      </div>
+    </div>
+  </>
 }
 
 /* ---------- 自研小地图：160×110，节点缩略 + 视口框 + 点击定位 ---------- */
@@ -838,20 +1033,8 @@ export function Mindmaps() {
 
   /* ---------- 只读预览：与画布同形态的静态矢量图 ---------- */
   const [preview, setPreview] = useState<any>(null)
-  const [zoom, setZoom] = useState(1)
-  const previewWrapRef = useRef<HTMLDivElement>(null)
   const previewTree = useMemo(() => preview ? parsePreview(preview.data_json || '') : null, [preview])
   const previewSvg = useMemo(() => previewTree ? buildMindmapSvg(previewTree) : null, [previewTree])
-  const fitZoom = useCallback(() => {
-    const el = previewWrapRef.current
-    if (!el || !previewSvg) return 1
-    // 宽、高都要适应：竖向布局的脑图只按宽度算会撑出预览区
-    return Math.max(0.2, Math.min(1,
-      (el.clientWidth - 48) / previewSvg.width,
-      (el.clientHeight - 48) / previewSvg.height))
-  }, [previewSvg])
-  useEffect(() => { if (previewSvg) setZoom(fitZoom()) }, [previewSvg, fitZoom])
-  const stepZoom = (d: number) => setZoom(z => Math.max(0.2, Math.min(3, +(z + d).toFixed(2))))
 
   return <div className="layout">
     <div className="main-col">
@@ -970,23 +1153,9 @@ export function Mindmaps() {
     {confirmDel?.node && <Confirm text="确认删除选中节点？"
       onCancel={() => setConfirmDel(null)} onConfirm={deleteNode} />}
     {preview && <Modal title={`预览 · ${preview.title}`} onClose={() => setPreview(null)} className="mm-preview-modal">
-      <div className="mm-preview-bar">
-        <button className="btn btn-sm" onClick={() => stepZoom(-0.15)} disabled={zoom <= 0.2} aria-label="缩小">－</button>
-        <span className="mm-zoom-value" aria-live="polite">{Math.round(zoom * 100)}%</span>
-        <button className="btn btn-sm" onClick={() => stepZoom(0.15)} disabled={zoom >= 3} aria-label="放大">＋</button>
-        <button className="btn btn-sm" onClick={() => setZoom(fitZoom())}>适应</button>
-        <span className="paste-hint">双击图片在「适应 / 原始」间切换</span>
-      </div>
-      <div className="mm-preview" ref={previewWrapRef}>
-        <div className="mm-preview-stage">
-          {previewSvg
-            ? <img className={`mm-preview-svg ${zoom >= 1 ? 'is-full' : ''}`}
-                style={{ width: Math.round(previewSvg.width * zoom) }}
-                src={svgToDataUrl(previewSvg.svg)} alt={`${preview.title} 脑图预览`}
-                draggable={false} onDoubleClick={() => setZoom(z => z >= 1 ? fitZoom() : 1)} />
-            : <div className="empty">暂无可预览内容</div>}
-        </div>
-      </div>
+      {previewSvg
+        ? <MindmapPreview key={`${preview.id}:${previewSvg.width}x${previewSvg.height}`} result={previewSvg} title={preview.title} />
+        : <div className="empty">暂无可预览内容</div>}
       <div className="modal-foot">
         <button className="btn" onClick={() => { setPreview(null); void openMap(preview) }}>打开编辑</button>
         <MindmapExportMenu map={preview} label="导出" size="md" />
